@@ -4,7 +4,7 @@ import { getApplicationsSsoId } from '@/services/EADAF/api/applicationsSso';
 import { getCaptcha } from '@/services/EADAF/api/captcha';
 import { history } from '@/utils/navigation';
 import { useInitialState } from '@/providers/InitialStateProvider';
-import { Modal, Form, Input, Button, Card, Space, Spin, Result, Alert } from 'antd';
+import { Modal, Form, Input, Button, Card, Space, Spin, Result, Alert, Checkbox } from 'antd';
 import { message, modal } from '@/utils/antdAppApis';
 import Lottie from 'react-lottie-player';
 import React, { useState, useRef, useEffect } from 'react';
@@ -12,6 +12,11 @@ import SliderCaptchaComponent, { SliderCaptchaRef } from '@/components/SliderCap
 import loadingLottie from '@/assets/lotties/loading.json';
 import './index.scss';
 import { saveAuth, saveSsoAuth, getSsoAuth, clearSsoAuth, clearAuth, checkTokenValid, parseAuthUser, getSsoSid, saveSsoSid } from '@/utils/auth';
+import {
+  clearRememberedUsername,
+  readRememberedUsername,
+  saveRememberedUsername,
+} from '@/utils/rememberedLogin';
 import { getApiErrorMessage } from '@/utils/apiResponse';
 import { normalizeUploadFileId } from '@/utils/image';
 import {
@@ -130,6 +135,9 @@ function resolveLoginSkinAppId(urlParams: URLSearchParams): string | null {
 
 const LoginPage: React.FC = () => {
   const [form] = Form.useForm();
+  // 「记住登录名」只存用户名（cookie），见 utils/rememberedLogin.ts
+  const [rememberedUsername] = useState(readRememberedUsername);
+  const [rememberLoginName, setRememberLoginName] = useState(() => Boolean(rememberedUsername));
   const [loading, setLoading] = useState(false);
   const [showCaptcha, setShowCaptcha] = useState(false);
   const [loginParams, setLoginParams] = useState<LoginParams | null>(null);
@@ -619,6 +627,13 @@ const LoginPage: React.FC = () => {
         message.success('登录成功！');
         setShowCaptcha(false);
 
+        // 「记住登录名」：勾选就记用户名（不记密码），没勾就把上次的清掉
+        if (rememberLoginName) {
+          saveRememberedUsername(loginData.username);
+        } else {
+          clearRememberedUsername();
+        }
+
         // SSO 响应里的应用信息先写入，后续 handleLoginSuccess 再 check + 跳转
         if (msg.data?.sso && appId) {
           const ssoInfo = msg.data.sso;
@@ -834,9 +849,7 @@ const LoginPage: React.FC = () => {
             form={form}
             name="login"
             initialValues={{
-              autoLogin: true,
-              username: 'admin',
-              password: '123456',
+              username: rememberedUsername,
             }}
             onFinish={async (values) => {
               await handleSubmit(values as LoginParams);
@@ -877,14 +890,20 @@ const LoginPage: React.FC = () => {
               </Button>
             </Form.Item>
 
-            <div className="d-flex justify-content-end">
-                <Button type="link" onClick={() => {
-                  const urlParams = new URLSearchParams(window.location.search);
-                  const appId = urlParams.get('app');
-                  history.push(`/auth/reset-password${appId ? `?app=${appId}` : ''}`);
-                }}>
-                  忘记密码？
-                </Button>
+            <div className="d-flex justify-content-between align-items-center">
+              <Checkbox
+                checked={rememberLoginName}
+                onChange={(event) => setRememberLoginName(event.target.checked)}
+              >
+                记住登录名
+              </Checkbox>
+              <Button type="link" onClick={() => {
+                const urlParams = new URLSearchParams(window.location.search);
+                const appId = urlParams.get('app');
+                history.push(`/auth/reset-password${appId ? `?app=${appId}` : ''}`);
+              }}>
+                忘记密码？
+              </Button>
             </div>
           </Form>
         </Space>
