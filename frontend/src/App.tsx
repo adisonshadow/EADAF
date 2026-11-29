@@ -1,26 +1,20 @@
 import { Suspense } from 'react';
 import { App as AntdApp, ConfigProvider, Spin, theme } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
-import { AIChatProvider } from '@eadaf/ai-base';
-import '@eadaf/ai-base/style.css';
 import { BrowserRouter } from 'react-router-dom';
 import { NuqsAdapter } from 'nuqs/adapters/react-router/v7';
-import { eadafHostToolsPlugin } from '@/ai/eadafHostToolsPlugin';
-import { ChatSessionGroupProvider } from '@/ai/ChatSessionGroupProvider';
-import { createAIChatConfig } from '@/config/aiChat';
 import { InitialStateProvider } from '@/providers/InitialStateProvider';
 import AppRoutes from '@/routes';
-import { setupAIMutationRouter } from '@/ai/toolMutation';
 import { AntdAppApiBridge } from '@/utils/antdAppApis';
-import { setupAiToolDevLogger } from '@/utils/aiToolDevLogger';
-import { setupAiToolInvokeFileLogger } from '@/utils/toolInvokeFileLogger';
-import { SyncUiThemeWithAiBase } from '@/theme/SyncUiThemeWithAiBase';
 import { UiThemeProvider, useUiTheme } from '@/theme/uiTheme';
 import { ProTableDensityProvider } from '@/theme/proTableDensity';
 
-setupAiToolDevLogger();
-setupAiToolInvokeFileLogger();
-setupAIMutationRouter();
+/**
+ * 应用外壳**不引入任何 `@eadaf/ai-base`**：
+ * 登录 / 重置密码 / 个人中心 / 公开 API 文档这些页面不应该下载 AIBase 的 JS 与 CSS。
+ * AI 相关的 Provider、主题同步、Tool 插件、样式都在 `src/ai/AIHost.tsx`，
+ * 由 `routes/index.tsx` 只在 AI 路由分支里懒加载。
+ */
 
 const originalError = console.error;
 console.error = (...args) => {
@@ -37,9 +31,6 @@ console.error = (...args) => {
   }
   originalError.call(console, ...args);
 };
-
-/** AI getToken 高频调用，勿走带 console.log 的 getAuth */
-const aiChatConfig = createAIChatConfig(() => localStorage.getItem('token'));
 
 function ThemedApp() {
   const { resolved } = useUiTheme();
@@ -59,27 +50,22 @@ function ThemedApp() {
           <InitialStateProvider>
             <BrowserRouter>
               <NuqsAdapter>
-                <ChatSessionGroupProvider>
-                  <AIChatProvider config={aiChatConfig} plugins={[eadafHostToolsPlugin]}>
-                    <SyncUiThemeWithAiBase />
-                    <Suspense
-                      fallback={
-                        <div
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'center',
-                            alignItems: 'center',
-                            height: '100vh',
-                          }}
-                        >
-                          <Spin size="large" />
-                        </div>
-                      }
+                <Suspense
+                  fallback={
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'center',
+                        alignItems: 'center',
+                        height: '100vh',
+                      }}
                     >
-                      <AppRoutes />
-                    </Suspense>
-                  </AIChatProvider>
-                </ChatSessionGroupProvider>
+                      <Spin size="large" />
+                    </div>
+                  }
+                >
+                  <AppRoutes />
+                </Suspense>
               </NuqsAdapter>
             </BrowserRouter>
           </InitialStateProvider>

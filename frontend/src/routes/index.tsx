@@ -1,14 +1,8 @@
-import { lazy, Fragment, useEffect } from 'react';
-import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { notifyPathnameChange } from '@eadaf/ai-base';
+import { lazy, Suspense, Fragment, useEffect } from 'react';
+import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { Spin } from 'antd';
 import AppLayout from '@/layouts/AppLayout';
 import SecurityLayout from '@/layouts/SecurityLayout';
-import AIChatHidden from '@/wrappers/AIChatHidden';
-import BusinessDataDesignAI from '@/wrappers/BusinessDataDesignAI';
-import BusinessDataMaterializeAI from '@/wrappers/BusinessDataMaterializeAI';
-import AIManagementAI from '@/wrappers/AIManagementAI';
-import ApiServicesAI from '@/wrappers/ApiServicesAI';
-import MemberOrgAI from '@/wrappers/MemberOrgAI';
 import {
   EADAF_SEMANTIC_ROUTES,
   isSemanticRedirect,
@@ -29,7 +23,6 @@ const ApplicationPublicApiCatalog = lazy(() => import('@/pages/ServiceProvider/A
 const ApplicationExceptionResponses = lazy(() => import('@/pages/ServiceProvider/Applications/PublicApiCatalog/ExceptionResponsesPage'));
 const ApplicationOutboundWebhooksDocs = lazy(() => import('@/pages/ServiceProvider/Applications/PublicApiCatalog/OutboundWebhooksPage'));
 const ApplicationApiSkill = lazy(() => import('@/pages/ServiceProvider/Applications/PublicApiCatalog/ApiSkillPage'));
-const BusinessDataMetadataAI = lazy(() => import('@/wrappers/BusinessDataMetadataAI'));
 const AccountCenter = lazy(() => import('@/pages/account/center'));
 const AccountSessions = lazy(() => import('@/pages/account/sessions'));
 const Page404 = lazy(() => import('@/pages/404'));
@@ -37,17 +30,40 @@ const Page403 = lazy(() => import('@/pages/403'));
 const Page401 = lazy(() => import('@/pages/401'));
 const Page500 = lazy(() => import('@/pages/500'));
 
+/**
+ * AI 宿主与页面级 AI scope 包装器全部懒加载。
+ * 入口 chunk 不能碰到 `@eadaf/ai-base`，否则登录 / 公开文档页也会下载整包 AIBase。
+ */
+const AIHost = lazy(() => import('@/ai/AIHost'));
+const MemberOrgAI = lazy(() => import('@/wrappers/MemberOrgAI'));
+const BusinessDataDesignAI = lazy(() => import('@/wrappers/BusinessDataDesignAI'));
+const BusinessDataMaterializeAI = lazy(() => import('@/wrappers/BusinessDataMaterializeAI'));
+const BusinessDataMetadataAI = lazy(() => import('@/wrappers/BusinessDataMetadataAI'));
+const ApiServicesAI = lazy(() => import('@/wrappers/ApiServicesAI'));
+const AIManagementAI = lazy(() => import('@/wrappers/AIManagementAI'));
+
 function NavigationBinder() {
   const navigate = useNavigate();
-  const location = useLocation();
   useEffect(() => {
     setNavigate(navigate);
   }, [navigate]);
-  // 显式通知 AI Chat displayMode，替代 history.pushState monkey-patch
-  useEffect(() => {
-    notifyPathnameChange();
-  }, [location.pathname, location.search]);
+  // 路径变化通知 AIBase 的副作用在 AIHost 里（只有挂了 AI 的页面才需要）
   return null;
+}
+
+/** AI 路由分支的宿主：加载 AIHost chunk 期间只占内容区，不整页白屏。 */
+function AIHostLayout() {
+  return (
+    <Suspense
+      fallback={
+        <div style={{ display: 'flex', justifyContent: 'center', padding: 48 }}>
+          <Spin />
+        </div>
+      }
+    >
+      <AIHost />
+    </Suspense>
+  );
 }
 
 /* ----------------------------- 业务路由派生层 ----------------------------- */
@@ -56,7 +72,7 @@ function NavigationBinder() {
  * scopeGroup → AIChatPageScope wrapper。
  * - 非 null：同组页面包在同一 layout <Route> 下（与现 index 等价）；
  * - null：平铺（无页面专属 wrapper）。
- * BusinessDataMetadataAI 现状为 lazy，派生时统一处理（lazy 组件可直接作为 element）。
+ * 包装器都是 lazy：AIBase 只在进入这些分组时才加载。
  */
 const SCOPE_WRAPPERS: Record<
   RouteScopeGroup,
@@ -131,7 +147,7 @@ export default function AppRoutes() {
       <Routes>
         <Route path="/" element={<Navigate to="/member_org" replace />} />
 
-        {/* 公开 API 文档：独立路由，避免 AnimatedOutlet 切换动画 */}
+        {/* 公开 API 文档：独立路由，不挂 AI、也不用管理台外壳 */}
         <Route path="/public/applications/:code/api-docs" element={<ApplicationPublicApiCatalog />} />
         {/* 异常响应明细页（所有 API 共享，需在通配路由前匹配） */}
         <Route path="/public/applications/:code/api-docs/exception-responses" element={<ApplicationExceptionResponses />} />
@@ -139,17 +155,20 @@ export default function AppRoutes() {
         <Route path="/public/applications/:code/api-docs/api-skill" element={<ApplicationApiSkill />} />
         <Route path="/public/applications/:code/api-docs/*" element={<ApplicationPublicApiCatalog />} />
 
-        <Route element={<AIChatHidden />}>
-          <Route path="/auth/login" element={<Auth />} />
-          <Route path="/auth/logout" element={<Logout />} />
-          <Route path="/auth/reset-password" element={<ResetPSWD />} />
-          {/* 授权码中转：已登录的管理台页面登记一次性 code 后 302 到业务 BFF */}
-          <Route path="/oauth/authorize" element={<OAuthAuthorize />} />
-        </Route>
+        {/* 登录 / 退出 / 重置密码 / OAuth 授权：不挂 AI，也不需要管理台外壳 */}
+        <Route path="/auth/login" element={<Auth />} />
+        <Route path="/auth/logout" element={<Logout />} />
+        <Route path="/auth/reset-password" element={<ResetPSWD />} />
+        {/* 授权码中转：已登录的管理台页面登记一次性 code 后 302 到业务 BFF */}
+        <Route path="/oauth/authorize" element={<OAuthAuthorize />} />
 
         <Route element={<SecurityLayout />}>
           <Route element={<AppLayout />}>
-            {buildBusinessRoutes()}
+            {/* 只有这一支会加载 AIBase */}
+            <Route element={<AIHostLayout />}>
+              {buildBusinessRoutes()}
+            </Route>
+            {/* 个人中心 / 会话管理：保留管理台外壳，但不加载 AIBase */}
             <Route path="/account/center" element={<AccountCenter />} />
             <Route path="/account/sessions" element={<AccountSessions />} />
           </Route>

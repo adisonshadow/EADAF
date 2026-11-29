@@ -1,4 +1,3 @@
-import { useAIChatDisplayMode } from '@eadaf/ai-base';
 import { ApiOutlined, PartitionOutlined, CopyOutlined, WarningOutlined, ReadOutlined, CloudUploadOutlined } from '@ant-design/icons';
 import { Alert, Button, Segmented, Spin, Tag, Tooltip, Tree, Typography } from 'antd';
 import { message } from '@/utils/antdAppApis';
@@ -590,7 +589,6 @@ function ServiceDetail({
 }
 
 const ApplicationPublicApiCatalogPage: React.FC = () => {
-  useAIChatDisplayMode('hidden');
   const location = useLocation();
   const navigate = useNavigate();
   const { code } = useParams<{ code: string }>();
