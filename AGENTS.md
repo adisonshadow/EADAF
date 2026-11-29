@@ -123,6 +123,21 @@ gh pr merge <n> --merge
 - 纯排版 / 内部维护说明不升版本；一次 PR 只升一次，取最高一档。
 - 升了就必须同时改 frontmatter `version` 和版本记录表第一行，两处一致。
 
+## 页面分层：谁可以加载 AIBase
+
+页面分两种：**需要 AI 助手的**和**完全不需要的**。不要用"先挂载再隐藏"实现后者（`AIChatDisplay mode="hidden"`、`hiddenPaths` 都是加载后的补救，会闪一下）。
+
+- 只有 AI 路由分支（`frontend/src/ai/AIHost.tsx` 及其下游）允许 `import '@eadaf/ai-base'`；Provider、主题同步、Tool 插件、`style.css` 全在那一个懒加载 chunk 里。
+- 以下页面**一律不得**静态引入 ai-base：登录 / 退出 / 重置密码 / OAuth 授权 / 公开 API 文档（`/public/applications/**`）/ 个人中心 / 会话管理 / 4xx 5xx。
+- 新增业务页：写进 `frontend/src/routes/semanticRegistry.ts` 的语义清单，自动落在 AI 分支。
+- 新增非 AI 页：放在 `frontend/src/routes/index.tsx` 里 AI 分支**之外**的 `<Route>`，并确认它不 import ai-base。
+- 改完跑一次校验（先构建）：
+
+```bash
+pnpm --filter ./frontend build
+pnpm check:ai-bundle
+```
+
 ## 开发期同步到测试服务器
 
 用户说「同步到远程 / 推到测试机 / 改完叫我测试」时，**不要打包上传**，用增量同步：

@@ -22,7 +22,8 @@
     "sync:app": "node scripts/sync.cjs app",
     "sync:off": "node scripts/sync.cjs off",
     "sync:status": "node scripts/sync.cjs status",
-    "sync:help": "node scripts/sync.cjs help"
+    "sync:help": "node scripts/sync.cjs help",
+    "check:ai-bundle": "node scripts/check-ai-bundle.cjs"
   },
   "devDependencies": {
     "tsx": "^4.23.12"
