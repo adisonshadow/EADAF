@@ -1,0 +1,30 @@
+/* 登录/授权/重置密码页共用的外框样式（AuthPageFrame 自己引入，不依赖各页面） */
+
+.auth-version {
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
+  z-index: 2;
+
+  font-size: 12px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+
+  /* 半透明灰字：浅色背景上用黑、暗色背景上用白 */
+  color: rgba(0, 0, 0, 0.32);
+  user-select: none;
+  pointer-events: none; /* 纯展示，不挡下面的按钮/链接 */
+}
+
+.auth-page[data-theme='dark'] .auth-version {
+  color: rgba(255, 255, 255, 0.32);
+}
+
+@media (max-width: 768px) {
+  .auth-version {
+    right: 10px;
+    bottom: 8px;
+    font-size: 11px;
+  }
+}

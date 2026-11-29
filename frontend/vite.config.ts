@@ -36,6 +36,20 @@ function watchErrorGuard(): Plugin {
   };
 }
 
+/**
+ * 仓库根 package.json 的 version：登录页右下角展示的版本号。
+ * 打包时就固化成常量，现场看到的版本 = 构建这个 dist 的源码版本，不需要再请求接口。
+ */
+function readRootVersion(): string {
+  try {
+    const raw = fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8');
+    const version = JSON.parse(raw)?.version;
+    return typeof version === 'string' && version ? version : '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
 /** pnpm 隔离下 frontend 解析不到 lodash-es，从仓库 .pnpm store 取已安装副本 */
 function resolveLodashEs(): string {
   const hoisted = path.resolve(__dirname, 'node_modules/lodash-es');
@@ -222,5 +236,7 @@ export default defineConfig({
     // （public/runtime-config.js 或后端 /api/v1/system/runtime-config，见 src/config/deployConfig.ts）
     'process.env.APP_API_BASE_URL': JSON.stringify(APP_ENV.prodApiBaseUrl),
     'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV || 'development'),
+    // 登录页右下角版本号，见 src/config/appVersion.ts
+    __EADAF_VERSION__: JSON.stringify(readRootVersion()),
   },
 });
