@@ -21,10 +21,18 @@ CREATE TABLE eadaf.departments (
     parent_id UUID,
     status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE' CHECK(status IN ('ACTIVE', 'DISABLED', 'ARCHIVED')),
     description TEXT,
+    -- 临时组：到期后组织绑定的角色不再被成员继承；非临时组这两个字段固定为 false / NULL
+    is_temporary BOOLEAN NOT NULL DEFAULT FALSE,
+    expires_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     deleted_at TIMESTAMPTZ
 );
+
+-- 临时组必须有明确的过期时间
+ALTER TABLE eadaf.departments
+ADD CONSTRAINT chk_departments_temporary_expiry
+CHECK (is_temporary = FALSE OR expires_at IS NOT NULL);
 
 -- 添加部门自引用外键
 ALTER TABLE eadaf.departments

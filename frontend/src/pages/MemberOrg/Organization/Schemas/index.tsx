@@ -1,6 +1,7 @@
 import { ProFormColumnsType } from "@ant-design/pro-components";
 import UUIDDisplay from "@/components/UUIDDisplay";
 import { Tag } from 'antd';
+import dayjs from 'dayjs';
 import { getDepartmentsTree } from "@/services/EADAF/api/departments";
 import { useEffect, useState } from "react";
 import type { MixedFieldType } from "@/types/schema";
@@ -58,6 +59,42 @@ export const fieldDefinitions: MixedFieldType[] = [
     ifShowInTable: true,
     ifShowInDetail: true,
     ifShowInForm: true,
+  },
+  {
+    title: "临时组",
+    dataIndex: "is_temporary",
+    valueType: 'switch',
+    formItemProps: {
+      tooltip: '临时组到期后，绑定的角色自动失效（成员不再继承）；过期时间随时可改',
+    },
+    fieldProps: {
+      checkedChildren: '是',
+      unCheckedChildren: '否',
+    },
+    ifShowInTable: true,
+    hideInSearch: true,
+    ifShowInDetail: true,
+    ifShowInForm: true,
+    width: 100,
+  },
+  {
+    title: "过期时间",
+    dataIndex: "expires_at",
+    valueType: 'dateTime',
+    formItemProps: {
+      tooltip: '仅临时组需要；到期后该组织绑定的角色立即失效',
+    },
+    fieldProps: {
+      showTime: true,
+      format: 'YYYY-MM-DD HH:mm',
+      style: { width: '100%' },
+      placeholder: '请选择过期时间',
+    },
+    ifShowInTable: true,
+    hideInSearch: true,
+    ifShowInDetail: true,
+    ifShowInForm: true,
+    width: 190,
   },
   {
     title: "创建时间",
@@ -129,6 +166,29 @@ export const tableColumns = attachCreatedUpdatedAtColumnRender(
         },
       };
     }
+    if (field.dataIndex === 'is_temporary') {
+      return {
+        ...field,
+        width: field.width,
+        render: (_: unknown, record: any) => {
+          if (!record.is_temporary) return <span style={{ color: 'rgba(0,0,0,0.45)' }}>常设</span>;
+          return <Tag color={record.expired ? 'red' : 'blue'}>{record.expired ? '已过期' : '临时组'}</Tag>;
+        },
+      };
+    }
+    if (field.dataIndex === 'expires_at') {
+      return {
+        ...field,
+        width: field.width,
+        render: (_: unknown, record: any) => {
+          if (!record.is_temporary || !record.expires_at) return '-';
+          const text = dayjs(record.expires_at).format('YYYY-MM-DD HH:mm');
+          return record.expired
+            ? <span style={{ color: '#cf1322' }}>{text}（已过期）</span>
+            : <span>{text}</span>;
+        },
+      };
+    }
     if (field.dataIndex === 'role_ids') {
       return {
         ...field,
@@ -139,7 +199,12 @@ export const tableColumns = attachCreatedUpdatedAtColumnRender(
           return (
             <>
               {roles.map((role: { role_id: string; role_name: string }) => (
-                <Tag key={role.role_id}>{role.role_name}</Tag>
+                <Tag
+                  key={role.role_id}
+                  style={record.expired ? { opacity: 0.45, textDecoration: 'line-through' } : undefined}
+                >
+                  {role.role_name}
+                </Tag>
               ))}
             </>
           );
@@ -158,6 +223,21 @@ export const departmentDetailFormColumns = fieldDefinitions
   .filter(field => field.ifShowInDetail)
   .map(field => {
     const { width, ...rest } = field;
+    if (field.dataIndex === 'is_temporary') {
+      return {
+        ...rest,
+        render: (_: unknown, record: any) => (record.is_temporary ? '是' : '否'),
+      };
+    }
+    if (field.dataIndex === 'expires_at') {
+      return {
+        ...rest,
+        render: (_: unknown, record: any) =>
+          record.is_temporary && record.expires_at
+            ? `${dayjs(record.expires_at).format('YYYY-MM-DD HH:mm')}${record.expired ? '（已过期）' : ''}`
+            : '-',
+      };
+    }
     if (field.dataIndex === 'role_ids') {
       return {
         ...rest,
@@ -167,7 +247,12 @@ export const departmentDetailFormColumns = fieldDefinitions
           return (
             <>
               {roles.map((role: { role_id: string; role_name: string }) => (
-                <Tag key={role.role_id}>{role.role_name}</Tag>
+                <Tag
+                  key={role.role_id}
+                  style={record.expired ? { opacity: 0.45, textDecoration: 'line-through' } : undefined}
+                >
+                  {role.role_name}
+                </Tag>
               ))}
             </>
           );

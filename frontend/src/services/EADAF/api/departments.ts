@@ -42,6 +42,10 @@ export async function postDepartments(
     parent_id?: string;
     /** 部门状态 */
     status?: 'ACTIVE' | 'DISABLED';
+    /** 是否临时组：true 时必须给 expires_at，到期后绑定角色失效 */
+    is_temporary?: boolean;
+    /** 临时组过期时间（ISO 字符串） */
+    expires_at?: string | null;
   },
   options?: { [key: string]: any },
 ) {
@@ -54,6 +58,10 @@ export async function postDepartments(
       description?: string;
       parent_id?: string;
       status?: string;
+      is_temporary?: boolean;
+      expires_at?: string | null;
+      expired?: boolean;
+      effective_status?: string;
       created_at?: string;
     };
   }>('/api/v1/departments', {
@@ -106,6 +114,10 @@ export async function putDepartmentsDepartmentId(
     parent_id?: string;
     /** 部门状态 */
     status?: 'ACTIVE' | 'DISABLED';
+    /** 是否临时组（true 时必须给 expires_at） */
+    is_temporary?: boolean;
+    /** 临时组过期时间（ISO 字符串）；改它即可延长/提前失效 */
+    expires_at?: string | null;
   },
   options?: { [key: string]: any },
 ) {
@@ -119,6 +131,10 @@ export async function putDepartmentsDepartmentId(
       description?: string;
       parent_id?: string;
       status?: string;
+      is_temporary?: boolean;
+      expires_at?: string | null;
+      expired?: boolean;
+      effective_status?: string;
       updated_at?: string;
     };
   }>(`/api/v1/departments/${param0}`, {

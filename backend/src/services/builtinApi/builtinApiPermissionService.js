@@ -1,6 +1,7 @@
 const { match } = require('path-to-regexp');
 const { BuiltinApiConfig, User, Role, UserRole } = require('../../models');
 const { listBuiltinApis, getBuiltinApiByCode } = require('./catalog');
+const { loadInheritedRolesForUser, isDepartmentUsableById } = require('../roleBindingService');
 
 /** 系统内置应用 code：该应用为 EADAF 本系统，拥有全部内置 API 访问权，不受授权范围限制 */
 const SYSTEM_APPLICATION_CODE = 'EADAF';
@@ -154,17 +155,37 @@ async function enrichUserAuthContext(authContext) {
   const hasDept = Boolean(authContext.departmentId);
   const hasRoleCodes = Array.isArray(authContext.roleCodes) && authContext.roleCodes.length > 0;
 
-  if (hasRoleIds && hasDept && hasRoleCodes) {
-    return authContext;
+  let fromDb = null;
+  if (!(hasRoleIds && hasDept && hasRoleCodes)) {
+    fromDb = await resolveUserAuthFromDb(authContext.userId);
   }
 
-  const fromDb = await resolveUserAuthFromDb(authContext.userId);
   return {
     ...authContext,
-    roleIds: hasRoleIds ? authContext.roleIds : fromDb.roleIds,
-    roleCodes: hasRoleCodes ? authContext.roleCodes : fromDb.roleCodes,
-    departmentId: hasDept ? authContext.departmentId : fromDb.departmentId,
+    roleIds: hasRoleIds ? authContext.roleIds : (fromDb?.roleIds || []),
+    roleCodes: hasRoleCodes ? authContext.roleCodes : (fromDb?.roleCodes || []),
+    departmentId: hasDept ? authContext.departmentId : (fromDb?.departmentId || null),
   };
+}
+
+/**
+ * 把「组织绑定的角色」并入调用者角色。
+ *
+ * 每次都实时解析，不吃 userAuthCache：临时组过期要让权限立刻失效，
+ * 不能等缓存过期。组织停用/过期时 loadInheritedRolesForUser 返回空数组。
+ */
+async function withInheritedDepartmentRoles(authContext) {
+  if (!authContext?.departmentId) return authContext;
+  const inherited = await loadInheritedRolesForUser({ department_id: authContext.departmentId });
+  if (!inherited.length) return authContext;
+
+  const roleIds = new Set((authContext.roleIds || []).map(String));
+  const roleCodes = new Set(authContext.roleCodes || []);
+  for (const role of inherited) {
+    if (role.role_id) roleIds.add(String(role.role_id));
+    if (role.code) roleCodes.add(role.code);
+  }
+  return { ...authContext, roleIds: [...roleIds], roleCodes: [...roleCodes] };
 }
 
 /**
@@ -196,6 +217,7 @@ async function assertBuiltinApiAccess(ctx, matched) {
   }
 
   authContext = await enrichUserAuthContext(authContext);
+  authContext = await withInheritedDepartmentRoles(authContext);
 
   if ((authContext.roleCodes || []).includes(SUPER_ADMIN_ROLE_CODE)) {
     return;
@@ -214,6 +236,10 @@ async function assertBuiltinApiAccess(ctx, matched) {
     const deptId = authContext.departmentId ? String(authContext.departmentId) : null;
     if (!deptId || !restriction.departmentIds.includes(deptId)) {
       throw Object.assign(new Error('无权访问该内置 API：组织不满足'), { status: 403 });
+    }
+    // 临时组过期或组织停用后，这个「组织」不再能换来权限
+    if (!(await isDepartmentUsableById(deptId))) {
+      throw Object.assign(new Error('无权访问该内置 API：所属组织已失效'), { status: 403 });
     }
   }
 }

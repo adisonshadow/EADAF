@@ -46,6 +46,15 @@ const departmentResourceId = (ctx) => ctx.params.department_id;
  *                 enum: [ACTIVE, DISABLED]
  *                 default: ACTIVE
  *                 example: "ACTIVE"
+ *               is_temporary:
+ *                 type: boolean
+ *                 description: 是否临时组；为 true 时必须给 expires_at，到期后组织绑定的角色不再被成员继承
+ *                 default: false
+ *               expires_at:
+ *                 type: string
+ *                 format: date-time
+ *                 nullable: true
+ *                 description: 临时组过期时间；非临时组传 null
  *     responses:
  *       201:
  *         description: 创建成功
@@ -378,6 +387,14 @@ router.get('/:department_id', authWithBuiltinApiGuard, DepartmentController.getB
  *                 description: 部门状态
  *                 enum: [ACTIVE, DISABLED]
  *                 example: "ACTIVE"
+ *               is_temporary:
+ *                 type: boolean
+ *                 description: 是否临时组；true 时必须给 expires_at，false 会清空 expires_at
+ *               expires_at:
+ *                 type: string
+ *                 format: date-time
+ *                 nullable: true
+ *                 description: 临时组过期时间；改它即可延长或提前失效
  *     responses:
  *       200:
  *         description: 更新成功

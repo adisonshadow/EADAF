@@ -31,6 +31,13 @@ const PAGE_TITLE: Record<OrganizationPageMode, string> = {
 
 const LIST_PATH = '/member_org/organization';
 
+/** 表单里的日期可能是 dayjs / Date / 'YYYY-MM-DD HH:mm:ss'，统一转 ISO 给后端 */
+const toIsoOrNull = (input: unknown): string | null => {
+  if (!input) return null;
+  const date = input instanceof Date ? input : new Date(String(input).replace(' ', 'T'));
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+};
+
 interface OrganizationFormPageProps {
   mode: OrganizationPageMode;
 }
@@ -45,6 +52,8 @@ const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({ mode }) => 
   const [saving, setSaving] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [departmentTree, setDepartmentTree] = useState<any[]>([]);
+  /** 临时组开关：关掉时隐藏过期时间，并在提交时把它清空 */
+  const [isTemporary, setIsTemporary] = useState(false);
 
   const loadDepartmentTree = useCallback(async () => {
     try {
@@ -89,20 +98,36 @@ const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({ mode }) => 
   );
 
   const formColumns = useMemo(() => {
-    if (mode === 'create') {
-      return injectFormOptions(departmentEditFormColumns);
-    }
-    return injectFormOptions([
-      {
-        title: '部门ID',
-        dataIndex: 'department_id',
-        valueType: 'text' as const,
-        readonly: true,
-        colProps: { span: 12 },
-      },
-      ...departmentEditFormColumns,
-    ]);
-  }, [injectFormOptions, mode]);
+    const base = (mode === 'create'
+      ? departmentEditFormColumns
+      : [
+          {
+            title: '部门ID',
+            dataIndex: 'department_id',
+            valueType: 'text' as const,
+            readonly: true,
+            colProps: { span: 12 },
+          },
+          ...departmentEditFormColumns,
+        ]) as typeof departmentEditFormColumns;
+
+    // 只有临时组才显示过期时间，且必填
+    const visible = base
+      .filter((column) => column.dataIndex !== 'expires_at' || isTemporary)
+      .map((column) =>
+        column.dataIndex === 'expires_at'
+          ? {
+              ...column,
+              formItemProps: {
+                ...(column.formItemProps || {}),
+                rules: [{ required: true, message: '请选择过期时间' }],
+              },
+            }
+          : column,
+      );
+
+    return injectFormOptions(visible);
+  }, [injectFormOptions, mode, isTemporary]);
 
   const loadDetail = useCallback(async () => {
     if (mode !== 'edit' || !id) return;
@@ -124,6 +149,7 @@ const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({ mode }) => 
           [],
       };
       formRef.current?.setFieldsValue(processedData);
+      setIsTemporary(Boolean(detail.is_temporary));
     } catch {
       message.error('获取部门详情失败');
       navigateToList(LIST_PATH, { replace: true });
@@ -147,10 +173,21 @@ const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({ mode }) => 
   const handleFinish = async (value: Record<string, unknown>) => {
     try {
       setSaving(true);
+      const temporary = Boolean(value.is_temporary);
+      if (temporary && !value.expires_at) {
+        message.error('临时组必须设置过期时间');
+        return false;
+      }
+      const temporaryFields = {
+        is_temporary: temporary,
+        expires_at: temporary ? toIsoOrNull(value.expires_at) : null,
+      };
+
       if (mode === 'create') {
         const response = await postDepartments({
           name: String(value.name || ''),
           parent_id: (value.parent_id as string) || undefined,
+          ...temporaryFields,
         });
 
         if (!response.code || response.code < 200 || response.code >= 300) {
@@ -179,6 +216,7 @@ const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({ mode }) => 
         {
           name: String(value.name || ''),
           parent_id: (value.parent_id as string) || undefined,
+          ...temporaryFields,
         },
       );
 
@@ -259,6 +297,7 @@ const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({ mode }) => 
             columns={formColumns}
             submitter={false}
             onFinish={handleFinish}
+            onValuesChange={(_, allValues) => setIsTemporary(Boolean(allValues.is_temporary))}
             grid
             rowProps={{ gutter: [16, 16] }}
             colProps={{ span: 12 }}

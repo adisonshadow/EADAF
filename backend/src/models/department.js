@@ -33,6 +33,19 @@ const Department = sequelize.define('Department', {
     field: 'description',
     comment: '部门描述'
   },
+  is_temporary: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+    field: 'is_temporary',
+    comment: '是否临时组：为 true 时必须设置 expires_at，到期后绑定角色失效'
+  },
+  expires_at: {
+    type: DataTypes.DATE,
+    allowNull: true,
+    field: 'expires_at',
+    comment: '临时组过期时间；非临时组为 NULL'
+  },
   created_at: {
     type: DataTypes.DATE,
     defaultValue: DataTypes.NOW,

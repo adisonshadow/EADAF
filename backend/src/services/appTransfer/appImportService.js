@@ -773,6 +773,9 @@ class ImportContext {
                 parent_id: parentTargetId || null,
                 status: dept.status ?? 'ACTIVE',
                 description: dept.description ?? null,
+                // 临时组配置随包走，否则导入后临时组会变成永久组织
+                is_temporary: dept.is_temporary ?? false,
+                expires_at: dept.expires_at ?? null,
               }, { transaction });
               section.counts.created += 1;
               resolved.set(dept.department_id, created.department_id);
