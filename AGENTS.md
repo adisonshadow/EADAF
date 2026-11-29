@@ -113,6 +113,16 @@ gh pr merge <n> --merge
 - 新增或改名一种说明：同时改 `docs/pack-guides/catalog.json`。预览接口和 `pack-eadaf.sh` / `pack-app.sh` 都读这张表。
 - 不要把 `docs/` 挂到网页上。页面只传 `target` 和 `kind`，不能传文件路径。
 
+## 改 `docs/eadaf-api-skill/SKILL.md` 的版本规则
+
+这份文件是对外契约：经 `GET /api/v1/applications-public/{key}/api-skill.md` 匿名下发，响应头回 `version`。改它时按 [SKILL.md](docs/eadaf-api-skill/SKILL.md) §11.1 执行：
+
+- **第一位**（`1.x.x` → `2.0.0`）：破坏兼容或整体重写，**先问用户**，不要自动改。
+- **第二位**：新增接口 / 参数 / 章节等向后兼容的能力，Agent 按改动内容自己判断。
+- **第三位**：纠错、补边界、删冗余、改措辞，Agent 按改动内容自己判断。
+- 纯排版 / 内部维护说明不升版本；一次 PR 只升一次，取最高一档。
+- 升了就必须同时改 frontmatter `version` 和版本记录表第一行，两处一致。
+
 ## 开发期同步到测试服务器
 
 用户说「同步到远程 / 推到测试机 / 改完叫我测试」时，**不要打包上传**，用增量同步：
