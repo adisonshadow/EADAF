@@ -62,13 +62,14 @@ const PackGuideButton: React.FC<{
         width="100vw"
         style={{ top: 0, margin: 0, paddingBottom: 0, maxWidth: '100vw' }}
         styles={{
-          content: {
+          body: {
             height: '100vh',
             borderRadius: 0,
             display: 'flex',
             flexDirection: 'column',
+            flex: 1,
+            overflow: 'auto',
           },
-          body: { flex: 1, overflow: 'auto' },
         }}
       >
         {loading ? (

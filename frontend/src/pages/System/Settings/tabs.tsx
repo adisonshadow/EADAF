@@ -1181,6 +1181,7 @@ export const ApiServiceSettingsTab: React.FC = () => {
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [allowWriteOperations, setAllowWriteOperations] = useState(false);
   const [testAutoRollback, setTestAutoRollback] = useState(true);
+  const [writeValidationMode, setWriteValidationMode] = useState<'off' | 'warn' | 'reject'>('off');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1190,6 +1191,7 @@ export const ApiServiceSettingsTab: React.FC = () => {
         const data = getApiData<API.SystemFeatures>(res);
         setAllowWriteOperations(Boolean(data?.apiServiceAllowWriteOperations));
         setTestAutoRollback(data?.apiServiceTestAutoRollback !== false);
+        setWriteValidationMode(data?.writeValidationMode ?? 'off');
       }
     } finally {
       setLoading(false);
@@ -1214,6 +1216,22 @@ export const ApiServiceSettingsTab: React.FC = () => {
         message.success('已保存');
       } else {
         message.error(res.message || '保存失败');
+      }
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const handleWriteValidationMode = async (mode: 'off' | 'warn' | 'reject') => {
+    setSavingKey('writeValidationMode');
+    try {
+      const res = await putSystemFeatures({ writeValidationMode: mode });
+      if (isApiSuccess(res)) {
+        const data = getApiData<API.SystemFeatures>(res);
+        setWriteValidationMode(data?.writeValidationMode ?? mode);
+        message.success('已保存');
+      } else {
+        message.error(res.message || '淇濆瓨澶辫触');
       }
     } finally {
       setSavingKey(null);
@@ -1256,6 +1274,29 @@ export const ApiServiceSettingsTab: React.FC = () => {
             disabled={!allowWriteOperations}
             loading={savingKey === 'apiServiceTestAutoRollback'}
             onChange={(checked) => void handleSave('apiServiceTestAutoRollback', checked)}
+          />
+        </div>
+        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
+          <div>
+            <Typography.Text strong>写入校验（高级）</Typography.Text>
+            <div style={{ color: '#888', fontSize: 12, marginTop: 4 }}>
+              默认关闭，不影响现有写入。仅对网关实体 create / update 生效（自定义 SQL / TypeScript Handler 不受影响）。
+              <br />
+              仅告警：非法数据放行并记日志；拒绝：返回 400 与 validationErrors，阻止落库。
+              <br />
+              校验范围：必填（新建）、类型、varchar 长度、字段枚举。建议先用“仅告警”观察，再切“拒绝”。
+            </div>
+          </div>
+          <Select
+            value={writeValidationMode}
+            loading={savingKey === 'writeValidationMode'}
+            style={{ width: 160, flex: '0 0 auto' }}
+            onChange={(value) => void handleWriteValidationMode(value as 'off' | 'warn' | 'reject')}
+            options={[
+              { value: 'off', label: '关闭（默认）' },
+              { value: 'warn', label: '仅告警' },
+              { value: 'reject', label: '拒绝非法写入' },
+            ]}
           />
         </div>
       </Space>

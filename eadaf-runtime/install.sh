@@ -394,7 +394,12 @@ write_stack_env() {
   upsert_env MINIO_HOST_PORT "$MINIO_HOST_PORT"
   upsert_env MYSQL_HOST_PORT "$MYSQL_HOST_PORT"
   local host="${PUBLIC_HOST:-localhost}" scheme="${PUBLIC_SCHEME:-http}" extra=""
-  upsert_env EADAF_PUBLIC_URL "${scheme}://${host}:${EADAF_WEB_HOST_PORT}"
+  # 域名 + HTTPS 反代：PUBLIC_URL 显式给出完整地址时以它为准（不再拼端口）
+  if [[ -n "${PUBLIC_URL:-}" ]]; then
+    upsert_env EADAF_PUBLIC_URL "${PUBLIC_URL%/}"
+  else
+    upsert_env EADAF_PUBLIC_URL "${scheme}://${host}:${EADAF_WEB_HOST_PORT}"
+  fi
   if [[ "$USE_MYSQL" == "1" ]]; then
     extra=" MySQL=${MYSQL_HOST_PORT}"
   fi

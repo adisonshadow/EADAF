@@ -9,6 +9,9 @@ cd eadaf-runtime
 
 编辑 `.env`：`PUBLIC_HOST`、`JWT_SECRET`、`ENCRYPTION_KEY`、数据库口令。
 
+- 纯 IP + 端口直访（默认）：`PUBLIC_HOST` 填服务器 IP 或域名，`PUBLIC_SCHEME=http`，`PUBLIC_URL` 留空。
+- 域名 + HTTPS 反向代理（浏览器只访问 443）：`PUBLIC_SCHEME=https`，并把 `PUBLIC_URL` 填成完整地址（如 `https://eadaf.example.com`，末尾不要斜杠、不要带端口）。平台访问地址展示和业务应用的登录跳转都会用它。
+
 ```bash
 chmod +x install.sh up.sh status.sh ctl.sh init-db.sh
 ./install.sh

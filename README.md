@@ -244,7 +244,7 @@ pnpm pack:app      # 业务应用包 → deploy-artifacts/APP/
 
 本地开发默认 API `29526`、管理端 `29527`，监听 `0.0.0.0`。修改本地端口时同时改 `backend/.env.*` 与 `frontend/config/env.ts`。
 
-部署服务器上的安装包只改宿主机映射和 `EADAF_PUBLIC_URL`。容器内端口保持 9526 / 9527，nginx 把 `/api` 反代到 `eadaf-api:9526`。前端生产构建使用相对路径 `/api/v1`。
+部署服务器上的安装包只改宿主机映射和对外地址：纯 IP 直访改 `PUBLIC_HOST` / `PUBLIC_SCHEME` / `EADAF_WEB_HOST_PORT`；域名 + HTTPS 反代再填 `PUBLIC_URL`（如 `https://eadaf.example.com`，不带端口）。容器内端口保持 9526 / 9527，nginx 把 `/api` 反代到 `eadaf-api:9526`。前端生产构建使用相对路径 `/api/v1`。
 
 ### 7.3 配置文件
 

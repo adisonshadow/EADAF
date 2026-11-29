@@ -165,29 +165,55 @@ pnpm pack:app
 
 > FPCU2 仓库里那几个 seed 脚本仍然保留，作为**开发/演示**用途手工执行（`cd backend && node --env-file=.env.development scripts/seed-fpcu-*.mjs`），只是不再由应用包自动触发。
 
-### 5.2 排障：登录成功后却跳到 localhost
+### 5.2 排障：登录成功后却跳到 localhost 或旧端口
 
-链路是两跳，**两跳都要查**；成因都是「地址按请求 Host 推导，而那一跳的 Host 是 localhost」。
+链路是两跳，**两跳都要查**；成因都是「地址按请求 Host 推导，而那一跳的 Host / 协议 / 端口不是浏览器实际用的那个」。
 
-**第一跳：EADAF → BFF（回调地址里的 localhost）**
+**第一跳：应用前端 → EADAF 登录页**
 
-若应用注册用的是「跟随本系统域名/IP」（`redirect_uri` 存 `:13303/auth/callback` 这类后缀），EADAF 是按**登录请求**的 Host 拼完整地址的——不是按浏览器地址栏，也不是按回调请求。所以只要登录请求的 Host 是 `localhost`，或中途有反向代理/开发代理改写了 Host，回调就会变成 localhost。
+应用前端默认用「当前页面 hostname + `EADAF_WEB_HOST_PORT`」拼登录地址。域名 + HTTPS 反代部署时端口不该出现、主机名也通常不同，必须显式配置平台 `.env` 的 `PUBLIC_URL`（业务应用登录跳转读它；也可用 `EADAF_FRONTEND_URL` 单独覆盖）。改完 `.env` 后在应用包目录执行 `./restart.sh` 重建应用容器；`docker restart` 不会重新读取 `.env`。
+
+**第二跳：EADAF → 应用回调 → 应用前端**
+
+- 回调地址：IP 直访时用「跟随 Host」的端口后缀（如 `:13303/auth/callback`）；域名模式必须在管理端登记**完整地址**（如 `https://fpcu.example.com/auth/callback`），并关闭「自动跟随本系统域名/IP」。
+- 回调到应用后跳前端：BFF 默认按回调请求的 Host + 应用前端端口拼地址。域名模式配 `FPCU2_FRONTEND_URL` + `FRONTEND_URL_FORCE=1`；BFF 对外根和前端不同域时才另配 `FPCU2_PUBLIC_API_BASE_URL` + `FPCU2_PUBLIC_API_BASE_URL_FORCE=1`，不配则跟随 `FPCU2_FRONTEND_URL`。
+- 回调若是 EADAF 服务端发起的，Host 可能是 localhost；显式配置的绝对地址优先，所以域名模式不受影响。
+
+排查命令（`<application_id>` 换成 FPCU 的 ID）：
 
 ```bash
-# 两种 Host 的返回应当一致；不一致说明仍按 Host 推导，去找是谁改了 Host
-curl -s -H 'Host: localhost:9526'    http://127.0.0.1:9526/api/v1/applications-sso/<application_id> | grep -o '"redirect_uri":"[^"]*"'
-curl -s -H 'Host: 192.168.1.10:9526' http://127.0.0.1:9526/api/v1/applications-sso/<application_id> | grep -o '"redirect_uri":"[^"]*"'
+# 1) EADAF 侧实际使用的回调地址（IP 模式两种 Host 应一致；域名模式应是完整域名地址）
+curl -s http://127.0.0.1:9526/api/v1/applications-sso/<application_id> | grep -o '"redirect_uri":"[^"]*"'
+curl -s https://eadaf.example.com/api/v1/applications-sso/<application_id> | grep -o '"redirect_uri":"[^"]*"'
+
+# 2) 应用容器实际拿到的运行时配置（应有 eadafPublicUrl / bffPublicUrl）
+curl -s https://fpcu.example.com/runtime-config.js
+
+# 3) 应用 BFF 认为的对外地址（callback_url 应与管理端登记的一致）
+curl -s https://fpcu.example.com/auth/sso-config
 ```
 
-**第二跳：BFF → 管理端（302 目标里的 localhost）**
+### 5.3 域名 + HTTPS 反向代理部署（可选）
 
-BFF 的 `/auth/callback` 默认按**那一跳请求的 Host** 拼管理端地址。回调若是 EADAF 服务端发起的（Host 可能是 localhost），浏览器就会被转到 `http://localhost:<FPCU2_WEB_HOST_PORT>/auth/callback`。对策是在平台 `.env` 显式固定管理端地址（两个 `_FORCE` 必须为 `1` 才生效）：
+纯 IP + 端口直访是默认方式，不用配任何东西。用域名访问时，配置全部落在**平台 `.env`**（不是应用包的构建参数），改完重建应用容器即可生效，不用重新打包应用：
 
 ```bash
-FPCU2_FRONTEND_URL=http://192.168.1.10:13308
+# <平台目录>/.env
+PUBLIC_URL=https://eadaf.example.com          # 浏览器打开 EADAF 的地址
+FPCU2_FRONTEND_URL=https://fpcu.example.com   # 浏览器打开应用的地址
 FRONTEND_URL_FORCE=1
-FPCU2_PUBLIC_API_BASE_URL=http://192.168.1.10:13303
-FPCU2_PUBLIC_API_BASE_URL_FORCE=1
+# 仅当 BFF 有独立对外域名时才需要：
+# FPCU2_PUBLIC_API_BASE_URL=https://fpcu-api.example.com
+# FPCU2_PUBLIC_API_BASE_URL_FORCE=1
 ```
 
-> 注意：`pack-app.sh` 会主动删掉 `.env` 里的 `SSO_CALLBACK_URL` / `FPCU2_PUBLIC_URL` / `FPCU2_PUBLIC_API_BASE_URL` 等绝对 URL（见脚本里「清掉易误导的绝对对外 URL」那段），目的是避免旧包残留的 localhost 盖过 Host 跟随。真要固定成绝对地址，就得在应用安装**之后**再写回 `.env` 并重启 BFF。
+步骤：
+
+1. 反代把 `fpcu.example.com:443` 转到应用前端 `13308`、`eadaf.example.com:443` 转到平台前端 `9527`；保留原始 `Host`，传 `X-Forwarded-Proto: https`。域名启用后 `13303` / `13308` / `9526` / `9527` 不必再对外暴露。
+2. 管理端 → 应用 → FPCU → SSO：重定向 URI 填 `https://fpcu.example.com/auth/callback`，关闭「自动跟随本系统域名/IP」。
+3. 应用包目录执行 `DEPLOY_ROOT=/path/to/eadaf-runtime ./restart.sh`，浏览器 `Ctrl+F5`。
+4. 按 §5.2 的三条 curl 自检。
+
+细节和「退回 IP 模式」的步骤见打包进应用包的 [pack-guides/app-install.md](./pack-guides/app-install.md) 第 2、3 节。
+
+> `pack-app.sh` 生成的 `apply.sh` 只清掉指到 `localhost` / `127.0.0.1` 的旧地址，不再删除现场配好的绝对地址；升级/补丁时会沿用库里已登记的绝对 SSO 回调，不会悄悄重置回端口模式。`apply.sh` 同时会在包根目录生成 `restart.sh`，用于改完 `.env` 后重建应用容器。

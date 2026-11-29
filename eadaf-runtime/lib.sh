@@ -101,10 +101,17 @@ apply_public_host_urls() {
   local host="${PUBLIC_HOST:-localhost}"
   local scheme="${PUBLIC_SCHEME:-http}"
   local web_port="${EADAF_WEB_HOST_PORT:-9527}"
+  local public_url="${PUBLIC_URL:-}"
   [[ -n "$host" ]] || return 0
 
-  EADAF_PUBLIC_URL="${scheme}://${host}:${web_port}"
-  export EADAF_PUBLIC_URL PUBLIC_HOST="$host" PUBLIC_SCHEME="$scheme" EADAF_WEB_HOST_PORT="$web_port"
+  # 域名 + HTTPS 反代：显式配了 PUBLIC_URL 就以它为准，不按主机名 + 端口拼（端口不再对外）。
+  # 纯 IP 直访保持旧行为：PUBLIC_HOST + PUBLIC_SCHEME + EADAF_WEB_HOST_PORT。
+  if [[ -n "$public_url" ]]; then
+    EADAF_PUBLIC_URL="${public_url%/}"
+  else
+    EADAF_PUBLIC_URL="${scheme}://${host}:${web_port}"
+  fi
+  export EADAF_PUBLIC_URL PUBLIC_URL="$public_url" PUBLIC_HOST="$host" PUBLIC_SCHEME="$scheme" EADAF_WEB_HOST_PORT="$web_port"
 
   if [[ "$(uname -s)" == "Darwin" ]]; then
     sed -i '' \
@@ -115,7 +122,7 @@ apply_public_host_urls() {
       -e "s|^EADAF_PUBLIC_URL=.*|EADAF_PUBLIC_URL=${EADAF_PUBLIC_URL}|" \
       "$env_file"
   fi
-  log_ok "已按 PUBLIC_HOST=${host} 写入对外 URL"
+  log_ok "已写入对外 URL: ${EADAF_PUBLIC_URL}"
 }
 
 module_field() {
@@ -295,8 +302,11 @@ print_access_urls() {
   echo ""
   local web_port="${EADAF_WEB_HOST_PORT:-9527}"
   local api_port="${EADAF_API_HOST_PORT:-9526}"
+  # 域名 + HTTPS 反代时 EADAF_PUBLIC_URL 是完整地址；纯 IP 直访时按主机名 + 端口拼。
+  local web_url="${EADAF_PUBLIC_URL:-}"
+  [[ -n "$web_url" ]] || web_url="http://${host}:${web_port}"
   echo "访问地址:"
-  echo "  EADAF 管理端: http://${host}:${web_port}"
+  echo "  EADAF 管理端: ${web_url}"
   echo "  EADAF API:    http://${host}:${api_port}/api/v1/health"
   echo "  日志目录:     ./logs/api  ./logs/nginx"
   echo "  业务应用由单独的应用包安装，不在本底座内。"

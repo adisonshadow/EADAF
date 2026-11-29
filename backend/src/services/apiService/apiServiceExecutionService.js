@@ -31,6 +31,7 @@ const {
   normalizeWriteBody,
 } = require('./operationParameterSchemas');
 const { executeHandlerScript, buildHandlerContext } = require('./apiServiceHandlerRuntime');
+const { assertEntityWrite } = require('./writeValidationService');
 const { assertAccessAllowed } = require('./apiServicePermissionService');
 const {
   buildSqlExecutionParameters,
@@ -167,6 +168,7 @@ async function getTestExecutionOptions() {
   return {
     allowWriteOperations: Boolean(features.apiServiceAllowWriteOperations),
     testAutoRollback: features.apiServiceTestAutoRollback !== false,
+    writeValidationMode: features.writeValidationMode || 'off',
   };
 }
 
@@ -325,6 +327,13 @@ async function executeCreate(client, service, parameters, execContext = {}) {
   }
   // 契约：仅写入实体已建模字段（拒绝未建模列）
   body = normalizeWriteBody(body, execContext.entity, 'body') || body;
+  assertEntityWrite({
+    entity: execContext.entity,
+    enumMap: execContext.enumMap,
+    body,
+    operation: 'create',
+    mode: execContext.writeValidationMode,
+  });
   body = serializeWriteRow(body, execContext.entity);
   const keys = Object.keys(body);
   if (!keys.length) {
@@ -339,6 +348,13 @@ async function executeUpdateOne(client, service, parameters, execContext = {}) {
   const table = qualifiedTable(service, dbType);
   let patch = parameters.set || parameters.body || {};
   patch = normalizeWriteBody(patch, execContext.entity, parameters.set ? 'set' : 'body') || patch;
+  assertEntityWrite({
+    entity: execContext.entity,
+    enumMap: execContext.enumMap,
+    body: patch,
+    operation: 'updateOne',
+    mode: execContext.writeValidationMode,
+  });
   patch = serializeWriteRow(patch, execContext.entity);
   const keys = Object.keys(patch || {});
   if (!keys.length) {
@@ -604,7 +620,12 @@ async function runServiceOperation(serviceId, {
   let preview;
   let rolledBack = false;
   let rawWritePreview = null;
-  const execContext = { entity, enumMap, dbType: runtime.dbType };
+  const execContext = {
+    entity,
+    enumMap,
+    dbType: runtime.dbType,
+    writeValidationMode: executionOptions.writeValidationMode,
+  };
   const isGatewayEntityWrite = serviceForTest.scriptMode !== 'typescript'
     && !usesCustomWriteSql(serviceForTest)
     && Boolean(GATEWAY_WRITE_RECORD_KINDS[op]);
