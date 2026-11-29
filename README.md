@@ -1,6 +1,6 @@
 # EADAF
 
-企业智能数据应用底座（Enterprise AI-Driven Data Application Foundation）是一套面向企业应用的数据智能应用平台，由统一身份权限、三方应用接入、业务数据建模、API 服务与 AI 能力编排组成。本仓库是 **pnpm monorepo**。
+智能数据应用底座（Enterprise AI-Driven Data Application Foundation）是一套面向企业应用的数据智能应用平台，由统一身份权限、三方应用接入、业务数据建模、API 服务与 AI 能力编排组成。本仓库是 **pnpm monorepo**。
 
 ## 1. 仓库组成
 
