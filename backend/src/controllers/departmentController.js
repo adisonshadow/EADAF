@@ -3,44 +3,69 @@ const User = require('../models/user');
 const { Op } = require('sequelize');
 const { validate: isUuid } = require('uuid');
 const logger = require('../utils/logger');
-const { formatRole, assignRolesToEntity } = require('../services/roleBindingService');
+const { formatRole, assignRolesToEntity, invalidateDepartmentStateCache } = require('../services/roleBindingService');
+const { normalizeTemporaryFields, withExpiryState } = require('../services/departmentExpiry');
+
+/** 允许客户端写入的字段（其余一律忽略，避免 is_temporary 之类被顺手改掉） */
+const WRITABLE_FIELDS = ['name', 'description', 'parent_id', 'status'];
+const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+
+function auditSummary(department) {
+  return {
+    department_id: department.department_id,
+    name: department.name,
+    description: department.description,
+    parent_id: department.parent_id,
+    status: department.status,
+    is_temporary: department.is_temporary,
+    expires_at: department.expires_at,
+  };
+}
 
 class DepartmentController {
   // 创建部门
   static async create(ctx) {
     try {
-      const { name, description, parent_id, status = 'ACTIVE' } = ctx.request.body;
+      const body = ctx.request.body || {};
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      if (!name) {
+        ctx.status = 400;
+        ctx.body = { code: 400, message: '部门名称不能为空', data: null };
+        return;
+      }
 
-      // 创建部门
+      // 临时组必须有过期时间；常设组会强制清空 expires_at
+      const temporaryFields = normalizeTemporaryFields(body, {});
+
       const department = await Department.create({
         name,
-        description,
-        parent_id,
-        status
+        description: body.description,
+        parent_id: body.parent_id,
+        status: body.status || 'ACTIVE',
+        ...temporaryFields,
       });
 
       ctx.state.auditContext = {
         resource_id: department.department_id,
         resource_name: department.name,
-        new_data: {
-          department_id: department.department_id,
-          name: department.name,
-          description: department.description,
-          parent_id: department.parent_id,
-          status: department.status,
-        },
+        new_data: auditSummary(department),
       };
 
       ctx.status = 201;
       ctx.body = {
         code: 201,
         message: '部门创建成功',
-        data: department
+        data: withExpiryState(department)
       };
     } catch (error) {
-      logger.error('创建部门失败', { 
+      if (error.status === 400) {
+        ctx.status = 400;
+        ctx.body = { code: 400, message: error.message, data: null };
+        return;
+      }
+      logger.error('创建部门失败', {
         error: error.message,
-        body: ctx.request.body 
+        body: ctx.request.body
       });
       ctx.status = 500;
       ctx.body = {
@@ -69,6 +94,8 @@ class DepartmentController {
           'parent_id',
           'status',
           'description',
+          'is_temporary',
+          'expires_at',
           'created_at',
           'updated_at',
           'deleted_at'
@@ -93,7 +120,7 @@ class DepartmentController {
         message: 'success',
         data: {
           total: count,
-          items: rows,
+          items: rows.map((row) => withExpiryState(row)),
           ...(page && size ? {
             current: parseInt(page),
             size: parseInt(size)
@@ -145,14 +172,14 @@ class DepartmentController {
         return;
       }
 
-      const json = department.toJSON();
-      const roles = (json.Roles || []).map(formatRole);
+      const state = withExpiryState(department);
+      const roles = (state.Roles || []).map(formatRole);
 
       ctx.body = {
         code: 200,
         message: 'success',
         data: {
-          ...json,
+          ...state,
           roles,
           role_ids: roles.map((r) => r.role_id)
         }
@@ -170,7 +197,7 @@ class DepartmentController {
   // 获取部门树
   static async getTree(ctx) {
     try {
-      // 先获取所有部门
+      // 一次查出全部部门 + 绑定的角色（树里直接展示，避免前端逐节点再请求）
       const allDepartments = await Department.findAll({
         attributes: [
           'department_id',
@@ -178,10 +205,25 @@ class DepartmentController {
           'parent_id',
           'status',
           'description',
+          'is_temporary',
+          'expires_at',
           'created_at',
           'updated_at'
         ],
+        include: [{
+          model: Role,
+          attributes: ['role_id', 'role_name', 'code', 'status'],
+          through: { attributes: [] },
+          required: false,
+        }],
         order: [['created_at', 'ASC']]
+      });
+
+      const nodes = allDepartments.map((department) => {
+        const state = withExpiryState(department);
+        const roles = (state.Roles || []).map(formatRole);
+        const { Roles: _roles, ...rest } = state;
+        return { ...rest, roles };
       });
 
       // 构建部门树
@@ -189,12 +231,12 @@ class DepartmentController {
         return departments
           .filter(dept => (dept.parent_id || null) === parentId)
           .map(dept => ({
-            ...dept.toJSON(),
+            ...dept,
             children: buildTree(departments, dept.department_id)
           }));
       };
 
-      const tree = buildTree(allDepartments);
+      const tree = buildTree(nodes);
 
       ctx.body = {
         code: 200,
@@ -217,10 +259,16 @@ class DepartmentController {
   static async update(ctx) {
     try {
       const { department_id } = ctx.params;
-      const updateData = ctx.request.body;
+      const body = ctx.request.body || {};
+
+      if (!isUuid(department_id)) {
+        ctx.status = 404;
+        ctx.body = { code: 404, message: '部门不存在', data: null };
+        return;
+      }
 
       const department = await Department.findByPk(department_id);
-      
+
       if (!department) {
         ctx.status = 404;
         ctx.body = {
@@ -231,33 +279,38 @@ class DepartmentController {
         return;
       }
 
-      const oldData = {
-        name: department.name,
-        description: department.description,
-        parent_id: department.parent_id,
-        status: department.status,
-      };
+      const oldData = auditSummary(department);
 
-      await department.update(updateData);
+      // 只接受白名单字段；临时组字段可以单独改（例如只延长过期时间）
+      const patch = {};
+      for (const key of WRITABLE_FIELDS) {
+        if (hasOwn(body, key)) patch[key] = body[key];
+      }
+      if (hasOwn(body, 'is_temporary') || hasOwn(body, 'expires_at')) {
+        Object.assign(patch, normalizeTemporaryFields(body, department));
+      }
+
+      await department.update(patch);
+      invalidateDepartmentStateCache(department_id);
 
       ctx.state.auditContext = {
         resource_id: department_id,
         resource_name: department.name,
         old_data: oldData,
-        new_data: {
-          name: department.name,
-          description: department.description,
-          parent_id: department.parent_id,
-          status: department.status,
-        },
+        new_data: auditSummary(department),
       };
-      
+
       ctx.body = {
         code: 200,
         message: 'success',
-        data: department
+        data: withExpiryState(department)
       };
     } catch (error) {
+      if (error.status === 400) {
+        ctx.status = 400;
+        ctx.body = { code: 400, message: error.message, data: null };
+        return;
+      }
       if (error.name === 'SequelizeUniqueConstraintError') {
         ctx.status = 400;
         ctx.body = {
@@ -308,16 +361,12 @@ class DepartmentController {
       }
 
       await department.destroy();
+      invalidateDepartmentStateCache(department_id);
 
       ctx.state.auditContext = {
         resource_id: department_id,
         resource_name: department.name,
-        old_data: {
-          name: department.name,
-          description: department.description,
-          parent_id: department.parent_id,
-          status: department.status,
-        },
+        old_data: auditSummary(department),
       };
       
       ctx.body = {

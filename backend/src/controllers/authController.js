@@ -20,6 +20,7 @@ const LoginAttempt = require('../models/loginAttempt');
 const RefreshToken = require('../models/refreshToken');
 const { CustomValidationError, UnauthorizedError, ValidationError: _ValidationError, AuthenticationError: _AuthenticationError } = require('../utils/errors');
 const Application = require('../models/application');
+const { mergeRolesById, loadInheritedRolesForUser } = require('../services/roleBindingService');
 
 let _emitHookEvent = null;
 /** 延迟加载钩子事件分发器（避免加载顺序依赖；失败静默） */
@@ -833,7 +834,7 @@ class AuthController {
 
       ctx.redirect(url.toString());
     } catch (error) {
-      logger.error('单点登出中转失败', { error: error.message, client_id: clientId });
+      logger.error('单点登出中转失败', { error: error.message, client_id: ctx.query.client_id || ctx.query.app || null });
       ctx.status = 500;
       ctx.body = {
         code: 500,
@@ -901,16 +902,20 @@ class AuthController {
         return;
       }
 
-      // 展平角色信息（role_ids / role_codes），供前端按 access_restriction 过滤菜单/按钮可见性
-      const roles = (user.Roles || []).map((r) => ({
+      // 展平角色信息（role_ids / role_codes），供前端按 access_restriction 过滤菜单/按钮可见性。
+      // 组织绑定的角色会一并计入（临时组过期 / 组织停用后不再计入，见 roleBindingService）。
+      const directRoles = (user.Roles || []).map((r) => ({
         role_id: r.role_id,
         role_name: r.role_name,
         code: r.code,
       }));
+      const departmentRoles = await loadInheritedRolesForUser(user);
+      const roles = mergeRolesById(directRoles, departmentRoles);
       const userData = user.toJSON();
       userData.role_ids = roles.map((r) => String(r.role_id));
       userData.role_codes = roles.map((r) => r.code).filter(Boolean);
       userData.roles = roles;
+      userData.department_roles = departmentRoles;
 
       ctx.status = 200;
       ctx.body = {

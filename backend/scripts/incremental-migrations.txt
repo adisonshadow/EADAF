@@ -33,3 +33,4 @@ migrate-app-deployment-permissions.sql
 migrate-three-member.sql
 migrate-three-member-approval.sql
 migrate-provider-api-key-storage.sql
+migrate-departments-temporary-group.sql

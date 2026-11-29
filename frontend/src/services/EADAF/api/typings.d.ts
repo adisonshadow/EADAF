@@ -192,6 +192,14 @@ declare namespace API {
     status?: 'ACTIVE' | 'DISABLED';
     /** 部门描述 */
     description?: string;
+    /** 是否临时组：到期后组织绑定的角色不再被成员继承 */
+    is_temporary?: boolean;
+    /** 临时组过期时间（ISO）；非临时组为 null */
+    expires_at?: string | null;
+    /** 是否已过期（后端按当前时间判定） */
+    expired?: boolean;
+    /** 生效状态：EXPIRED 表示临时组已过期，其余为 status 原值 */
+    effective_status?: 'ACTIVE' | 'DISABLED' | 'ARCHIVED' | 'EXPIRED';
     /** 创建时间 */
     created_at?: string;
     /** 更新时间 */
