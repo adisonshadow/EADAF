@@ -18,6 +18,7 @@ import {
   saveRememberedUsername,
 } from '@/utils/rememberedLogin';
 import { getApiErrorMessage } from '@/utils/apiResponse';
+import { resolveLoginErrorMessage } from '@/utils/loginError';
 import { normalizeUploadFileId } from '@/utils/image';
 import {
   resolveBrandingDisplay,
@@ -595,7 +596,7 @@ const LoginPage: React.FC = () => {
       } else {
         clearAuth();
       }
-      message.error('登录失败，请重试');
+      message.error(getApiErrorMessage(error, '登录失败，请重试'));
     }
   };
 
@@ -616,7 +617,9 @@ const LoginPage: React.FC = () => {
           ...(skinAppId ? { login_app_id: skinAppId } : {}),
           sid: getSsoSid() || undefined,
         };
-      const msg = await postAuthLogin(loginPayload) as LoginResponse;
+      // 登录错误由本页决定文案（skipErrorHandler）：否则会被全局错误提示吞成
+      // 一句笼统的"登录失败"，分不清是密码错、账号禁用还是服务异常。
+      const msg = await postAuthLogin(loginPayload, { skipErrorHandler: true }) as LoginResponse;
 
       // 后端把这次登录并入（或新建）该浏览器的会话；存下来供下次登录/登出复用
       if ((msg.data as { sid?: string } | undefined)?.sid) {
@@ -703,7 +706,8 @@ const LoginPage: React.FC = () => {
       }
       return false;
     } catch (error) {
-      message.error('登录失败，请稍后重试');
+      // 密码错 / 账号禁用 / 限流 / 服务异常：把真实原因告诉用户，不要一律"稍后重试"
+      message.error(resolveLoginErrorMessage(error), 5);
       return false;
     } finally {
       setLoading(false);
