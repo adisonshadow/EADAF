@@ -10,6 +10,8 @@ import {
   type SsoLoginPageStyle,
 } from '@/utils/ssoLoginPage';
 import { useUiTheme } from '@/theme/uiTheme';
+import { APP_VERSION_LABEL } from '@/config/appVersion';
+import './index.scss';
 
 interface AuthPageFrameProps {
   shortName: string;
@@ -165,6 +167,11 @@ const AuthPageFrame: React.FC<AuthPageFrameProps> = ({
           {children}
           <Footer />
         </div>
+        {APP_VERSION_LABEL ? (
+          <div className="auth-version" title={`EADAF ${APP_VERSION_LABEL}`}>
+            {APP_VERSION_LABEL}
+          </div>
+        ) : null}
       </div>
     </ConfigProvider>
   );

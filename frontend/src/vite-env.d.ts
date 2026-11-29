@@ -24,6 +24,9 @@ declare const process: {
   env: NodeJS.ProcessEnv;
 };
 
+/** 构建时注入：仓库根 package.json 的 version（见 vite.config.ts 的 define、src/config/appVersion.ts） */
+declare const __EADAF_VERSION__: string;
+
 declare module '*.json' {
   const value: Record<string, unknown>;
   export default value;
