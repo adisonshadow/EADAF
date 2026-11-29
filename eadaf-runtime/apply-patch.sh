@@ -58,9 +58,16 @@ fi
 
 if has web; then
   [[ -d "$PATCH_ROOT/frontend/dist" ]] || die "补丁缺少 frontend/dist"
-  rm -rf "$DEPLOY_ROOT/frontend/dist"
-  mkdir -p "$DEPLOY_ROOT/frontend"
-  cp -a "$PATCH_ROOT/frontend/dist" "$DEPLOY_ROOT/frontend/dist"
+  # nginx 把 frontend/dist 只读挂载进容器：不能删目录本身（Linux 上会 EBUSY，
+  # 且可能让挂载指向已删目录），只覆盖文件并清掉旧版本残留。
+  mkdir -p "$DEPLOY_ROOT/frontend/dist"
+  cp -a "$PATCH_ROOT/frontend/dist/." "$DEPLOY_ROOT/frontend/dist/"
+  (
+    cd "$DEPLOY_ROOT/frontend/dist" || exit 0
+    find . -type f -print | while IFS= read -r f; do
+      [[ -f "$PATCH_ROOT/frontend/dist/$f" ]] || rm -f -- "$f"
+    done
+  )
   echo "已覆盖 frontend/dist"
 fi
 

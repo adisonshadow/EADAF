@@ -2,6 +2,8 @@
 
 开发机打出压缩包，到 Linux 服务器上再安装。平台包不含业务应用。只支持 CentOS、Ubuntu、Debian，以及 amd64 / arm64。
 
+自己盯测试机改代码时不要每次打整包：用 `pnpm sync:*` 只传改动（见 [§6](#6-开发期增量同步测试服务器)）。包是给现场和验收用的。
+
 服务器上用 Node 直接跑开发环境见 [dev-server-deploy.md](./dev-server-deploy.md)。
 
 > 本节说的是 **运行时安装包 / 升级包 / 补丁包**（`deploy-artifacts/EADAF`、`deploy-artifacts/APP` 下的 `.tar.gz`）。  
@@ -217,3 +219,73 @@ FRONTEND_URL_FORCE=1
 细节和「退回 IP 模式」的步骤见打包进应用包的 [pack-guides/app-install.md](./pack-guides/app-install.md) 第 2、3 节。
 
 > `pack-app.sh` 生成的 `apply.sh` 只清掉指到 `localhost` / `127.0.0.1` 的旧地址，不再删除现场配好的绝对地址；升级/补丁时会沿用库里已登记的绝对 SSO 回调，不会悄悄重置回端口模式。`apply.sh` 同时会在包根目录生成 `restart.sh`，用于改完 `.env` 后重建应用容器。
+
+---
+
+## 6. 开发期增量同步（测试服务器）
+
+包是给现场和验收用的。**自己盯测试机改代码时不要每次打整包**：测试机装好之后，用 `pnpm sync:*` 只传改动的文件——前端不重启容器，后端只重启 api，都不重建镜像、不 `docker load`。
+
+### 6.1 三条通道
+
+| 改了什么 | 命令 | 远端动作 | 传输量 |
+|----------|------|----------|--------|
+| 前端页面 / 组件 | `pnpm sync:web` | 覆盖挂载着的 `frontend/dist`，nginx 直接读盘 | 只传变化的 chunk |
+| `backend/src`、`backend/scripts` | `pnpm sync:api` | 写进 `api-src/`，`docker restart EADAF-api` | 只传变化的 js |
+| 业务应用 bff / web | `pnpm sync:app` | 写进 `apps/<应用>/sync/`，重启对应容器 | 只传变化的文件 |
+
+原理：本地留一份「上次推上去的文件 sha1 清单」（`.eadaf-sync-state/`），每次只上传新增/变化的文件，并按清单删掉远端已经删掉的文件。不依赖 `rsync`（Git for Windows 没有），Windows 上也能直接用。
+
+### 6.2 一次性准备
+
+```bash
+pnpm sync:init --host root@<服务器IP> --root /var/www/eadaf-runtime
+# 密钥在 WSL 里：再加 --ssh-via wsl --key /home/you/.ssh/id_ed25519
+```
+
+它会：
+
+1. 验证 SSH 与部署目录（`docker-compose.yml` + `.env`）；
+2. 把主机 / 目录 / 密钥写进 `.eadaf-sync.env`（已 gitignore）；
+3. 在测试机写 `docker-compose.override.yml`，把 `api-src/src`、`api-src/scripts` 只读挂进 `eadaf-api`；
+4. 重建一次 `eadaf-api` 让挂载生效——只此一次，之后同步不再重建。
+
+### 6.3 日常命令
+
+```bash
+pnpm sync:web             # 自动构建（ai-base + frontend）→ 只传差异；浏览器 Ctrl+F5
+pnpm sync:web --no-build  # dist 已构建好，只推送
+pnpm sync:api             # 只传后端源码，重启 api 并等 healthy
+pnpm sync:app --build     # 应用：构建前端后推 bff / web
+pnpm sync:status          # 配置、连通性、挂载、最近一次同步
+pnpm sync:off             # 摘掉挂载，容器回退到镜像里的代码
+```
+
+`--dry-run` 只打印将上传 / 删除哪些文件，不动远端。`pnpm sync:help` 是命令速查。
+
+想让 api 改完**自动重载**、连 `docker restart` 都省掉：`pnpm sync:init --watch`（写入 `node --watch`，`--no-watch` 关闭）。应用默认按 fpcu2 预设同步 `backend/src` 与 `frontend/dist`；其他布局用 `EADAF_SYNC_APP_MOUNT` 指定（模板见 `.eadaf-sync.env.example`），`packages/shared` 这类共享包改动仍建议重新打包。
+
+### 6.4 边界：diff 覆盖不了什么
+
+| 变了什么 | 为什么不行 | 怎么办 |
+|----------|------------|--------|
+| `pnpm-lock.yaml` / 依赖 | 容器里的 `node_modules` 没变，运行时会 `MODULE_NOT_FOUND` | 重新打包（或在测试机重建镜像） |
+| `.env` / 端口 / compose | `docker restart` 不重读 `env_file`（create 时注入） | 改完 `.env` 后按 §4 / §5 重新 `up -d` |
+| 镜像内系统依赖（如 `postgresql-client-16`） | 在镜像层里 | 重新打包 |
+| 表结构 | 包里的 SQL 要按 `schema_migrations` 跑 | 只同步新增的 `init-sql/*.sql` 后 `bash apply-schema.sh` |
+| 要验收安装 / 升级流程本身 | diff 不等于安装包 | 老老实实打包装 |
+
+> **热更开着的时候不要测包。** `docker-compose.override.yml` 还在时，升级 / 补丁重建 api 后，镜像里的新代码会被 `api-src` 里的旧源码遮住，看起来像「补丁没生效」。测包前先 `pnpm sync:off`。
+
+> 补丁包 / 升级包覆盖 `frontend/dist` 时只覆盖文件、不删目录本身（该目录是容器挂载源）；如果现场遇到 `Device or resource busy`，先 `docker compose stop EADAF-web` 再打补丁。
+
+### 6.5 环境信息写在哪（给人和 AI）
+
+| 信息 | 位置 | 入库 |
+|------|------|------|
+| SSH 主机、端口、私钥路径、部署目录、应用目录 | `.eadaf-sync.env`（`pnpm sync:init` 生成，模板 `.eadaf-sync.env.example`） | 否（gitignore） |
+| 同步约定、边界、什么时候必须打真包 | 本文 + [`AGENTS.md`](../AGENTS.md) | 是 |
+| 跨会话偏好（「改完直接同步，好了叫我测试」） | AI 助手的项目记忆 | 否 |
+| 任何主机 / 密钥 / 内网地址 | **只写 `.eadaf-sync.env`**；禁止写 docs、`SKILL.md`、代码注释、提交信息 | — |
+
+`docs/eadaf-api-skill/SKILL.md` 会通过 `GET /api/v1/applications-public/{key}/api-skill.md` **匿名下发**给外部集成方，写进去等于对外泄露，所以它只讲 API 契约。

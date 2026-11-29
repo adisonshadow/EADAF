@@ -113,6 +113,11 @@ coverage/
 .offline-fpcu2-staging/
 .offline-fpcu2-staging-patch/
 
+# --- 开发期增量同步（pnpm sync:*）---
+# 本机环境信息（SSH 主机 / 密钥路径 / 部署目录）与增量状态：绝不入库
+.eadaf-sync.env
+.eadaf-sync-state/
+
 # --- 根目录临时导出（应用/平台导出 dump、报错日志等） ---
 /tmp/
 

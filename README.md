@@ -217,6 +217,18 @@ pnpm pack:app      # 业务应用包 → deploy-artifacts/APP/
 
 完整说明（网络与运行方式、包内容、导入步骤）见 [docs/pack-and-deploy.md](./docs/pack-and-deploy.md)。
 
+### 5.1 开发期增量同步（不打包）
+
+测试机装好之后，改代码不必每次打整包：
+
+```bash
+pnpm sync:init --host root@<服务器IP> --root /var/www/eadaf-runtime   # 一次性
+pnpm sync:web    # 前端：构建后只传变化的 dist，不重启容器
+pnpm sync:api    # 后端：只传变化的源码，重启 api（不重建镜像）
+```
+
+依赖、`.env`、表结构变了仍然要打真包；测包前先 `pnpm sync:off`。命令、边界与「环境信息写哪里」见 [docs/pack-and-deploy.md](./docs/pack-and-deploy.md) 第 6 节。
+
 服务器上用 Node 直接跑开发环境见 [docs/dev-server-deploy.md](./docs/dev-server-deploy.md)。
 
 ## 6. 数据包导出 / 导入（应用部署）

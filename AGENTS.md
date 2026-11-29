@@ -113,6 +113,36 @@ gh pr merge <n> --merge
 - 新增或改名一种说明：同时改 `docs/pack-guides/catalog.json`。预览接口和 `pack-eadaf.sh` / `pack-app.sh` 都读这张表。
 - 不要把 `docs/` 挂到网页上。页面只传 `target` 和 `kind`，不能传文件路径。
 
+## 开发期同步到测试服务器
+
+用户说「同步到远程 / 推到测试机 / 改完叫我测试」时，**不要打包上传**，用增量同步：
+
+```bash
+pnpm sync:web      # 前端：构建后只传变化的 dist，不重启容器
+pnpm sync:api      # 后端：只传变化的源码，重启 api
+pnpm sync:app      # 业务应用：bff 源码 / web dist
+pnpm sync:status   # 配置、连通性、挂载、最近一次同步
+pnpm sync:off      # 测包前还原（否则镜像里的新代码被 api-src 旧源码遮住）
+```
+
+边界：依赖（`pnpm-lock.yaml`）、`.env` / 端口 / compose、镜像内系统依赖、要验收安装升级流程本身 —— 这些 diff 覆盖不了，必须重新打包。详见 [docs/pack-and-deploy.md](docs/pack-and-deploy.md) §6。
+
+### 机器相关信息的唯一缓存位置
+
+用户口述的环境事实（例如「ssh root@x 能直接连，密钥在 WSL 里」「开发期改完直接同步到测试机，好了叫我测试」）按性质分三处，**不要写进其它地方**：
+
+| 信息 | 写哪里 | 入库 |
+|------|--------|------|
+| SSH 主机、端口、私钥路径、部署目录、应用目录 | `.eadaf-sync.env`（`pnpm sync:init` 生成；模板 `.eadaf-sync.env.example`） | 否 |
+| 「改完就同步」「测包前先 sync:off」这类团队约定 | 本文件 | 是 |
+| 用户跨会话的偏好、踩过的坑 | AI 助手的项目记忆（`remember` / `save_lesson`） | 否 |
+
+硬规则：
+
+- **禁止**把主机、IP、密钥路径、内网地址写进 `docs/**`、`docs/eadaf-api-skill/SKILL.md`、代码注释或提交信息。`SKILL.md` 会经 `/api/v1/applications-public/{key}/api-skill.md` 匿名对外下发。
+- 密钥在 WSL 里时，`EADAF_SYNC_SSH_VIA=wsl`，`EADAF_SYNC_KEY` 用 WSL 内的路径（如 `/home/me/.ssh/id_ed25519`）。
+- 用户第一次给服务器信息时，主动执行 `pnpm sync:init` 落盘，而不是每次重新问。
+
 ## 换行按文件格式
 
 以 [`.gitattributes`](.gitattributes) 为准，不要按操作系统一刀切。
