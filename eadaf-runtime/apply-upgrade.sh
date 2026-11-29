@@ -48,9 +48,15 @@ if [[ -d "$PATCH_ROOT/init-sql" ]]; then
   cp -a "$PATCH_ROOT/init-sql/." "$DEPLOY_ROOT/init-sql/"
 fi
 if [[ -d "$PATCH_ROOT/frontend/dist" ]]; then
-  mkdir -p "$DEPLOY_ROOT/frontend"
-  rm -rf "$DEPLOY_ROOT/frontend/dist"
-  cp -a "$PATCH_ROOT/frontend/dist" "$DEPLOY_ROOT/frontend/dist"
+  # 同上：dist 是容器绑定挂载源，只覆盖文件，不删目录本身。
+  mkdir -p "$DEPLOY_ROOT/frontend/dist"
+  cp -a "$PATCH_ROOT/frontend/dist/." "$DEPLOY_ROOT/frontend/dist/"
+  (
+    cd "$DEPLOY_ROOT/frontend/dist" || exit 0
+    find . -type f -print | while IFS= read -r f; do
+      [[ -f "$PATCH_ROOT/frontend/dist/$f" ]] || rm -f -- "$f"
+    done
+  )
 fi
 if [[ -d "$PATCH_ROOT/docker-images" ]]; then
   mkdir -p "$DEPLOY_ROOT/docker-images"

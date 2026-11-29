@@ -217,6 +217,18 @@ pnpm pack:app      # 业务应用包 → deploy-artifacts/APP/
 
 完整说明（网络与运行方式、包内容、导入步骤）见 [docs/pack-and-deploy.md](./docs/pack-and-deploy.md)。
 
+### 5.1 开发期增量同步（不打包）
+
+测试机装好之后，改代码不必每次打整包：
+
+```bash
+pnpm sync:init --host root@<服务器IP> --root /var/www/eadaf-runtime   # 一次性
+pnpm sync:web    # 前端：构建后只传变化的 dist，不重启容器
+pnpm sync:api    # 后端：只传变化的源码，重启 api（不重建镜像）
+```
+
+依赖、`.env`、表结构变了仍然要打真包；测包前先 `pnpm sync:off`。命令、边界与「环境信息写哪里」见 [docs/pack-and-deploy.md](./docs/pack-and-deploy.md) 第 6 节。
+
 服务器上用 Node 直接跑开发环境见 [docs/dev-server-deploy.md](./docs/dev-server-deploy.md)。
 
 ## 6. 数据包导出 / 导入（应用部署）
@@ -244,7 +256,7 @@ pnpm pack:app      # 业务应用包 → deploy-artifacts/APP/
 
 本地开发默认 API `29526`、管理端 `29527`，监听 `0.0.0.0`。修改本地端口时同时改 `backend/.env.*` 与 `frontend/config/env.ts`。
 
-部署服务器上的安装包只改宿主机映射和 `EADAF_PUBLIC_URL`。容器内端口保持 9526 / 9527，nginx 把 `/api` 反代到 `eadaf-api:9526`。前端生产构建使用相对路径 `/api/v1`。
+部署服务器上的安装包只改宿主机映射和对外地址：纯 IP 直访改 `PUBLIC_HOST` / `PUBLIC_SCHEME` / `EADAF_WEB_HOST_PORT`；域名 + HTTPS 反代再填 `PUBLIC_URL`（如 `https://eadaf.example.com`，不带端口）。容器内端口保持 9526 / 9527，nginx 把 `/api` 反代到 `eadaf-api:9526`。前端生产构建使用相对路径 `/api/v1`。
 
 ### 7.3 配置文件
 

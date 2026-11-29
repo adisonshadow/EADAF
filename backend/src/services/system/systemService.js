@@ -49,6 +49,10 @@ function formatStoredFeatures(value = {}) {
     metadataEnabled: Boolean(value.metadataEnabled),
     apiServiceAllowWriteOperations: Boolean(value.apiServiceAllowWriteOperations),
     apiServiceTestAutoRollback: value.apiServiceTestAutoRollback !== false,
+    /** 高级：网关实体写入校验（off / warn / reject），默认 off */
+    writeValidationMode: ['off', 'warn', 'reject'].includes(value.writeValidationMode)
+      ? value.writeValidationMode
+      : 'off',
     autoBackupEnabled: Boolean(value.autoBackupEnabled),
     autoBackupCron:
       typeof value.autoBackupCron === 'string' && value.autoBackupCron.trim()
@@ -130,6 +134,8 @@ async function getSystemFeatures() {
     metadataEnabled: stored.metadataEnabled,
     apiServiceAllowWriteOperations: stored.apiServiceAllowWriteOperations,
     apiServiceTestAutoRollback: stored.apiServiceTestAutoRollback,
+    /** 高级：网关实体写入校验模式（默认 off，不影响自定义 SQL / TS Handler） */
+    writeValidationMode: stored.writeValidationMode,
     autoBackupEnabled: stored.autoBackupEnabled,
     autoBackupCron: stored.autoBackupCron,
     /** 当前生效的备份目录（绝对路径，设置页展示用） */
@@ -205,6 +211,13 @@ async function updateSystemFeatures(payload, options = {}) {
   }
   if (payload.apiServiceTestAutoRollback !== undefined) {
     next.apiServiceTestAutoRollback = Boolean(payload.apiServiceTestAutoRollback);
+  }
+  if (payload.writeValidationMode !== undefined) {
+    const mode = String(payload.writeValidationMode || '').trim().toLowerCase();
+    if (!['off', 'warn', 'reject'].includes(mode)) {
+      throw Object.assign(new Error('writeValidationMode 只支持 off / warn / reject'), { status: 400 });
+    }
+    next.writeValidationMode = mode;
   }
   if (payload.autoBackupEnabled !== undefined) {
     next.autoBackupEnabled = Boolean(payload.autoBackupEnabled);

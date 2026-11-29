@@ -564,22 +564,36 @@ if [[ -f "$ENV_FILE" ]]; then
   if ! grep -qE '^FPCU2_APP_SECRET=.+' "$ENV_FILE" 2>/dev/null || grep -qE '^FPCU2_APP_SECRET=change-me$' "$ENV_FILE" 2>/dev/null; then
     upsert_env "$ENV_FILE" FPCU2_APP_SECRET "62bb0941354d3e506ed5b7d9126f2fd50655e0966d2695d127e3758477b8ed07"
   fi
-  # 清掉易误导的绝对对外 URL（旧包残留 localhost），避免盖过 Host 跟随
+  # 清掉旧包里已废弃的绝对对外地址；当前在用的域名配置（PUBLIC_URL / EADAF_FRONTEND_URL /
+  # FPCU2_FRONTEND_URL / FPCU2_PUBLIC_API_BASE_URL）必须保留，否则每次升级都会把现场配置冲掉。
+  # 只删除把地址写死成 localhost / 127.0.0.1 的残留值，避免盖过 Host 跟随 / 域名配置。
+  drop_localhost_url() {
+    local key="$1"
+    grep -qE "^${key}=.*(localhost|127\.0\.0\.1)" "$ENV_FILE" 2>/dev/null || return 0
+    if [[ "$(uname -s)" == "Darwin" ]]; then
+      sed -i '' -e "/^${key}=/d" "$ENV_FILE" || true
+    else
+      sed -i -e "/^${key}=/d" "$ENV_FILE" || true
+    fi
+    echo "[WARN] 已删除指到 localhost 的旧配置 ${key}（${ENV_FILE}）"
+  }
   if [[ "$(uname -s)" == "Darwin" ]]; then
     sed -i '' \
       -e '/^FRONTEND_URL=/d' \
       -e '/^SSO_CALLBACK_URL=/d' \
       -e '/^FPCU2_PUBLIC_URL=/d' \
-      -e '/^FPCU2_PUBLIC_API_BASE_URL=/d' \
       "$ENV_FILE" || true
   else
     sed -i \
       -e '/^FRONTEND_URL=/d' \
       -e '/^SSO_CALLBACK_URL=/d' \
       -e '/^FPCU2_PUBLIC_URL=/d' \
-      -e '/^FPCU2_PUBLIC_API_BASE_URL=/d' \
       "$ENV_FILE" || true
   fi
+  drop_localhost_url EADAF_FRONTEND_URL
+  drop_localhost_url PUBLIC_URL
+  drop_localhost_url FPCU2_FRONTEND_URL
+  drop_localhost_url FPCU2_PUBLIC_API_BASE_URL
 fi
 
 mkdir -p "$DEPLOY_ROOT/apps/$APP_NAME"
@@ -625,12 +639,59 @@ if [[ -f "$PATCH_ROOT/application.sql.template" && -f "$DEPLOY_ROOT/.env" ]]; th
   # shellcheck disable=SC2046
   export $(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "$DEPLOY_ROOT/.env" | sed 's/#.*//' | xargs)
   set +a
+
+  # SSO 回调地址：域名 + HTTPS 反代时必须是完整地址；纯 IP 直访仍是「跟随 Host」的端口后缀。
+  # 优先级：平台 .env 显式配置 > 库里已有的绝对地址（现场可能在管理端手工配过域名回调）> 端口后缀。
+  # 这样应用升级时不会把现场配好的域名回调重置回端口模式。
+  CALLBACK_PATH="/auth/callback"
+  APP_CODE="$(awk -F= '/^code=/{print $2}' "$PATCH_ROOT/app.meta")"
+  APP_CODE="${APP_CODE:-FPCU}"
+  REDIRECT_URI=":${FPCU2_API_HOST_PORT:-${APP_API_PORT}}${CALLBACK_PATH}"
+  REDIRECT_USE_SYSTEM_HOST=true
+  if [[ "${FPCU2_PUBLIC_API_BASE_URL_FORCE:-0}" == "1" && -n "${FPCU2_PUBLIC_API_BASE_URL:-}" ]]; then
+    REDIRECT_URI="${FPCU2_PUBLIC_API_BASE_URL%/}${CALLBACK_PATH}"
+    REDIRECT_USE_SYSTEM_HOST=false
+    echo "SSO 回调: 使用 FPCU2_PUBLIC_API_BASE_URL=${FPCU2_PUBLIC_API_BASE_URL}"
+  elif [[ "${FRONTEND_URL_FORCE:-0}" == "1" && -n "${FPCU2_FRONTEND_URL:-}" ]]; then
+    REDIRECT_URI="${FPCU2_FRONTEND_URL%/}${CALLBACK_PATH}"
+    REDIRECT_USE_SYSTEM_HOST=false
+    echo "SSO 回调: 跟随 FPCU2_FRONTEND_URL=${FPCU2_FRONTEND_URL}"
+  else
+    existing="$(
+      if [[ "$DEPLOY_RUNTIME" == "k8s" ]]; then
+        pod="$(kubectl get pod -n "${K8S_NAMESPACE:-eadaf}" -l app=eadaf-postgres -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+        if [[ -n "$pod" ]]; then
+          kubectl exec -i -n "${K8S_NAMESPACE:-eadaf}" "$pod" -- \
+            env PGPASSWORD="${POSTGRES_PASSWORD:-123456}" \
+            psql -U "${POSTGRES_USER:-my_name}" -d "${POSTGRES_DATABASE:-eadaf_db}" -tA \
+            -c "select coalesce(sso_config->>'redirect_uri','') || '|' || coalesce(sso_config->>'redirect_uri_use_system_host','') from eadaf.applications where code='${APP_CODE}' limit 1;" 2>/dev/null
+        fi
+      else
+        docker exec -i -e PGPASSWORD="${POSTGRES_PASSWORD:-123456}" "${POSTGRES_CONTAINER:-EADAF-postgres}" \
+          psql -U "${POSTGRES_USER:-my_name}" -d "${POSTGRES_DATABASE:-eadaf_db}" -tA \
+          -c "select coalesce(sso_config->>'redirect_uri','') || '|' || coalesce(sso_config->>'redirect_uri_use_system_host','') from eadaf.applications where code='${APP_CODE}' limit 1;" 2>/dev/null
+      fi
+    )" || existing=""
+    existing="$(printf '%s' "$existing" | tr -d '\r' | sed -n '1p')"
+    existing_uri="${existing%%|*}"
+    existing_use="${existing#*|}"
+    if [[ "$existing_uri" =~ ^https?:// ]]; then
+      REDIRECT_URI="$existing_uri"
+      REDIRECT_USE_SYSTEM_HOST=false
+      echo "SSO 回调: 沿用库里已有的绝对地址 ${REDIRECT_URI}"
+    elif [[ -n "$existing_uri" ]]; then
+      REDIRECT_URI="$existing_uri"
+      REDIRECT_USE_SYSTEM_HOST="${existing_use:-true}"
+    fi
+  fi
+
+  sed_escape() { printf '%s' "$1" | sed 's/[&|\\]/\\&/g'; }
   tmp="$(mktemp)"
   sed \
-    -e "s|\${FPCU2_APPLICATION_ID}|${FPCU2_APPLICATION_ID:-10000000-0001-4000-8000-000000006666}|g" \
-    -e "s|\${FPCU2_APP_SECRET}|${FPCU2_APP_SECRET:-62bb0941354d3e506ed5b7d9126f2fd50655e0966d2695d127e3758477b8ed07}|g" \
-    -e "s|\${FPCU2_API_HOST_PORT}|${FPCU2_API_HOST_PORT:-${APP_API_PORT}}|g" \
-    -e "s|\${FPCU2_WEB_HOST_PORT}|${FPCU2_WEB_HOST_PORT:-${APP_WEB_PORT}}|g" \
+    -e "s|\${FPCU2_APPLICATION_ID}|$(sed_escape "${FPCU2_APPLICATION_ID:-10000000-0001-4000-8000-000000006666}")|g" \
+    -e "s|\${FPCU2_APP_SECRET}|$(sed_escape "${FPCU2_APP_SECRET:-62bb0941354d3e506ed5b7d9126f2fd50655e0966d2695d127e3758477b8ed07}")|g" \
+    -e "s|\${FPCU2_REDIRECT_URI}|$(sed_escape "$REDIRECT_URI")|g" \
+    -e "s|\${FPCU2_REDIRECT_USE_SYSTEM_HOST}|${REDIRECT_USE_SYSTEM_HOST}|g" \
     "$PATCH_ROOT/application.sql.template" >"$tmp"
   if [[ "$DEPLOY_RUNTIME" == "k8s" ]]; then
     pod="$(kubectl get pod -n "${K8S_NAMESPACE:-eadaf}" -l app=eadaf-postgres -o jsonpath='{.items[0].metadata.name}')"
@@ -645,9 +706,58 @@ if [[ -f "$PATCH_ROOT/application.sql.template" && -f "$DEPLOY_ROOT/.env" ]]; th
 fi
 
 echo "应用 ${APP_NAME} 已应用到 ${DEPLOY_ROOT} （网络 ${DEPLOY_NETWORK}，运行方式 ${DEPLOY_RUNTIME}）"
-echo "对外地址跟随浏览器 Host；仅端口 FPCU2_WEB_HOST_PORT=${APP_WEB_PORT} / FPCU2_API_HOST_PORT=${APP_API_PORT}"
+echo "对外地址默认跟随浏览器 Host；仅端口 FPCU2_WEB_HOST_PORT=${APP_WEB_PORT} / FPCU2_API_HOST_PORT=${APP_API_PORT}"
+echo "域名 / HTTPS 反代部署：在平台 .env 里配 PUBLIC_URL、FPCU2_FRONTEND_URL(+FRONTEND_URL_FORCE=1)，"
+echo "然后在本包目录执行 DEPLOY_ROOT=${DEPLOY_ROOT} ./restart.sh 即可生效，不用重新打包。"
 APPLY
 chmod +x "$DEST/apply.sh"
+
+cat >"$DEST/restart.sh" <<'RESTART'
+#!/usr/bin/env bash
+# 用平台当前 .env 重建本应用的容器。
+# 改完对外地址（PUBLIC_URL / EADAF_FRONTEND_URL / FPCU2_FRONTEND_URL 等）后执行本脚本即可生效，
+# 不需要重新打包、不用换镜像。注意：改 .env 后 docker restart 不会重新读取，这里用的是重建。
+#
+# 用法: DEPLOY_ROOT=/path/to/eadaf-runtime ./restart.sh
+set -euo pipefail
+PATCH_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+die() { printf '[ERR] %s\n' "$*" >&2; exit 1; }
+if [[ -z "${DEPLOY_ROOT:-}" ]]; then
+  die "请设置 DEPLOY_ROOT=/path/to/eadaf-runtime（已安装的 EADAF 平台目录）"
+fi
+DEPLOY_ROOT="$(cd "$DEPLOY_ROOT" && pwd)"
+APP_NAME="$(awk -F= '/^name=/{print $2}' "$PATCH_ROOT/app.meta")"
+APP_NAME="${APP_NAME:-fpcu2}"
+[[ -d "$DEPLOY_ROOT/apps/$APP_NAME" ]] || die "$DEPLOY_ROOT/apps/$APP_NAME 不存在：应用还没安装"
+# shellcheck disable=SC1091
+if [[ -f "$DEPLOY_ROOT/lib.sh" ]]; then source "$DEPLOY_ROOT/lib.sh"; fi
+if ! declare -F init_compose >/dev/null 2>&1; then
+  die "$DEPLOY_ROOT/lib.sh 缺少 init_compose（平台包版本过旧）"
+fi
+OFFLINE_ROOT="$DEPLOY_ROOT"
+require_docker
+init_compose
+
+# 平台 .deploy-mode 决定 Compose / K8s；这里只重建 Compose 下的应用容器
+if declare -F load_deploy_choice >/dev/null 2>&1; then
+  load_deploy_choice "$DEPLOY_ROOT"
+else
+  [[ -f "$DEPLOY_ROOT/.deploy-mode" ]] && source "$DEPLOY_ROOT/.deploy-mode"
+fi
+if [[ "${DEPLOY_RUNTIME:-}" == "k8s" ]]; then
+  die "K8s 现场请改用: kubectl -n ${K8S_NAMESPACE:-eadaf} rollout restart deployment/$APP_NAME-web deployment/$APP_NAME-bff（并在部署清单里注入平台 .env 的对外地址变量）"
+fi
+
+merged_services="$(cd "$DEPLOY_ROOT" && "${COMPOSE[@]}" -f docker-compose.yml -f "apps/$APP_NAME/compose.yml" config --services 2>/dev/null || true)"
+args=()
+for svc in "$APP_NAME-web" "$APP_NAME-bff"; do
+  if grep -qx "$svc" <<<"$merged_services"; then args+=("$svc"); fi
+done
+[[ ${#args[@]} -gt 0 ]] || die "compose 里没有 $APP_NAME-web / $APP_NAME-bff，无法重建"
+(cd "$DEPLOY_ROOT" && "${COMPOSE[@]}" -f docker-compose.yml -f "apps/$APP_NAME/compose.yml" up -d --force-recreate --no-deps "${args[@]}")
+echo "已按当前 .env 重建: ${args[*]}。若改了域名地址，请在浏览器里强制刷新（Ctrl+F5）。"
+RESTART
+chmod +x "$DEST/restart.sh"
 
 cat >"$DEST/app.meta" <<EOF
 name=${APP_NAME}

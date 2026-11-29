@@ -11,3 +11,5 @@ DEPLOY_ROOT=/path/to/eadaf-runtime ./apply.sh
 ```
 
 `DEPLOY_ROOT` 指向已经在跑的平台目录。用户、组织、权限、应用、Skill/Tool 和业务数据都不在补丁包里。要更新这些，用管理端「应用部署 → EADAF数据导出/导入」或「应用数据导出/导入」。
+
+前端补丁只替换 `frontend/dist` 里的文件（不删目录本身），nginx 容器会重建一次以保证状态干净。若现场报 `Device or resource busy`，先 `docker compose stop EADAF-web` 再执行。

@@ -1269,6 +1269,8 @@ declare namespace API {
     metadataEnabled?: boolean;
     apiServiceAllowWriteOperations?: boolean;
     apiServiceTestAutoRollback?: boolean;
+    /** 高级：网关实体写入校验模式（off 默认 / warn 仅告警 / reject 拒绝） */
+    writeValidationMode?: 'off' | 'warn' | 'reject';
     autoBackupEnabled?: boolean;
     autoBackupCron?: string;
     /** 当前生效的数据库备份目录（绝对路径） */

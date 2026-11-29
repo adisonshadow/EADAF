@@ -1,6 +1,8 @@
 -- FPCU 应用在 EADAF 中注册（幂等）
--- redirect_uri 使用「跟随 Host」后缀，换服务器 IP/域名无需改库
--- 变量：FPCU2_APPLICATION_ID / FPCU2_APP_SECRET / FPCU2_API_HOST_PORT / FPCU2_WEB_HOST_PORT
+-- 回调地址由应用包 apply.sh 按现场 .env 计算：
+--   纯 IP + 端口直访：':<BFF 端口>/auth/callback' + 跟随 Host（换 IP/端口不必改库）
+--   域名 + HTTPS 反代：'https://<FPCU2 域名>/auth/callback'（apply.sh 会沿用库里已有的绝对地址）
+-- 变量：FPCU2_APPLICATION_ID / FPCU2_APP_SECRET / FPCU2_REDIRECT_URI / FPCU2_REDIRECT_USE_SYSTEM_HOST
 
 INSERT INTO eadaf.applications (
   application_id,
@@ -23,10 +25,9 @@ INSERT INTO eadaf.applications (
   jsonb_build_object(
     'client_id', 'FPCU',
     'client_secret', '${FPCU2_APP_SECRET}',
-    'redirect_uri', ':${FPCU2_API_HOST_PORT}/auth/callback',
-    'redirect_uri_use_system_host', true,
-    'redirect_mode', 'HEADER_REDIRECT',
-    'frontend_url', ':${FPCU2_WEB_HOST_PORT}'
+    'redirect_uri', '${FPCU2_REDIRECT_URI}',
+    'redirect_uri_use_system_host', ${FPCU2_REDIRECT_USE_SYSTEM_HOST},
+    'redirect_mode', 'HEADER_REDIRECT'
   ),
   true,
   jsonb_build_object('app_secret', '${FPCU2_APP_SECRET}'),
@@ -75,7 +76,8 @@ ON CONFLICT (code) DO UPDATE SET
   name = EXCLUDED.name,
   status = EXCLUDED.status,
   sso_enabled = EXCLUDED.sso_enabled,
-  sso_config = EXCLUDED.sso_config,
+  -- 只覆盖本脚本维护的 SSO 字段，保留管理端里配过的登录页外观等其它键
+  sso_config = coalesce(eadaf.applications.sso_config, '{}'::jsonb) || EXCLUDED.sso_config,
   api_enabled = EXCLUDED.api_enabled,
   api_connect_config = EXCLUDED.api_connect_config,
   bizdata_scope_codes = EXCLUDED.bizdata_scope_codes,
