@@ -112,7 +112,11 @@ test('库里缺列：补上缺的那一列，已有列不动，且从不删改',
 
   assert.deepEqual(result.added, ['eadaf.users.display_name']);
   assert.deepEqual(result.failed, []);
-  assert.equal(client.statements.length, 2, '一条补列 + 一条配套索引');
+  assert.equal(
+    client.statements.length,
+    1 + alignment.FOLLOW_UP_DDL.length,
+    '一条补列 + 全部配套 DDL',
+  );
   assert.match(client.statements[0], /ADD COLUMN IF NOT EXISTS "display_name"/);
   for (const statement of client.statements) {
     assert.doesNotMatch(statement, /\b(DROP|TRUNCATE|DELETE|ALTER COLUMN)\b/i);
