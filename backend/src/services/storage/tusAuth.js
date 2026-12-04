@@ -18,7 +18,7 @@ function tusError(statusCode, body) {
   return err;
 }
 
-function authFromTusRequest(req) {
+async function authFromTusRequest(req) {
   const header = getHeader(req, 'authorization');
   if (!header || !String(header).startsWith('Bearer ')) {
     throw tusError(401, '未提供认证令牌');
@@ -26,7 +26,7 @@ function authFromTusRequest(req) {
   const token = String(header).replace(/^Bearer\s+/i, '').trim();
   if (!token) throw tusError(401, '未提供认证令牌');
   try {
-    const authContext = verifyStorageToken(token);
+    const authContext = await verifyStorageToken(token);
     if (!authContext) throw tusError(401, '无效的令牌');
     return authContext;
   } catch (error) {

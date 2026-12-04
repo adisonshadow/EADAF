@@ -65,7 +65,7 @@ function isTusProtocolPath(pathname) {
 }
 
 async function onIncomingRequest(req, uploadId) {
-  const authContext = authFromTusRequest(req);
+  const authContext = await authFromTusRequest(req);
   if (!uploadId) return;
   const session = await getSession(uploadId);
   if (!session) return;
@@ -75,7 +75,7 @@ async function onIncomingRequest(req, uploadId) {
 }
 
 async function onUploadCreate(req, upload) {
-  const authContext = authFromTusRequest(req);
+  const authContext = await authFromTusRequest(req);
   const metadata = upload.metadata || {};
   const bucketCode = String(metadata.bucketCode || '').trim();
   if (!bucketCode) {

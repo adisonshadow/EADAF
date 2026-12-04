@@ -4,8 +4,8 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const SystemController = require('../controllers/systemController');
-const auth = require('../middlewares/auth');
 const authWithBuiltinApiGuard = require('../middlewares/withBuiltinApiGuard');
+const requireDeveloperSecretAdmin = require('../middlewares/requireDeveloperSecretAdmin');
 
 const { operationAudit } = require('../middlewares/operationAudit');
 const router = new Router({ prefix: '/api/v1/system' });
@@ -69,6 +69,7 @@ const restoreUploadMiddleware = koaBody({
  *               jwtRefreshExpiresIn: { type: string, description: '用户登录刷新令牌有效期，如 7d。有值时高于环境变量 JWT_REFRESH_EXPIRES_IN。传空串恢复环境变量', example: "7d" }
  *               jwtExpiresInReset: { type: boolean, description: '传 true 时清掉设置页的登录有效期，访问令牌和刷新令牌都恢复环境变量' }
  *               allowBrowserApiKey: { type: boolean, description: '是否允许 AI 服务商把 API Key 只保存在浏览器，不写入数据库' }
+ *               developerSecretEnabled: { type: boolean, description: '是否开启开发者密钥（面向开发/测试环境；开启后持有密钥者拥有全部内置 API 权限，生产系统建议关闭）' }
  *               threeMemberAssignments:
  *                 type: object
  *                 description: 开启三员时一次性指定三类用户 id
@@ -95,6 +96,121 @@ router.put('/features', authWithBuiltinApiGuard, operationAudit({
   resourceId: () => 'features',
   summaryKeys: ['features'],
 }), SystemController.updateFeatures);
+
+/**
+ * @swagger
+ * /api/v1/system/developer-secrets:
+ *   get:
+ *     tags: [System]
+ *     summary: 获取开发者密钥列表 [需要超级管理员]
+ *     description: |
+ *       返回开发者密钥总开关与密钥列表。明文密钥只在创建时返回一次，这里只返回前缀。
+ *       仅超级管理员、三员中的系统管理员或开发者密钥本身可调用。
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200:
+ *         description: 获取成功
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/EnvelopeDeveloperSecretList'
+ *   post:
+ *     tags: [System]
+ *     summary: 创建开发者密钥 [需要超级管理员]
+ *     description: |
+ *       创建一把可直接作为 Bearer 使用的开发者密钥，拥有全部内置 API 权限。
+ *       明文只在本次响应中返回一次，服务端只存哈希。须先开启「开发者密钥」功能。
+ *     security: [{ bearerAuth: [] }]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [name]
+ *             properties:
+ *               name: { type: string, description: '密钥名称，便于区分用途', example: "Cursor Agent" }
+ *     responses:
+ *       200:
+ *         description: 创建成功，data.secret 为明文密钥（只显示一次）
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/EnvelopeDeveloperSecret'
+ */
+router.get('/developer-secrets', requireDeveloperSecretAdmin, SystemController.listDeveloperSecrets);
+router.post(
+  '/developer-secrets',
+  requireDeveloperSecretAdmin,
+  operationAudit({
+    domain: 'system',
+    operationType: 'CREATE',
+    resourceType: 'developer_secret',
+    resourceId: (ctx) => ctx.body?.data?.id,
+    summaryKeys: ['name'],
+  }),
+  SystemController.createDeveloperSecret,
+);
+
+/**
+ * @swagger
+ * /api/v1/system/developer-secrets/{id}:
+ *   patch:
+ *     tags: [System]
+ *     summary: 启用/禁用开发者密钥 [需要超级管理员]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [status]
+ *             properties:
+ *               status: { type: string, enum: [ACTIVE, DISABLED] }
+ *     responses:
+ *       200:
+ *         description: 更新成功
+ *   delete:
+ *     tags: [System]
+ *     summary: 删除开发者密钥 [需要超级管理员]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200:
+ *         description: 删除成功
+ */
+router.patch(
+  '/developer-secrets/:id',
+  requireDeveloperSecretAdmin,
+  operationAudit({
+    domain: 'system',
+    operationType: 'UPDATE',
+    resourceType: 'developer_secret',
+    resourceId: (ctx) => ctx.params.id,
+  }),
+  SystemController.updateDeveloperSecret,
+);
+router.delete(
+  '/developer-secrets/:id',
+  requireDeveloperSecretAdmin,
+  operationAudit({
+    domain: 'system',
+    operationType: 'DELETE',
+    resourceType: 'developer_secret',
+    resourceId: (ctx) => ctx.params.id,
+  }),
+  SystemController.deleteDeveloperSecret,
+);
 
 /**
  * @swagger

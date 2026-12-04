@@ -1,6 +1,11 @@
 # 用 AI 编程 Agent 做 EADAF 应用
 
-这份说明从工艺预览（应用代号 NCDP）接入里提炼，给下一次「让 Agent 在 EADAF 上建一个业务应用」用。它不是 NCDP 的操作手册。不要把应用密钥写进本文档、前端包、Git 提交说明或聊天记录的可公开部分。
+这份说明从工艺预览（应用代号 NCDP）接入里提炼，给下一次「让 Agent 在 EADAF 上建一个业务应用」用。它不是 NCDP 的操作手册。不要把应用密钥、开发者密钥写进本文档、前端包、Git 提交说明或聊天记录的可公开部分。
+
+开发/测试环境有两种起点：
+
+- **应用已存在**：人给 `application_id` + `app_secret`，Agent 换应用 Token 后干活。
+- **应用还没建**（推荐）：人在开发服务器生成一把**开发者密钥**，Agent 直接用它创建应用、配授权、建模、发布 API，最后再生成应用自己的 `app_secret`。生产环境不要开启开发者密钥。
 
 ## 人必须先交出来的东西
 
@@ -10,13 +15,77 @@ Agent 不能猜这些。缺一项就先停下来问，不要写死一个看起�
 | --- | --- | --- |
 | EADAF 已经在跑 | 换 Token、建模型、物化、发布 API | 开发后端 `localhost:29526`，开发前端 `localhost:29527`；部署后端 `9526`，部署前端 `9527` |
 | 应用代号 | 公开目录、数据范围、实体前缀 | `NCDP` |
-| 应用密钥 | 只放在本应用服务端，用来换应用 Token | 人交给 Agent 写入服务端环境变量，变量名不要带 `VITE_` |
+| 开发者密钥（仅开发/测试） | 应用还没创建时，让 Agent 自己建应用、配授权、建模；拥有全部内置 API 权限 | 设置 → 开发者密钥 → 开启 → 新建，交付形如 `eadaf_dev_...` 的串；只放 Agent 的服务端环境变量 |
+| 应用密钥（应用已存在时） | 只放在本应用服务端，用来换应用 Token | 人交给 Agent 写入服务端环境变量，变量名不要带 `VITE_` |
 | 本应用端口 | 浏览器只访问这一处 | 开发和部署都是 `9006` |
-| 公开目录地址 | 用代号解析 `application_id`，不要把 UUID 写死 | `GET /api/v1/applications-public/NCDP/api-catalog` |
+| 公开目录地址 | 用代号解析 `application_id`，不要把 UUID 写死 | `GET /api/v1/applications-public/NCDP/api-catalog`（应用创建并启用 API 后才有内容） |
 | 集成文档和示例位置 | 对照平台约定，而不是照抄旧示例里已经过时的写法 | `D:\DEV\EADAF\docs\external-app-integration-guide.md`、`D:\DEV\EADAF\docs\eadaf-api-skill\SKILL.md`、`D:\DEV\EADAF\app_example` |
 | `eadaf.app.yaml` 样例 | 打包描述。样例短，是因为平台里有对应 preset | `D:\DEV\Asset-Management-Hub803\FPCU2\eadaf.app.yaml` 只有 `preset: fpcu2`。没有 `ncdp` preset 时必须自己写 `services` |
 
 人还要说清楚：这是内部演示还是要公开。密钥进不进仓库，由人明确说。默认做法是密钥只留在服务端环境变量里。
+
+## 开发期：用开发者密钥让 Agent 自己建应用
+
+这一段只在**开发 / 测试服务器**使用。生产系统应在设置里保持关闭；开发完成后把密钥禁用或删除。
+
+1. **确认凭据可用。**
+   ```http
+   GET {base_url}/api/v1/system/features
+   Authorization: Bearer {EADAF_DEVELOPER_SECRET}
+   ```
+   `200` 说明可用。`401 DEVELOPER_SECRET_DISABLED` 表示管理员关了总开关；`401 DEVELOPER_SECRET_INVALID` 表示密钥被禁用、删除或写错。不要自动重试，先让人确认。
+
+2. **创建应用。**
+   ```http
+   POST {base_url}/api/v1/applications
+   Authorization: Bearer {EADAF_DEVELOPER_SECRET}
+   Content-Type: application/json
+
+   { "name": "工艺预览", "code": "NCDP", "description": "用 AI 创建的示例应用" }
+   ```
+   响应 `data.application_id` 就是后面所有接口要用的应用 UUID。`code` 只能由字母、数字、下划线组成，且会用于数据范围 / 实体前缀。
+
+3. **给应用配范围并启用 API。** 先 `GET /api/v1/applications/{application_id}` 读当前值，再合并后 `PUT`，不要只提交要改的字段，否则没传的字段会被写成空：
+   ```http
+   PUT {base_url}/api/v1/applications/{application_id}
+   Authorization: Bearer {EADAF_DEVELOPER_SECRET}
+   Content-Type: application/json
+   ```
+   ```json
+   {
+     "name": "工艺预览",
+     "code": "NCDP",
+     "status": "ACTIVE",
+     "sso_enabled": false,
+     "api_enabled": true,
+     "api_data_scope": { "domainCodes": ["NCDP"] },
+     "bizdata_scope_codes": ["NCDP"],
+     "builtin_api_scope": { "permissionCodes": ["bizdata:entity:create", "bizdata:entity:save_fields", "bizdata:materialization:execute", "storage:bucket:create"] }
+   }
+   ```
+   - `builtin_api_scope` 的 code 必须来自平台清单：`GET /api/v1/admin/builtin-apis`。
+   - 应用创建后默认没开 API、没配任何范围；不配就会出现公开目录为空、业务数据接口 `403`。
+   - 用开发者密钥时，Agent 自己就有全权，但应用本身仍要按最小权限配好，业务运行时只拿应用 Token。
+
+4. **生成应用自己的密钥。**
+   ```http
+   POST {base_url}/api/v1/applications/{application_id}/generate-secret
+   Authorization: Bearer {EADAF_DEVELOPER_SECRET}
+   ```
+   响应 `data.app_secret` 用于应用服务端换应用 Token。它会写进应用配置；不要下发浏览器，不要提交 Git。
+
+5. **换应用 Token 验证授权。**
+   ```http
+   POST {base_url}/api/v1/applications/token
+   Content-Type: application/json
+
+   { "application_id": "{application_id}", "app_secret": "{app_secret}" }
+   ```
+   用返回的 `data.token` 调一条已授权的内置 API 或公开目录。应用 Token 只能做 `builtin_api_scope` 里授过的操作；开发者密钥不受这个限制，两者不要混用。
+
+6. **继续建模 / 物化 / 发布。** 开发者密钥可以直接调用 `bizdata:*`、API 服务、存储等全部内置 API；按下面「Agent 按这个顺序做」继续即可。交付给业务运行时前，确认应用 Token 已能满足需要。
+
+7. **收尾。** 把开发者密钥禁用或删除（设置 → 开发者密钥）。生产系统保持总开关关闭。密钥只保存在 Agent 的运行环境里，任务结束后清掉。
 
 ## 业务要怎么讲
 
@@ -32,13 +101,13 @@ Agent 不能猜这些。缺一项就先停下来问，不要写死一个看起�
 
 ## Agent 按这个顺序做
 
-1. **换应用 Token。** `POST /api/v1/applications/token`，body 是 `application_id` 和 `app_secret`。`application_id` 从公开目录读。调内置 API 用 `Authorization: Bearer`，不要加 `?app=`。
-2. **写应用范围。** 没有范围时，公开目录 `apis.json` 是空的，业务数据接口也会 403。
+1. **选凭据。** 如果人给的是开发者密钥（`eadaf_dev_...`），直接 `Authorization: Bearer` 使用，不需要换 Token；如果应用已存在并给了 `application_id` + `app_secret`，则 `POST /api/v1/applications/token` 换应用 Token。`application_id` 也可以从公开目录读。调内置 API 一律用 `Authorization: Bearer`，不要加 `?app=`。
+2. **建应用并写应用范围**（应用不存在时先按上一节建）。没有范围时，公开目录 `apis.json` 是空的，业务数据接口也会 403。
    - `api_data_scope.domainCodes` 含应用代号，例如 `["NCDP"]`
    - `bizdata_scope_codes` 含同一个代号
    - `builtin_api_scope.permissionCodes` 至少含这次要用的存储和建模权限
    - 更新应用用 `PUT /api/v1/applications/{id}` 时要带上原来的名称、状态、SSO 和 API 开关，避免把没传的字段写成空
-   - 应用 Token 如果改不了这些，停下来，把管理台要勾的名字原样告诉人。不要假装已经授权
+   - 应用 Token 如果改不了这些，停下来，把管理台要勾的名字原样告诉人。不要假装已经授权。开发者密钥可以改，但也要按最小权限配好应用本身
 3. **建实体和字段，然后物化。** 先 `materialization/preview` 看连接和 SQL，再 `execute`。没物化成功就不要写业务数据。
 4. **一个服务只启用一个 operation，然后发布。** `enabledOperations` 只放一项，名字必须来自平台目录（`find`、`findOne`、`findById`、`insertOne`、`updateOne`、`deleteOne`）。编码是 `{实体 code}{后缀}`，例如 `NCDP:studio:ProjectFind`。创建前用 `by-code` 查重。发布后的路径是 `/api/v1/data/{routePath}`。
 5. **建文件桶并授权。** `POST /api/v1/storage/buckets`，`accessMode: authenticated`，绑到本应用。上传、预览、裁剪、下载、删除都走平台接口。裁剪是 `GET /api/v1/storage/objects/{objectId}/crop?w=&h=&fit=cover`，响应是 webp。
@@ -49,6 +118,7 @@ NCDP 的服务端接口是 `/api/ncdp/auth/*`、`/api/ncdp/projects`、`/api/ncd
 
 ## 这次踩过、下次不要再踩
 
+- **开发者密钥是开发期脚手架，不是运行时凭据。** 拿到 `eadaf_dev_...` 后直接调平台即可创建应用；交付时生成应用自己的 `app_secret`，换应用 Token 给业务服务端用，然后禁用开发者密钥。收到 `401 DEVELOPER_SECRET_DISABLED` / `DEVELOPER_SECRET_INVALID` 时先让人处理开关或密钥，不要换新密钥绕过或反复重试。
 - **不要自己建 `id`、`created_at`、`updated_at`。** 平台把它们当成系统字段：写进 body 会报「未建模字段」；不写又要求列非空。正确做法是实体里不声明这三列，让物化补上 `gen_random_uuid()` 和 `CURRENT_TIMESTAMP`。插入时执行层会补 `id`。业务上的「最近修改」用一个可写字段，NCDP 用的是 `edited_at`，列表在服务端按它倒序。
 - **不要照抄 `app_example` 把 find/update/delete 塞进同一个服务。** 那个示例早于「一服务一 operation」。NCDP 是八个服务：用户 `UserFind`、`UserFindOne`、`UserInsertOne`；方案 `ProjectFind`、`ProjectFindById`、`ProjectInsertOne`、`ProjectUpdateOne`、`ProjectDeleteOne`。
 - **SQL 模式可以绑定已物化实体。** TypeScript Handler 还要另写 `handlerScript`。没有现成脚本时用 `scriptMode: "sql"` 加 `entityId`，`enabledOperations` 仍然只有一项。
@@ -64,6 +134,8 @@ NCDP 的服务端接口是 `/api/ncdp/auth/*`、`/api/ncdp/projects`、`/api/ncd
 ## 明确不要做
 
 - 把密钥打进前端，或给变量加 `VITE_` 前缀
+- 把开发者密钥当业务应用运行时凭据，或把它写进仓库、日志、URL
+- 在生产系统开启开发者密钥；开发任务结束仍不撤销
 - 把图片二进制或 data URL 塞进 DataAPI
 - 自造 operation 名（没有 `getDetailById` 这种）
 - 跳过物化就写数

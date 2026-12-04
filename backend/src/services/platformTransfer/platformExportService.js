@@ -119,6 +119,8 @@ async function buildPlatformExport(rawOptions = {}) {
     : {};
   // 备份目录是「本机绝对路径」，换机器既无意义还可能不可写 → 不随平台迁移导出
   delete systemFeatures.backupDir;
+  // 开发者密钥是环境级安全开关：目标实例是否允许由目标实例自己决定，不随包迁移
+  delete systemFeatures.developerSecretEnabled;
 
   const eadafPermissions = (await models.Permission.findAll({ raw: true }))
     .map((r) => pickModelFields(models.Permission, r));

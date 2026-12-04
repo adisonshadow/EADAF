@@ -11,6 +11,7 @@ const RolePermission = require('./role_permission');
 const DataPermissionRule = require('./data_permission_rule');
 const OperationLog = require('./operation_log');
 const ThreeMemberApproval = require('./three_member_approval');
+const DeveloperSecret = require('./developer_secret');
 const RefreshToken = require('./refreshToken');
 const DepartmentClosure = require('./department_closure');
 const DepartmentHistory = require('./department_history');
@@ -207,6 +208,7 @@ module.exports = {
   DataPermissionRule,
   OperationLog,
   ThreeMemberApproval,
+  DeveloperSecret,
   RefreshToken,
   DepartmentClosure,
   DepartmentHistory,

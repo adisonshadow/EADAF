@@ -206,7 +206,8 @@ CREATE TABLE eadaf.operation_logs (
     operator_id UUID,
     operator_name VARCHAR(100),
     operator_type VARCHAR(20) NOT NULL DEFAULT 'USER'
-        CHECK (operator_type IN ('USER', 'APPLICATION', 'SYSTEM', 'ANONYMOUS')),
+        CONSTRAINT operation_logs_operator_type_check
+        CHECK (operator_type IN ('USER', 'APPLICATION', 'SYSTEM', 'ANONYMOUS', 'DEVELOPER_SECRET')),
     application_id UUID,
     operation_type VARCHAR(50) NOT NULL,
     resource_type VARCHAR(50) NOT NULL,
@@ -464,6 +465,27 @@ CREATE TABLE eadaf.builtin_api_configs (
 COMMENT ON TABLE eadaf.builtin_api_configs IS '内置 API 限制配置（code 对应代码常量 catalog 清单）';
 COMMENT ON COLUMN eadaf.builtin_api_configs.code IS '内置 API 清单 code（业务域:资源[:动作]）';
 COMMENT ON COLUMN eadaf.builtin_api_configs.access_restriction IS '访问限制 {mode:role|department, roleIds:[], departmentIds:[]}';
+
+-- 开发者密钥（面向开发/测试环境的 API 全权凭据；明文不落库，只存 SHA-256）
+CREATE TABLE eadaf.developer_secrets (
+    secret_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name VARCHAR(100) NOT NULL,
+    secret_hash VARCHAR(64) NOT NULL UNIQUE,
+    secret_prefix VARCHAR(32) NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE'
+        CHECK (status IN ('ACTIVE', 'DISABLED')),
+    created_by UUID REFERENCES eadaf.users(user_id) ON DELETE CASCADE,
+    created_by_name VARCHAR(100),
+    last_used_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX idx_developer_secrets_status ON eadaf.developer_secrets(status);
+CREATE INDEX idx_developer_secrets_created_at ON eadaf.developer_secrets(created_at DESC);
+COMMENT ON TABLE  eadaf.developer_secrets IS '开发者密钥（开发/测试环境 API 全权凭据；明文不落库）';
+COMMENT ON COLUMN eadaf.developer_secrets.secret_hash IS '密钥明文的 SHA-256（十六进制）';
+COMMENT ON COLUMN eadaf.developer_secrets.secret_prefix IS '可展示前缀，用于识别是哪一把';
+COMMENT ON COLUMN eadaf.developer_secrets.status IS 'ACTIVE-可用, DISABLED-已禁用';
 
 -- 企业文件存储
 CREATE TABLE eadaf.storage_buckets (

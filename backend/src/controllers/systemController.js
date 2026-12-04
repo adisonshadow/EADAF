@@ -1,4 +1,5 @@
 const systemService = require('../services/system/systemService');
+const developerSecretService = require('../services/system/developerSecretService');
 const config = require('../config');
 const logger = require('../utils/logger');
 const { formatApiError } = require('../utils/formatApiError');
@@ -44,6 +45,14 @@ class SystemController {
   static async updateFeatures(ctx) {
     try {
       const body = ctx.request.body || {};
+      // 开发者密钥是提权入口：只有超管 / 三员系统管理员 / 开发者密钥本身能开关
+      if (body.developerSecretEnabled !== undefined
+        && !(await developerSecretService.isDeveloperSecretAdmin(ctx))) {
+        throw Object.assign(
+          new Error('只有超级管理员（或三员中的系统管理员）可以开关开发者密钥功能'),
+          { status: 403 },
+        );
+      }
       const logTouched = body.logRotationReset === true
         || body.logMaxSize !== undefined
         || body.logRetentionDays !== undefined
@@ -107,6 +116,69 @@ class SystemController {
         skipApproval: Boolean(ctx.state.approvalExecution),
       });
       ctx.body = { code: 200, message: '更新系统功能开关成功', data };
+    } catch (error) {
+      sendError(ctx, error, 400);
+    }
+  }
+
+  static async listDeveloperSecrets(ctx) {
+    try {
+      const [enabled, items] = await Promise.all([
+        systemService.isDeveloperSecretEnabled(),
+        developerSecretService.listSecrets(),
+      ]);
+      ctx.body = {
+        code: 200,
+        message: '获取开发者密钥列表成功',
+        data: { enabled, items },
+      };
+    } catch (error) {
+      sendError(ctx, error);
+    }
+  }
+
+  static async createDeveloperSecret(ctx) {
+    try {
+      const creator = ctx.state.developerSecret
+        ? { id: ctx.state.developerSecret.created_by, name: `开发者密钥：${ctx.state.developerSecret.name}` }
+        : {
+            id: ctx.state.user?.user_id || null,
+            name: ctx.state.user?.name || ctx.state.user?.username || null,
+          };
+      const data = await developerSecretService.createSecret({
+        name: ctx.request.body?.name,
+        createdBy: creator.id,
+        createdByName: creator.name,
+      });
+      ctx.body = {
+        code: 200,
+        message: '开发者密钥创建成功，请立即复制保存（只显示一次）',
+        data: {
+          ...data.item,
+          secret: data.secret,
+        },
+      };
+    } catch (error) {
+      sendError(ctx, error, 400);
+    }
+  }
+
+  static async updateDeveloperSecret(ctx) {
+    try {
+      const data = await developerSecretService.updateSecretStatus(
+        ctx.params.id,
+        String(ctx.request.body?.status || '').trim().toUpperCase(),
+      );
+      ctx.body = { code: 200, message: '开发者密钥状态已更新', data };
+    } catch (error) {
+      sendError(ctx, error, 400);
+    }
+  }
+
+  static async deleteDeveloperSecret(ctx) {
+    try {
+      const data = await developerSecretService.deleteSecret(ctx.params.id);
+      ctx.body = { code: 200, message: '开发者密钥已删除', data };
     } catch (error) {
       sendError(ctx, error, 400);
     }

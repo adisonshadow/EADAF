@@ -15,6 +15,12 @@ const {
  * 仅应挂载到内置 API 路由组（users/roles/departments/permissions），避开公开端点。
  */
 module.exports = async (ctx, next) => {
+  // 开发者密钥是面向开发/测试环境的全权凭据：拥有全部内置 API 权限，
+  // 不受单条 API 的 accessRestriction（角色/组织）限制。
+  if (ctx.state?.developerSecret) {
+    return await next();
+  }
+
   const matched = await matchApiPermission(ctx.method, ctx.path);
   if (!matched) {
     // 非内置 API 清单路由：放行，由既有逻辑（auth 等）决定

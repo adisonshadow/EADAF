@@ -13,6 +13,16 @@ function resolveOperator(ctx, auditOverride = {}) {
     };
   }
 
+  const developerSecret = ctx.state?.developerSecret;
+  if (developerSecret) {
+    return {
+      operator_type: 'DEVELOPER_SECRET',
+      operator_id: developerSecret.created_by || null,
+      operator_name: `开发者密钥：${developerSecret.name}`.slice(0, 100),
+      application_id: null,
+    };
+  }
+
   const user = ctx.state?.user;
   if (user?.user_id) {
     return {

@@ -22,8 +22,46 @@ export async function putSystemFeatures(body: API.SystemFeatures) {
   }>(`${BASE}/features`, { method: 'PUT', data: body });
 }
 
-export async function getSystemBackups() {
+/** 开发者密钥列表 + 功能总开关 */
+export async function getDeveloperSecrets() {
   return request<{
+    code: number;
+    message: string;
+    data: API.DeveloperSecretList;
+  }>(`${BASE}/developer-secrets`, { method: 'GET' });
+}
+
+/** 创建开发者密钥（明文只在本次响应返回一次） */
+export async function postDeveloperSecret(name: string) {
+  return request<{
+    code: number;
+    message: string;
+    data: API.DeveloperSecretCreated;
+  }>(`${BASE}/developer-secrets`, { method: 'POST', data: { name } });
+}
+
+/** 启用 / 禁用单把开发者密钥 */
+export async function patchDeveloperSecret(
+  id: string,
+  status: API.DeveloperSecretStatus,
+) {
+  return request<{
+    code: number;
+    message: string;
+    data: API.DeveloperSecretItem;
+  }>(`${BASE}/developer-secrets/${id}`, { method: 'PATCH', data: { status } });
+}
+
+/** 删除开发者密钥（立即失效） */
+export async function deleteDeveloperSecret(id: string) {
+  return request<{
+    code: number;
+    message: string;
+    data: { id: string };
+  }>(`${BASE}/developer-secrets/${id}`, { method: 'DELETE' });
+}
+
+export async function getSystemBackups() {  return request<{
     code: number;
     message: string;
     data: API.SystemBackupList;

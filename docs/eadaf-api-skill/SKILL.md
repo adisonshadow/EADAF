@@ -1,15 +1,16 @@
 ---
 name: eadaf-api
-version: 1.5.0
+version: 1.6.0
 description: >-
   指导 AI 与外部系统集成方如何正确调用 EADAF 平台 API（鉴权、业务数据 API、参数 filter、
   OpenAPI 发现、用户 SSO、文件存储；以及授权 bizdata 内置 API 后在平台外建模、物化、Mock、编排 API 服务）。
+  开发/测试环境还可以用开发者密钥让 AI Agent 直接完成应用创建与初始化。
   在对接 EADAF、编写调用脚本、解析 api-docs / apis.json 时使用本 Skill。
 ---
 
 # EADAF API 调用 Skill
 
-> **版本** `1.5.0` · 面向外部应用后端、AI Agent、自动化脚本。
+> **版本** `1.6.0` · 面向外部应用后端、AI Agent、自动化脚本。
 > 下文路径前都要拼部署地址 `{base_url}`（例：`https://eadaf.example.com`）。
 
 ## 1. 快速认知
@@ -18,6 +19,7 @@ description: >-
 |------|------|
 | **应用（Application）** | 平台登记的外部系统，有 `application_id`（UUID）与 `app_secret`（64 位十六进制） |
 | **应用 Token** | 用 `application_id` + `app_secret` 换取的 JWT（默认 24h），`type=application`，代表"应用"而非用户 |
+| **开发者密钥** | 开发/测试环境专用：管理员在设置里生成一次，直接当 Bearer 使用，拥有全部内置 API 权限；**不是**应用 Token，也不要下发浏览器 |
 | **用户令牌** | 终端用户登录后签发的 JWT，代表"某个人"；与**应用 Token 不能互相替代** |
 | **业务数据 API** | 已发布的实体 REST 服务，`/api/v1/data/{routePath}` |
 | **内置 API** | 平台能力 API（用户、部门、文件、bizdata 建模等），按 permission code 逐条授权给应用 |
@@ -61,6 +63,22 @@ Content-Type: application/json
 - 登录入口 `{frontend}/auth/login?app={application_id}`。
 - 校验用户：`GET {base_url}/api/v1/auth/check` + `Bearer <user_jwt>`，`data` 含 `user_id`/`username`/`role_ids`/`role_codes`/`department_id`。
 - 公开只读信息：`GET {base_url}/api/v1/applications-sso/{application_id}`（含 `redirect_uri`、`redirect_mode`、`protocol`，不含密钥）。
+
+### 2.4 开发者密钥（仅开发 / 测试环境）
+
+开发服务器上，管理员可以打开 **设置 → 开发者密钥**，创建形如
+`eadaf_dev_<12位识别段>_<64位随机串>` 的密钥。明文只在创建时显示一次；之后直接当 Bearer 用，不需要再换应用 Token：
+
+```http
+GET {base_url}/api/v1/applications
+Authorization: Bearer eadaf_dev_xxxxxxxxxxxx_xxxxxxxx...
+```
+
+- **权限**：拥有全部内置 API 权限（应用管理、bizdata 建模 / 物化、API 服务、文件存储、系统设置等），不受内置 API 的角色 / 组织限制。
+- **身份**：代表"开发工具 / AI Agent"，不是终端用户，也不是业务应用。审计日志会记为 `DEVELOPER_SECRET`。
+- **失效**：管理员关闭总开关、禁用或删除该密钥后立即返回 `401`，错误码为 `DEVELOPER_SECRET_DISABLED` / `DEVELOPER_SECRET_INVALID`。
+- **生产禁用**：生产系统应保持关闭。密钥只放服务端环境变量或密钥管理（如 `EADAF_DEVELOPER_SECRET`），不要进前端、Git、日志、URL 或公开聊天记录。
+- **推荐用法**：开发期让 Agent 用开发者密钥自动创建应用、配置 `api_data_scope` / `bizdata_scope_codes` / `builtin_api_scope`、建模并发布 API；业务应用真正运行时仍用 `application_id` + `app_secret` 换应用 Token（§2.1），初始化完成后禁用或删除开发者密钥。
 
 ## 3. 业务数据 API
 
@@ -179,6 +197,8 @@ POST / 测试页传对象：`{"limit":20,"skip":0,"filter":{"status":"open"}}`�
 
 管理员把 `bizdata:*` 等具体 code 逐条勾给应用后，外部后端 / AI 不必打开控制台即可完成建模 → 物化 → Mock → 编排 API 服务。未授权 code 一律 `403`。
 
+如果开发 / 测试服务器上已经拿到**开发者密钥**（§2.4），可以跳过逐条授权，直接按本节流水线执行；但正式运行的应用仍应回到最小授权 + 应用 Token。
+
 推荐流水线：`exists 探活 → 建模（实体/字段）→ 数据库连接 → 物化预览/执行 → Mock 数据 → 创建服务（draft）→ check-handler / test → publish → 按 §3 调用`。
 
 ### 7.1 探活（恒 `200`，看 `data.exists`；命中就走 get/update，不要再 POST create）
@@ -283,6 +303,7 @@ POST {base_url}/api/v1/admin/api-services
 ## 9. 调用检查清单
 
 - [ ] 调数据 API / 内置 API 用**应用 Token**；用户登录场景用 SSO 用户令牌，两者不混用
+- [ ] 开发期若用**开发者密钥**：确认只在开发/测试系统开启，任务完成禁用或删除；业务运行时仍用应用 Token
 - [ ] 路径 = `/api/v1/data/{code 冒号换斜杠}`，方法/后缀按 §3.2，不臆造 operation
 - [ ] 过滤用 `filter`（或顶层字段），知道顶层优先；分页只用 `limit` + `skip`
 - [ ] `find` 按 `data.items` + `data.pagination` 解析
@@ -296,7 +317,7 @@ POST {base_url}/api/v1/admin/api-services
 本文档会通过 `GET /api/v1/applications-public/{key}/api-skill.md` **匿名公开下发**，因此：
 
 - 服务器地址、账号、密码、密钥、内网域名、SSH / 部署信息，一律**不要**写进本文档，也不要写进示例代码注释或提交信息。
-- 调用方自己的 `base_url`、`application_id`、`app_secret` 放在调用方的配置或密钥管理里，不进 Git、前端、日志、URL。
+- 调用方自己的 `base_url`、`application_id`、`app_secret`、`EADAF_DEVELOPER_SECRET` 放在调用方的配置或密钥管理里，不进 Git、前端、日志、URL。
 - 要"让 AI 记住"这类事实时，写进**不进仓库的环境配置**，不要写进任何会公开下发的文档。本仓库开发者见 §12。
 
 ## 11. 版本号
