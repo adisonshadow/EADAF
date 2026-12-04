@@ -40,6 +40,17 @@ const { redactFields, REDACTED } = require('../../utils/redactFields');
   const op = resolveOperator({ state: {} });
   assert.strictEqual(op.operator_type, 'ANONYMOUS');
 }
+{
+  const op = resolveOperator({
+    state: {
+      developerSecret: { secret_id: 's1', name: 'Agent', created_by: 'u1' },
+      user: { user_id: 'u1', username: 'admin' },
+    },
+  });
+  assert.strictEqual(op.operator_type, 'DEVELOPER_SECRET');
+  assert.strictEqual(op.operator_id, 'u1');
+  assert.strictEqual(op.operator_name, '开发者密钥：Agent');
+}
 
 // buildAuditRecord：FAILED + auditContext
 {

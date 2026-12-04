@@ -51,8 +51,17 @@
           },
           "apiKeySet": {
             "type": "boolean",
-            "description": "是否已配置 API Key",
+            "description": "数据库中是否已配置 API Key（browser 模式恒为 false）",
             "example": true
+          },
+          "apiKeyStorage": {
+            "type": "string",
+            "enum": [
+              "database",
+              "browser"
+            ],
+            "description": "API Key 存放位置。browser 时密钥不写入数据库",
+            "example": "database"
           },
           "adapterType": {
             "type": "string",
@@ -573,7 +582,8 @@
               "USER",
               "APPLICATION",
               "SYSTEM",
-              "ANONYMOUS"
+              "ANONYMOUS",
+              "DEVELOPER_SECRET"
             ]
           },
           "applicationId": {
@@ -2570,10 +2580,218 @@
             "description": "日志滚动是否被设置页改过（false=用环境变量默认值）",
             "example": true
           },
+          "fileStorage": {
+            "type": "object",
+            "description": "文件存储上传限制（图片/文档/视频三档）；info 为只读的存储后端信息",
+            "properties": {
+              "imageMaxMb": {
+                "type": "integer",
+                "description": "图片上限（MB）",
+                "example": 5
+              },
+              "documentMaxMb": {
+                "type": "integer",
+                "description": "文档上限（MB）",
+                "example": 50
+              },
+              "videoMaxMb": {
+                "type": "integer",
+                "description": "视频/大文件上限（MB）",
+                "example": 500
+              },
+              "imageFormats": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "允许的图片格式。保存后以这份名单为准；jpeg 记为 jpg。可填自定义后缀"
+              },
+              "imageCompress": {
+                "type": "boolean",
+                "description": "是否把 JPEG/PNG 转成 WebP 存储",
+                "example": true
+              },
+              "isCustom": {
+                "type": "boolean",
+                "description": "是否被设置页改过（false=用代码默认值）",
+                "example": true
+              },
+              "info": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "只读：MinIO 桶、对象键规则、图片缓存前缀、tus 临时目录、硬顶"
+              }
+            }
+          },
           "threeMemberEnabled": {
             "type": "boolean",
             "description": "是否启用三员管理（关闭时忽略三员身份与职责）",
             "example": true
+          },
+          "jwtExpiresIn": {
+            "type": "string",
+            "description": "当前生效的用户登录访问令牌有效期。设置页保存后高于环境变量",
+            "example": "24h"
+          },
+          "jwtRefreshExpiresIn": {
+            "type": "string",
+            "description": "当前生效的用户登录刷新令牌有效期。设置页保存后高于环境变量",
+            "example": "7d"
+          },
+          "jwtExpiresInIsCustom": {
+            "type": "boolean",
+            "description": "访问令牌有效期是否被设置页改过（false=用环境变量）",
+            "example": true
+          },
+          "jwtRefreshExpiresInIsCustom": {
+            "type": "boolean",
+            "description": "刷新令牌有效期是否被设置页改过（false=用环境变量）",
+            "example": true
+          },
+          "defaultJwtExpiresIn": {
+            "type": "string",
+            "description": "未在设置页保存时，登录访问令牌使用的环境变量值（SSO_ACCESS_TOKEN_TTL 优先，否则 JWT_EXPIRES_IN）",
+            "example": "15m"
+          },
+          "defaultJwtRefreshExpiresIn": {
+            "type": "string",
+            "description": "未在设置页保存时的刷新令牌环境变量值（JWT_REFRESH_EXPIRES_IN）",
+            "example": "7d"
+          },
+          "allowBrowserApiKey": {
+            "type": "boolean",
+            "description": "是否允许把 AI 服务商 API Key 只保存在浏览器",
+            "example": true
+          },
+          "developerSecretEnabled": {
+            "type": "boolean",
+            "description": "是否开启开发者密钥（面向开发/测试环境，生产系统建议关闭）",
+            "example": true
+          }
+        }
+      },
+      "DeveloperSecret": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "开发者密钥ID",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "name": {
+            "type": "string",
+            "description": "密钥名称",
+            "example": "Cursor Agent"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "可展示的密钥前缀",
+            "example": "eadaf_dev_0123456789ab_"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "DISABLED"
+            ],
+            "description": "状态"
+          },
+          "createdBy": {
+            "type": "string",
+            "format": "uuid",
+            "description": "创建人用户ID",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "createdByName": {
+            "type": "string",
+            "description": "创建人名称",
+            "example": "string"
+          },
+          "lastUsedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "最近一次使用时间",
+            "example": "2024-01-01T00:00:00.000Z"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "创建时间",
+            "example": "2024-01-01T00:00:00.000Z"
+          }
+        }
+      },
+      "DeveloperSecretList": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "开发者密钥功能总开关",
+            "example": true
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeveloperSecret"
+            }
+          }
+        }
+      },
+      "DeveloperSecretCreated": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "开发者密钥ID",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "name": {
+            "type": "string",
+            "description": "密钥名称",
+            "example": "Cursor Agent"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "可展示的密钥前缀",
+            "example": "eadaf_dev_0123456789ab_"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "DISABLED"
+            ],
+            "description": "状态"
+          },
+          "createdBy": {
+            "type": "string",
+            "format": "uuid",
+            "description": "创建人用户ID",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "createdByName": {
+            "type": "string",
+            "description": "创建人名称",
+            "example": "string"
+          },
+          "lastUsedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "最近一次使用时间",
+            "example": "2024-01-01T00:00:00.000Z"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "创建时间",
+            "example": "2024-01-01T00:00:00.000Z"
+          },
+          "secret": {
+            "type": "string",
+            "description": "明文密钥，仅创建时返回一次；服务端只存哈希",
+            "example": "eadaf_dev_0123456789ab_<64位随机串>"
           }
         }
       },
@@ -4614,6 +4832,44 @@
           }
         }
       },
+      "EnvelopeDeveloperSecretList": {
+        "type": "object",
+        "description": "标准业务响应外壳 { code, message, data }",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "description": "业务状态码",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "description": "提示信息",
+            "example": "获取开发者密钥列表成功"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DeveloperSecretList"
+          }
+        }
+      },
+      "EnvelopeDeveloperSecret": {
+        "type": "object",
+        "description": "标准业务响应外壳 { code, message, data }",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "description": "业务状态码",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "description": "提示信息",
+            "example": "开发者密钥创建成功，请立即复制保存（只显示一次）"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DeveloperSecretCreated"
+          }
+        }
+      },
       "EnvelopeSystemBackupList": {
         "type": "object",
         "description": "标准业务响应外壳 { code, message, data }",
@@ -4701,7 +4957,7 @@
               },
               "options": {
                 "type": "object",
-                "description": "导出选项(dataMode / includeEadaf / includeFiles / safeMode;包内 safeMode 供预览,导入默认开启安全模式退回已发布,可由导入请求 safeMode 覆盖)",
+                "description": "导出选项(dataMode / includeEadaf / includeFiles / includeEntityData / safeMode;safeMode 与 includeEntityData 写入导出包,导入未另传时沿用。includeEntityData 缺省 true,关闭时包不含业务行)",
                 "properties": {}
               },
               "application": {
@@ -4750,6 +5006,50 @@
                   "type": "object"
                 },
                 "description": "连接匹配结果(matched / willCreate / unmatched;willCreate=导入时用目标同类型凭证创建本地连接)"
+              },
+              "schemaRelocation": {
+                "type": "object",
+                "description": "包内物理表 schema 与本地连接不一致时的处置。needed=true 时前端列出 localSchemas,用户确认后导入请求带 forceTargetSchema",
+                "properties": {
+                  "needed": {
+                    "type": "boolean",
+                    "description": "是否需要用户选择本地 schema 并确认改写",
+                    "example": false
+                  },
+                  "reason": {
+                    "type": "string",
+                    "description": "说明",
+                    "example": "string"
+                  },
+                  "fileSchemas": {
+                    "type": "array",
+                    "items": {
+                      "type": "object"
+                    },
+                    "description": "包内 schema 及实体数/行数"
+                  },
+                  "localSchema": {
+                    "type": "string",
+                    "nullable": true,
+                    "description": "本地连接当前物化 schema"
+                  },
+                  "connectionName": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "localSchemas": {
+                    "type": "array",
+                    "items": {
+                      "type": "object"
+                    },
+                    "description": "本地库已有 schema;configured 为连接配置项,exists=false 表示确认后才会创建"
+                  },
+                  "listError": {
+                    "type": "string",
+                    "nullable": true,
+                    "description": "列出本地 schema 失败时的原因"
+                  }
+                }
               },
               "physicalTables": {
                 "type": "array",
@@ -4819,8 +5119,13 @@
               },
               "safeMode": {
                 "type": "boolean",
-                "description": "实际生效的安全模式(请求可覆盖包内标记;默认 true)",
-                "example": true
+                "description": "实际生效的安全模式(请求可覆盖包内标记;未传时沿用包内值)",
+                "example": false
+              },
+              "forceTargetSchema": {
+                "type": "string",
+                "nullable": true,
+                "description": "用户确认后实际使用的本地 schema;未传则为 null"
               },
               "dataMode": {
                 "type": "string",
@@ -4836,6 +5141,11 @@
                 "type": "boolean",
                 "description": "是否导入了存储对象文件",
                 "example": false
+              },
+              "includeEntityData": {
+                "type": "boolean",
+                "description": "实际是否写入业务行(请求可覆盖包内标记;未传时沿用包内值,旧包缺省 true)。false 时目标业务表保持不变",
+                "example": true
               },
               "sections": {
                 "type": "object",
@@ -6202,6 +6512,19 @@
           },
           "defaultParams": {
             "type": "object"
+          },
+          "providerId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "所属服务商。浏览器保存 API Key 时，前端用它在本机取出密钥"
+          },
+          "apiKeyStorage": {
+            "type": "string",
+            "enum": [
+              "database",
+              "browser"
+            ],
+            "description": "browser 表示该服务商的 API Key 不在数据库，调用时由 body.providerApiKey 带上"
           }
         }
       },
@@ -8724,6 +9047,28 @@
                     "type": "boolean",
                     "description": "是否启用三员管理。开启时须已有三类三员各一名在职用户，或同时提交 threeMemberAssignments"
                   },
+                  "jwtExpiresIn": {
+                    "type": "string",
+                    "description": "用户登录访问令牌有效期，如 15m、24h。有值时高于环境变量 JWT_EXPIRES_IN / SSO_ACCESS_TOKEN_TTL，只影响之后新签发的登录令牌。传空串恢复环境变量",
+                    "example": "24h"
+                  },
+                  "jwtRefreshExpiresIn": {
+                    "type": "string",
+                    "description": "用户登录刷新令牌有效期，如 7d。有值时高于环境变量 JWT_REFRESH_EXPIRES_IN。传空串恢复环境变量",
+                    "example": "7d"
+                  },
+                  "jwtExpiresInReset": {
+                    "type": "boolean",
+                    "description": "传 true 时清掉设置页的登录有效期，访问令牌和刷新令牌都恢复环境变量"
+                  },
+                  "allowBrowserApiKey": {
+                    "type": "boolean",
+                    "description": "是否允许 AI 服务商把 API Key 只保存在浏览器，不写入数据库"
+                  },
+                  "developerSecretEnabled": {
+                    "type": "boolean",
+                    "description": "是否开启开发者密钥（面向开发/测试环境；开启后持有密钥者拥有全部内置 API 权限，生产系统建议关闭）"
+                  },
                   "threeMemberAssignments": {
                     "type": "object",
                     "description": "开启三员时一次性指定三类用户 id",
@@ -8757,6 +9102,154 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/system/developer-secrets": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "获取开发者密钥列表 [需要超级管理员]",
+        "description": "返回开发者密钥总开关与密钥列表。明文密钥只在创建时返回一次，这里只返回前缀。\n仅超级管理员、三员中的系统管理员或开发者密钥本身可调用。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "获取成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeDeveloperSecretList"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "创建开发者密钥 [需要超级管理员]",
+        "description": "创建一把可直接作为 Bearer 使用的开发者密钥，拥有全部内置 API 权限。\n明文只在本次响应中返回一次，服务端只存哈希。须先开启「开发者密钥」功能。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "密钥名称，便于区分用途",
+                    "example": "Cursor Agent"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "创建成功，data.secret 为明文密钥（只显示一次）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeDeveloperSecret"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/developer-secrets/{id}": {
+      "patch": {
+        "tags": [
+          "System"
+        ],
+        "summary": "启用/禁用开发者密钥 [需要超级管理员]",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "ACTIVE",
+                      "DISABLED"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "更新成功"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "System"
+        ],
+        "summary": "删除开发者密钥 [需要超级管理员]",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "删除成功"
           }
         }
       }
@@ -12216,6 +12709,17 @@
                     ],
                     "default": "ACTIVE",
                     "example": "ACTIVE"
+                  },
+                  "is_temporary": {
+                    "type": "boolean",
+                    "description": "是否临时组；为 true 时必须给 expires_at，到期后组织绑定的角色不再被成员继承",
+                    "default": false
+                  },
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "nullable": true,
+                    "description": "临时组过期时间；非临时组传 null"
                   }
                 }
               }
@@ -12674,6 +13178,16 @@
                       "DISABLED"
                     ],
                     "example": "ACTIVE"
+                  },
+                  "is_temporary": {
+                    "type": "boolean",
+                    "description": "是否临时组；true 时必须给 expires_at，false 会清空 expires_at"
+                  },
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "nullable": true,
+                    "description": "临时组过期时间；改它即可延长或提前失效"
                   }
                 }
               }
@@ -18828,6 +19342,261 @@
         }
       }
     },
+    "/api/v1/auth/sso/exchange": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "用当前登录会话为应用签发 SSO 用户 JWT [需要认证]",
+        "description": "管理台已经登录、再打开带 app 的 SSO 登录页时使用。\n平台会话 JWT 不能交给业务侧用应用密钥验签，这里按应用统一密钥另签一份用户 JWT。\n请求不要带 query app，否则会把平台令牌当成应用令牌去验。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "application_id"
+                ],
+                "properties": {
+                  "application_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "要打开的应用 ID"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "签发成功，data 含 token / refresh_token / sso.redirect_uri"
+          },
+          "400": {
+            "description": "应用不存在、未启用 SSO 或未配置签名密钥"
+          },
+          "401": {
+            "description": "没有用户登录会话"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/platform/exchange": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "用已有的应用用户会话补签平台令牌 [需要认证]",
+        "description": "从业务应用登录后打开管理台时使用。请求带该应用的用户 JWT，以及 query app（或令牌里的 application_id）。\n返回的 token 用平台密钥签发，写入管理台会话位，不要和 sso_token 混用。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "签发成功，data 含 token / refresh_token / sid"
+          },
+          "401": {
+            "description": "没有用户登录会话"
+          }
+        }
+      }
+    },
+    "/api/v1/system/app-transfer/export": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "按应用导出 zip 迁移包(manifest.json + payload.json + 可选 files/,含明文密钥,高危)。实体/管道/指标优先 bizdata_scope_codes,为空时回退 api_data_scope.domainCodes [需要认证]",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "applicationId"
+                ],
+                "properties": {
+                  "applicationId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "应用 ID(内置应用 EADAF 拒绝导出)"
+                  },
+                  "dataMode": {
+                    "type": "string",
+                    "enum": [
+                      "structure_and_data",
+                      "data_only"
+                    ],
+                    "default": "structure_and_data",
+                    "description": "data_only 时导入端不落结构,仅对目标已有同版本实体写数"
+                  },
+                  "includeEadaf": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "是否携带用户/部门/授权等 EADAF 数据(不勾选仅携带被引用的角色与权限,含存储桶 access_restrictions.role_ids)"
+                  },
+                  "includeFiles": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "是否携带存储对象文件(该应用桶内对象 + 归属本应用的对象,以及这些对象引用的共享桶如 fpcu;不勾选仅桶元数据)"
+                  },
+                  "includeEntityData": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "是否携带业务行数据。默认 true。关闭时导出包不含行(实体仍保留表名/schema/列摘要并标记 rowsOmitted),导入未另传时沿用该值且不覆盖目标业务表。打开且导入策略为 overwrite 时清空目标表后重写"
+                  },
+                  "safeMode": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "安全模式,写入导出包。导入未另传 safeMode 时沿用该值。开启:覆盖导入把已发布 API、采集管道、出站 Webhook 退回未发布。关闭:保持源端发布状态"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "返回 eadaf-app-export zip 附件(Content-Disposition;body 为 octet-stream)",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary",
+                  "description": "zip 包,内含 manifest.json / payload.json,勾选 includeFiles 时另含 files/"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数错误 / EADAF 拒绝导出"
+          }
+        }
+      }
+    },
+    "/api/v1/system/app-transfer/preview": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "预览应用导出包(节条数/冲突/连接匹配与将创建/物化库表摘要/schema 改写/缺失引用/文件计数,不写数据) [需要认证]",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "eadaf-app-export .zip 包(仍接受旧版单 .json)"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "预览摘要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAppTransferPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "文件格式不正确 / EADAF 拒绝导入 / 误传平台导出文件"
+          }
+        }
+      }
+    },
+    "/api/v1/system/app-transfer/import": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "按策略导入应用导出包(写操作,不可自动撤销;连接未匹配时用目标凭证创建本地连接;物化 run.created_by 记操作者 UUID) [需要认证]",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "eadaf-app-export .zip 包(仍接受旧版单 .json)"
+                  },
+                  "strategy": {
+                    "type": "string",
+                    "enum": [
+                      "overwrite",
+                      "skip",
+                      "abort"
+                    ],
+                    "default": "overwrite",
+                    "description": "冲突策略:覆盖更新 / 跳过已存在 / 有冲突即中止(不写任何数据)"
+                  },
+                  "safeMode": {
+                    "type": "boolean",
+                    "description": "安全模式,与导出包是同一设置。未传时沿用包内 options.safeMode。开启:覆盖导入把已发布 API、采集管道、出站 Webhook 退回未发布。关闭:保持源端发布状态"
+                  },
+                  "includeEntityData": {
+                    "type": "boolean",
+                    "description": "是否写入业务行数据,与导出包是同一设置。未传时沿用包内 options.includeEntityData;旧包缺省为 true。false:跳过行数据节,不 DELETE/INSERT,目标业务表保持不变。true 且 strategy=overwrite:清空目标表后重写。true 但包内行已省略:只记说明并跳过,不改目标表"
+                  },
+                  "forceTargetSchema": {
+                    "type": "string",
+                    "description": "用户确认后的本地 schema。包内物理表 schema 与本地连接不一致时传入;物化、行数据，以及 API/采集管道里指向这些表的 schema 限定名都改到该 schema。须为预览 schemaRelocation.localSchemas 中的名称"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "导入结果(分节计数/errors/notes)。新建应用保持源 application_id;仅 overwrite 且目标同 code 但 ID 不同时才对齐为源 ID,skip 沿用目标 ID。安全模式与导出包是同一设置,未传 safeMode 时沿用包内值;开启且覆盖导入时把已发布 API/管道/Webhook 退回未发布。includeEntityData 同样未传时沿用包内值(旧包缺省 true);为 false 时跳过行数据节且不改目标业务表,为 true 且 strategy=overwrite 时清空目标表后重写。传入 forceTargetSchema 时,物化、行数据，以及 API/采集管道 SQL 中指向包内表的 schema 限定名都写入该本地 schema(用户已在预览中确认)。行数据 json/jsonb 列会先序列化再写入。钩子 action_config.apiServiceId / event_filter.apiServiceIds 与存储桶 access_restrictions.role_ids 按 idMap 改写(未映射完时不落空过滤/空角色以免放宽访问)。物化与行数据失败不终止后续 API 等元数据节;源行含空值时会放开目标列 NOT NULL 再写入,避免整表回滚;对象引用的桶在目标不存在时会按 code 自动创建(public)。未勾选 includeEadaf / includeFiles / includeEntityData 写入 notes 而非 errors。不含平台 AI 目录/全局 Skill",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvelopeAppTransferImport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "文件或策略不合法"
+          }
+        }
+      }
+    },
     "/api/v1/applications-sso/system-branding": {
       "get": {
         "tags": [
@@ -20246,182 +21015,6 @@
         }
       }
     },
-    "/api/v1/system/app-transfer/export": {
-      "post": {
-        "tags": [
-          "System"
-        ],
-        "summary": "按应用导出 zip 迁移包(manifest.json + payload.json + 可选 files/,含明文密钥,高危)。实体/管道/指标优先 bizdata_scope_codes,为空时回退 api_data_scope.domainCodes [需要认证]",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "applicationId"
-                ],
-                "properties": {
-                  "applicationId": {
-                    "type": "string",
-                    "format": "uuid",
-                    "description": "应用 ID(内置应用 EADAF 拒绝导出)"
-                  },
-                  "dataMode": {
-                    "type": "string",
-                    "enum": [
-                      "structure_and_data",
-                      "data_only"
-                    ],
-                    "default": "structure_and_data",
-                    "description": "data_only 时导入端不落结构,仅对目标已有同版本实体写数"
-                  },
-                  "includeEadaf": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "是否携带用户/部门/授权等 EADAF 数据(不勾选仅携带被引用的角色与权限,含存储桶 access_restrictions.role_ids)"
-                  },
-                  "includeFiles": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "是否携带存储对象文件(该应用桶内对象 + 归属本应用的对象,以及这些对象引用的共享桶如 fpcu;不勾选仅桶元数据)"
-                  },
-                  "safeMode": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "写入导出包的安全模式标记(供预览)。导入默认开启安全模式退回已发布;导入请求可传 safeMode 覆盖"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "返回 eadaf-app-export zip 附件(Content-Disposition;body 为 octet-stream)",
-            "content": {
-              "application/octet-stream": {
-                "schema": {
-                  "type": "string",
-                  "format": "binary",
-                  "description": "zip 包,内含 manifest.json / payload.json,勾选 includeFiles 时另含 files/"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "参数错误 / EADAF 拒绝导出"
-          }
-        }
-      }
-    },
-    "/api/v1/system/app-transfer/preview": {
-      "post": {
-        "tags": [
-          "System"
-        ],
-        "summary": "预览应用导出包(节条数/冲突/连接匹配与将创建/物化库表摘要/缺失引用/文件计数,不写数据) [需要认证]",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "file": {
-                    "type": "string",
-                    "format": "binary",
-                    "description": "eadaf-app-export .zip 包(仍接受旧版单 .json)"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "预览摘要",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnvelopeAppTransferPreview"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "文件格式不正确 / EADAF 拒绝导入 / 误传平台导出文件"
-          }
-        }
-      }
-    },
-    "/api/v1/system/app-transfer/import": {
-      "post": {
-        "tags": [
-          "System"
-        ],
-        "summary": "按策略导入应用导出包(写操作,不可自动撤销;连接未匹配时用目标凭证创建本地连接;物化 run.created_by 记操作者 UUID) [需要认证]",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "file": {
-                    "type": "string",
-                    "format": "binary",
-                    "description": "eadaf-app-export .zip 包(仍接受旧版单 .json)"
-                  },
-                  "strategy": {
-                    "type": "string",
-                    "enum": [
-                      "overwrite",
-                      "skip",
-                      "abort"
-                    ],
-                    "default": "overwrite",
-                    "description": "冲突策略:覆盖更新 / 跳过已存在 / 有冲突即中止(不写任何数据)"
-                  },
-                  "safeMode": {
-                    "type": "boolean",
-                    "default": true,
-                    "description": "安全模式。默认开启:覆盖导入把已发布 API/采集管道/出站 Webhook 退回未发布。显式 false 才保持源发布状态(可覆盖包内标记)"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "导入结果(分节计数/errors/notes)。新建应用保持源 application_id;仅 overwrite 且目标同 code 但 ID 不同时才对齐为源 ID,skip 沿用目标 ID。默认安全模式退回已发布 API/管道/Webhook,导入请求 safeMode=false 可保持发布。行数据 json/jsonb 列会先序列化再写入。钩子 action_config.apiServiceId / event_filter.apiServiceIds 与存储桶 access_restrictions.role_ids 按 idMap 改写(未映射完时不落空过滤/空角色以免放宽访问)。物化与行数据失败不终止后续 API 等元数据节;源行含空值时会放开目标列 NOT NULL 再写入,避免整表回滚;对象引用的桶在目标不存在时会按 code 自动创建(public)。未勾选 includeEadaf / includeFiles 写入 notes 而非 errors。不含平台 AI 目录/全局 Skill",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EnvelopeAppTransferImport"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "文件或策略不合法"
-          }
-        }
-      }
-    },
     "/api/v1/admin/app-deployment/status": {
       "get": {
         "tags": [
@@ -20436,6 +21029,56 @@
         "responses": {
           "200": {
             "description": "data.devMode 为 false 时「发布平台 / 发布应用」不可用"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/app-deployment/guide": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "按种类读取将打进安装包/升级包/补丁包的使用说明 [需要认证]",
+        "description": "只接受 target 与 kind。服务端按 docs/pack-guides/catalog.json 查表读正文，不接受文件路径，不能读取 docs 下的其他文件。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "platform",
+                "app"
+              ]
+            },
+            "description": "platform 为发布平台，app 为发布应用"
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "install",
+                "upgrade",
+                "patch"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "data.markdown 为使用说明正文"
+          },
+          "404": {
+            "description": "对照表中没有该种类"
           }
         }
       }
@@ -20516,7 +21159,7 @@
                       "ubuntu",
                       "debian"
                     ],
-                    "default": "centos"
+                    "default": "ubuntu"
                   },
                   "arch": {
                     "type": "string",
@@ -20548,11 +21191,43 @@
                   },
                   "webPort": {
                     "type": "integer",
-                    "default": 9527
+                    "default": 9527,
+                    "description": "安装包前端宿主机端口"
                   },
                   "apiPort": {
                     "type": "integer",
-                    "default": 9526
+                    "default": 9526,
+                    "description": "安装包后端宿主机端口"
+                  },
+                  "postgresPort": {
+                    "type": "integer",
+                    "default": 35432,
+                    "description": "安装包 Postgres 宿主机端口"
+                  },
+                  "redisPort": {
+                    "type": "integer",
+                    "default": 36379,
+                    "description": "安装包 Redis 宿主机端口"
+                  },
+                  "minioPort": {
+                    "type": "integer",
+                    "default": 9000,
+                    "description": "安装包 MinIO 宿主机端口"
+                  },
+                  "useMysql": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "安装包是否默认使用 MySQL 作为业务数据库"
+                  },
+                  "packMysql": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "是否把 MySQL 打进安装包。为 false 时安装过程没有 MySQL 选项；useMysql 为 true 时必定打入"
+                  },
+                  "mysqlPort": {
+                    "type": "integer",
+                    "default": 13306,
+                    "description": "安装包 MySQL 宿主机端口"
                   },
                   "version": {
                     "type": "string",
@@ -20561,6 +21236,11 @@
                   "outDir": {
                     "type": "string",
                     "description": "默认 <仓库>/deploy-artifacts/EADAF"
+                  },
+                  "ignoreDiagnostics": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "是否忽略语法错误/警告。默认 true：前端跳过 tsc，只执行 vite build，类型错误不中断打包。false 时 tsc 失败则打包失败"
                   }
                 }
               }
@@ -20644,6 +21324,11 @@
                   "outDir": {
                     "type": "string",
                     "description": "默认 <仓库>/deploy-artifacts/APP"
+                  },
+                  "ignoreDiagnostics": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "是否忽略语法错误/警告。默认 true：前端镜像构建跳过 tsc，只执行 vite build。false 时按应用原构建命令，tsc 失败则打包失败"
                   }
                 }
               }
@@ -21859,6 +22544,16 @@
             "bearerAuth": []
           }
         ],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Eadaf-Provider-Api-Key",
+            "schema": {
+              "type": "string"
+            },
+            "description": "可选。与 body.providerApiKey 二选一，仅 apiKeyStorage=browser 时生效，服务端不落库"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -21898,6 +22593,10 @@
                     "items": {
                       "type": "object"
                     }
+                  },
+                  "providerApiKey": {
+                    "type": "string",
+                    "description": "仅当模型所属服务商 apiKeyStorage=browser 时使用。密钥只存在调用方浏览器，服务端不落库、不写给上游；database 模式忽略"
                   }
                 }
               }
@@ -23403,7 +24102,16 @@
                     "type": "string"
                   },
                   "apiKey": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "apiKeyStorage=browser 时忽略，不会入库"
+                  },
+                  "apiKeyStorage": {
+                    "type": "string",
+                    "enum": [
+                      "database",
+                      "browser"
+                    ],
+                    "description": "browser 表示只由浏览器保存 API Key，服务端不落库。需系统设置允许"
                   },
                   "adapterType": {
                     "type": "string",
@@ -23500,7 +24208,16 @@
                     "type": "string"
                   },
                   "apiKey": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "apiKeyStorage=browser 时忽略，不会入库"
+                  },
+                  "apiKeyStorage": {
+                    "type": "string",
+                    "enum": [
+                      "database",
+                      "browser"
+                    ],
+                    "description": "改为 browser 时清空库中的密钥；改回 database 时用本次 apiKey 写入"
                   },
                   "adapterType": {
                     "type": "string"

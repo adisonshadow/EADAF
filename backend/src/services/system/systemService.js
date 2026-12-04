@@ -65,6 +65,8 @@ function formatStoredFeatures(value = {}) {
     jwtExpiresIn: authTokenSettings.readStoredDuration(value.jwtExpiresIn),
     jwtRefreshExpiresIn: authTokenSettings.readStoredDuration(value.jwtRefreshExpiresIn),
     allowBrowserApiKey: Boolean(value.allowBrowserApiKey),
+    /** 面向开发/测试环境的开发者密钥总开关；关闭时所有已签发密钥立即失效 */
+    developerSecretEnabled: Boolean(value.developerSecretEnabled),
   };
 }
 
@@ -151,7 +153,15 @@ async function getSystemFeatures() {
     ...authTokenSettings.publicSettings(),
     /** 允许在 AI 服务商上选择「只存储 API Key 在浏览器」 */
     allowBrowserApiKey: stored.allowBrowserApiKey,
+    /** 开发者密钥总开关（建议仅在开发/测试系统开启） */
+    developerSecretEnabled: stored.developerSecretEnabled,
   };
+}
+
+/** 鉴权高频路径专用：只读开发者密钥总开关，避免每次都组装完整 features */
+async function isDeveloperSecretEnabled() {
+  const stored = formatStoredFeatures(await readStoredFeatures());
+  return stored.developerSecretEnabled;
 }
 
 function publicFileStorage(stored) {
@@ -251,6 +261,9 @@ async function updateSystemFeatures(payload, options = {}) {
   }
   if (payload.allowBrowserApiKey !== undefined) {
     next.allowBrowserApiKey = Boolean(payload.allowBrowserApiKey);
+  }
+  if (payload.developerSecretEnabled !== undefined) {
+    next.developerSecretEnabled = Boolean(payload.developerSecretEnabled);
   }
   const authTokenTouched = payload.jwtExpiresInReset === true
     || payload.jwtExpiresIn !== undefined
@@ -470,6 +483,7 @@ module.exports = {
   DEFAULT_AUTO_BACKUP_CRON,
   formatStandard,
   getSystemFeatures,
+  isDeveloperSecretEnabled,
   applyStoredLogRotation,
   applyStoredFileStorageSettings,
   applyStoredAuthTokenSettings,

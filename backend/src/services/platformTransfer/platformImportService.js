@@ -388,6 +388,8 @@ class ImportContext {
       // 备份目录是源机器上的本地路径，导入到本机大概率不可写，直接忽略
       const imported = { ...value };
       delete imported.backupDir;
+      // 开发者密钥开关属于目标实例的环境安全策略，不随平台包导入
+      delete imported.developerSecretEnabled;
       await this.withSectionTransaction(async (transaction) => {
         const existing = await models.BizdataSetting.findOne({
           where: { key: 'system_features' },

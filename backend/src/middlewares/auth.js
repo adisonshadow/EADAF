@@ -186,6 +186,40 @@ module.exports = async (ctx, next) => {
   }
   
   try {
+    // 开发者密钥（开发/测试环境，明文当 Bearer 直接使用）：不参与 JWT 验签，
+    // 由服务端按 SHA-256 查库并校验系统开关。命中后视为全权主体。
+    const { isDeveloperSecretToken, authenticateDeveloperSecret } = require('../services/system/developerSecretService');
+    if (isDeveloperSecretToken(token)) {
+      const result = await authenticateDeveloperSecret(token);
+      if (!result.ok) {
+        const disabled = result.reason === 'feature_disabled';
+        logger.warn('开发者密钥认证失败', {
+          method: ctx.method,
+          url: ctx.url,
+          reason: result.reason,
+          secretPrefix: token.slice(0, 22),
+        });
+        ctx.status = 401;
+        ctx.body = {
+          code: 401,
+          message: disabled ? '开发者密钥功能已关闭' : '无效或已禁用的开发者密钥',
+          error_code: disabled ? 'DEVELOPER_SECRET_DISABLED' : 'DEVELOPER_SECRET_INVALID',
+          data: null,
+        };
+        return;
+      }
+      ctx.state.user = result.user;
+      ctx.state.developerSecret = result.secret;
+      ctx.state.isDeveloperSecret = true;
+      logger.debug('开发者密钥认证成功', {
+        method: ctx.method,
+        url: ctx.url,
+        secret_id: result.secret.secret_id,
+      });
+      await next();
+      return;
+    }
+
     // 先不验签解一层：只用来判断「该用哪把密钥」，是否可信仍由下面的 jwt.verify 决定
     const { app } = ctx.query;
     const unverified = jwt.decode(token) || {};
