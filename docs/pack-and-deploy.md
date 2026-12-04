@@ -273,6 +273,7 @@ pnpm sync:off             # 摘掉挂载，容器回退到镜像里的代码
 | `.env` / 端口 / compose | `docker restart` 不重读 `env_file`（create 时注入） | 改完 `.env` 后按 §4 / §5 重新 `up -d` |
 | 镜像内系统依赖（如 `postgresql-client-16`） | 在镜像层里 | 重新打包 |
 | 表结构 | 包里的 SQL 要按 `schema_migrations` 跑 | 只同步新增的 `init-sql/*.sql` 后 `bash apply-schema.sh` |
+| `docs/eadaf-api-skill/SKILL.md` | 它不在挂载的 `backend/src` 里，是随镜像拷到 `/app/docs` 的固定文件（`scripts/deploy/build/Dockerfile.api`） | 重新打包（补丁包选 api 即可重建镜像） |
 | 要验收安装 / 升级流程本身 | diff 不等于安装包 | 老老实实打包装 |
 
 > **热更开着的时候不要测包。** `docker-compose.override.yml` 还在时，升级 / 补丁重建 api 后，镜像里的新代码会被 `api-src` 里的旧源码遮住，看起来像「补丁没生效」。测包前先 `pnpm sync:off`。
@@ -289,3 +290,5 @@ pnpm sync:off             # 摘掉挂载，容器回退到镜像里的代码
 | 任何主机 / 密钥 / 内网地址 | **只写 `.eadaf-sync.env`**；禁止写 docs、`SKILL.md`、代码注释、提交信息 | — |
 
 `docs/eadaf-api-skill/SKILL.md` 会通过 `GET /api/v1/applications-public/{key}/api-skill.md` **匿名下发**给外部集成方，写进去等于对外泄露，所以它只讲 API 契约。
+
+API 进程读的是容器内的 `/app/docs/eadaf-api-skill/SKILL.md`（`backend/src/services/eadafApiSkillService.js` 按 `__dirname` 反推）。镜像构建时由 `scripts/deploy/build/Dockerfile.api` 把这个目录拷进去，`scripts/deploy/build/dockerignore.api` 里对应的 `!docs/eadaf-api-skill/**` 不能删——`docs` 与 `**/*.md` 两条规则本来会把它排除掉。漏了的话该接口返回 503 `API Skill 文档未随本服务发布`，前端 `/public/applications/:code/api-docs/api-skill` 页面就显示这个错。

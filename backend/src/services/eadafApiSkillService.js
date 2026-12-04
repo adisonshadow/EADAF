@@ -16,7 +16,18 @@ async function assertApplicationApiEnabled(applicationKey) {
 }
 
 async function readSkillMarkdown() {
-  return fs.readFile(SKILL_FILE_PATH, 'utf8');
+  try {
+    return await fs.readFile(SKILL_FILE_PATH, 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    // 镜像里漏了 docs/eadaf-api-skill 时给一个能看懂的报错，不要把容器内路径暴露到匿名接口
+    console.error(
+      `[eadaf-api-skill] 文档缺失：${SKILL_FILE_PATH}。打包时须由 scripts/deploy/build/Dockerfile.api 拷入 /app/docs。`
+    );
+    throw Object.assign(new Error('API Skill 文档未随本服务发布，请联系平台管理员检查部署包'), {
+      status: 503,
+    });
+  }
 }
 
 function parseSkillVersion(markdown) {

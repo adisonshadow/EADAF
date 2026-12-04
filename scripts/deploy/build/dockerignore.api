@@ -20,3 +20,6 @@ docs
 coverage
 .pack-fpcu2-staging
 **/*.md
+# API 进程要读 /app/docs/eadaf-api-skill/SKILL.md。docs 与 **/*.md 已经把它排除，
+# 这里必须放在那两条之后重新包含，否则 Dockerfile.api 的 COPY 会找不到文件。
+!docs/eadaf-api-skill/**

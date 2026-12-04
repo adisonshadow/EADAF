@@ -39,6 +39,13 @@ RUN pnpm install --frozen-lockfile --filter eadaf-api... --prod
 
 COPY backend ./backend
 
+# 有些接口读的是仓库里的 Markdown，路径按 __dirname 反推（backend/src/... → /app/docs）：
+#   backend/src/services/eadafApiSkillService.js → /app/docs/eadaf-api-skill/SKILL.md
+# 只拷这一个目录，docs 下其余内容不进镜像（见 dockerignore.api）。
+COPY docs/eadaf-api-skill ./docs/eadaf-api-skill
+# 漏了这个文件，现场点「API 文档 → API Skill」只会看到 503，所以让构建自己失败
+RUN test -f docs/eadaf-api-skill/SKILL.md
+
 WORKDIR /app/backend
 ENV NODE_ENV=production
 EXPOSE 9526
