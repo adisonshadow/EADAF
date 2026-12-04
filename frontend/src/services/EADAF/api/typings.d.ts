@@ -1315,6 +1315,8 @@ declare namespace API {
     jwtExpiresInReset?: boolean;
     /** 是否允许 AI 服务商把 API Key 只保存在浏览器 */
     allowBrowserApiKey?: boolean;
+    /** 是否开启开发者密钥（面向开发/测试环境，生产系统建议关闭） */
+    developerSecretEnabled?: boolean;
     /** 开启三员时一次性指定三类用户 */
     threeMemberAssignments?: {
       system_admin?: string;
@@ -1328,6 +1330,31 @@ declare namespace API {
     path?: string;
     size?: number;
     createdAt?: string;
+  };
+
+  /** 开发者密钥（明文只在创建时返回一次） */
+  type DeveloperSecretStatus = 'ACTIVE' | 'DISABLED';
+
+  type DeveloperSecretItem = {
+    id?: string;
+    name?: string;
+    /** 可展示前缀，用于识别是哪一把 */
+    prefix?: string;
+    status?: DeveloperSecretStatus;
+    createdBy?: string | null;
+    createdByName?: string | null;
+    lastUsedAt?: string | null;
+    createdAt?: string | null;
+  };
+
+  type DeveloperSecretList = {
+    enabled: boolean;
+    items: DeveloperSecretItem[];
+  };
+
+  type DeveloperSecretCreated = DeveloperSecretItem & {
+    /** 明文密钥，仅创建时返回一次 */
+    secret?: string;
   };
 
   type SystemBackupList = {
