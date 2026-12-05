@@ -54,6 +54,15 @@ const BUILTIN_API_CATALOG = [
     description: '获取用户详情',
   },
   {
+    code: 'user:account:update',
+    domain: 'user',
+    label: '更新用户',
+    routePath: '/api/v1/users/:user_id',
+    httpMethods: ['PUT'],
+    actions: ['update'],
+    description: '更新用户资料（不含密码；密码走专用接口）',
+  },
+  {
     code: 'user:account:delete',
     domain: 'user',
     label: '删除用户',
@@ -88,6 +97,15 @@ const BUILTIN_API_CATALOG = [
     httpMethods: ['POST'],
     actions: ['update'],
     description: '恢复已删除用户',
+  },
+  {
+    code: 'user:account:reset_password',
+    domain: 'user',
+    label: '重置用户密码',
+    routePath: '/api/v1/users/reset-password',
+    httpMethods: ['POST'],
+    actions: ['update'],
+    description: '管理员重置指定用户密码（高危）',
   },
 
   // ===== organization 域：部门 =====
@@ -1083,6 +1101,15 @@ const BUILTIN_API_CATALOG = [
     httpMethods: ['POST'],
     actions: ['create'],
     description: '立即执行数据库备份',
+  },
+  {
+    code: 'system:backup:restore',
+    domain: 'system',
+    label: '恢复备份',
+    routePath: '/api/v1/system/backups/restore',
+    httpMethods: ['POST'],
+    actions: ['create'],
+    description: '上传 dump 并覆盖恢复数据库（高危）',
   },
   {
     code: 'system:operation_log:list',

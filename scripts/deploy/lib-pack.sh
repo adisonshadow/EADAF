@@ -359,6 +359,26 @@ WRAP
   fi
 }
 
+# 密钥/口令不随包分发：模板值一律清空，由目标机首次安装时生成。
+# 打包脚本只负责“空占位 + 安装时生成”，不得把开发机 / 模板里的真实值打进包。
+# 覆盖：JWT_SECRET/ENCRYPTION_KEY/数据库/缓存/对象存储口令/MySQL root/业务应用密钥。
+clear_pack_secrets() {
+  local env_file="$1"
+  [[ -f "$env_file" ]] || return 0
+  local key
+  for key in \
+    JWT_SECRET ENCRYPTION_KEY \
+    POSTGRES_PASSWORD REDIS_PASSWORD \
+    MINIO_ACCESS_KEY MINIO_SECRET_KEY MINIO_ROOT_PASSWORD \
+    MYSQL_ROOT_PASSWORD FPCU2_APP_SECRET SYSTEM_APPLICATION_SECRET; do
+    if [[ "$(uname -s)" == "Darwin" ]]; then
+      sed -i '' -e "s|^${key}=.*|${key}=|" "$env_file"
+    else
+      sed -i -e "s|^${key}=.*|${key}=|" "$env_file"
+    fi
+  done
+}
+
 write_install_env() {
   local dest="$1" web_port="$2" api_port="$3"
   local pg_port="${4:-35432}" redis_port="${5:-36379}" minio_port="${6:-9000}"
@@ -390,6 +410,8 @@ write_install_env() {
       -e "s|^MYSQL_HOST_PORT=.*|MYSQL_HOST_PORT=${mysql_port}|" \
       "$dest/.env"
   fi
+  # 上面复制的是模板（模板里已是空值）；这里再清一遍，避免以后模板回退时把占位值当真实值打进包。
+  clear_pack_secrets "$dest/.env"
 }
 
 # 按 catalog.json 把当前种类的操作说明复制为包根目录的「使用说明.md」。

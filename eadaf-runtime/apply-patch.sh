@@ -50,6 +50,28 @@ if ! declare -F load_deploy_choice >/dev/null 2>&1; then
 fi
 load_deploy_choice "$DEPLOY_ROOT"
 
+# 补丁只换程序，不会生成或轮换 .env 里的密钥/口令（轮换会破坏会话与加密数据）。
+# 若仍是空/占位值只打印警告，不阻塞补丁。
+warn_placeholder_secrets() {
+  local file="$DEPLOY_ROOT/.env" key value
+  local -a missing=()
+  [[ -f "$file" ]] || return 0
+  for key in JWT_SECRET ENCRYPTION_KEY; do
+    value="$(grep -E "^${key}=" "$file" 2>/dev/null | tail -n1 | cut -d= -f2- || true)"
+    case "$value" in
+      ''|CHANGE_ME*|change-me*) missing+=("$key") ;;
+    esac
+  done
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    echo ""
+    echo "[WARN] 检测到 .env 中 ${missing[*]} 仍为空或占位值！"
+    echo "[WARN] 补丁不会自动生成/轮换密钥（避免会话失效、加密数据无法解密）。"
+    echo "[WARN] 首次安装请运行 ./install.sh 生成；已有部署请手工设置后重启 eadaf-api。"
+    echo ""
+  fi
+}
+warn_placeholder_secrets
+
 has() { [[ ",$PARTS," == *",$1,"* ]]; }
 
 if has bizdata; then

@@ -22,6 +22,12 @@ import { ProFormSelect } from '@ant-design/pro-components';
 /** 超级管理员角色 code —— 默认拥有全部权限，配置限制时从角色列表中排除 */
 const SUPER_ADMIN_ROLE_CODE = 'SUPER_ADMIN';
 
+const DUTY_OPTIONS = [
+  { label: '系统管理员', value: 'system_admin' },
+  { label: '安全保密管理员', value: 'security_admin' },
+  { label: '审计员', value: 'auditor' },
+];
+
 const { Text } = Typography;
 
 const METHOD_COLORS: Record<string, string> = {
@@ -43,6 +49,9 @@ function renderRestriction(record: BuiltinApiItem) {
   }
   if (r.mode === 'department') {
     return <Tag color="geekblue">限制组织</Tag>;
+  }
+  if (r.mode === 'duty') {
+    return <Tag color="gold">三员职责</Tag>;
   }
   return <Tag color="default">未配置</Tag>;
 }
@@ -178,6 +187,7 @@ const BuiltinApiPage: React.FC = () => {
       mode: r?.mode || 'none',
       roleIds: r?.mode === 'role' ? r.roleIds || [] : [],
       departmentIds: r?.mode === 'department' ? r.departmentIds || [] : [],
+      duties: r?.mode === 'duty' ? r.duties || [] : [],
     });
     setDrawerOpen(true);
   };
@@ -186,7 +196,7 @@ const BuiltinApiPage: React.FC = () => {
   const openBatchConfig = (domainCode: string, domainLabel: string) => {
     setEditing(null);
     setBatchDomain(domainCode);
-    form.setFieldsValue({ mode: 'none', roleIds: [], departmentIds: [] });
+    form.setFieldsValue({ mode: 'none', roleIds: [], departmentIds: [], duties: [] });
     setDrawerOpen(true);
     message.info(`批量配置将应用到「${domainLabel}」域下所有内置 API`);
   };
@@ -199,6 +209,7 @@ const BuiltinApiPage: React.FC = () => {
       const payload: BuiltinApiAccessRestriction = { mode: values.mode };
       if (values.mode === 'role') payload.roleIds = values.roleIds || [];
       if (values.mode === 'department') payload.departmentIds = values.departmentIds || [];
+      if (values.mode === 'duty') payload.duties = values.duties || [];
 
       setSaving(true);
       let res;
@@ -331,7 +342,7 @@ const BuiltinApiPage: React.FC = () => {
   return (
     <PageContainer pageHeaderRender={() => <></>}>
       <UnifiedProTable<BuiltinApiTreeRow>
-        headerTitle="内置 API 权限"
+        headerTitle="平台接口权限"
         actionRef={actionRef}
         rowKey="key"
         search={false}
@@ -386,9 +397,10 @@ const BuiltinApiPage: React.FC = () => {
                 rules={[{ required: true, message: '请选择访问策略' }]}
               >
                 <Radio.Group>
-                  <Radio value="none">无限制</Radio>
+                  <Radio value="none">显式放行</Radio>
                   <Radio value="role">限制用户角色</Radio>
                   <Radio value="department">限制用户组织</Radio>
+                  <Radio value="duty">限制三员职责</Radio>
                 </Radio.Group>
               </Form.Item>
               {mode === 'role' ? (
@@ -414,11 +426,25 @@ const BuiltinApiPage: React.FC = () => {
                   <DepartmentLookup />
                 </Form.Item>
               ) : null}
+              {mode === 'duty' ? (
+                <Form.Item
+                  name="duties"
+                  label="允许的三员职责"
+                  rules={[{ required: true, message: '请选择至少一个职责' }]}
+                  extra="仅在启用三员模式时生效；超级管理员始终放行"
+                >
+                  <ProFormSelect
+                    mode="multiple"
+                    options={DUTY_OPTIONS}
+                    fieldProps={{ placeholder: '选择可访问该内置 API 的三员职责' }}
+                  />
+                </Form.Item>
+              ) : null}
             </Form>
             <div style={{ marginTop: 8 }}>
-              <Tooltip title="应用令牌（外部系统）按应用授权访问，不受此处角色/组织限制约束">
+              <Tooltip title="未配置访问限制等于默认拒绝；应用令牌按应用自己的「可访问内置 API」授权，不受此处用户角色/组织/职责限制约束">
                 <Text type="secondary" style={{ fontSize: 12 }}>
-                  说明：此处限制仅作用于「用户令牌」调用；「应用令牌」按应用授权（可访问内置 API）鉴权，不受角色/组织限制。
+                  说明：未配置的内置 API 默认拒绝；此处限制仅作用于「用户令牌」，「应用令牌」按应用授权（可访问内置 API）鉴权。
                 </Text>
               </Tooltip>
             </div>

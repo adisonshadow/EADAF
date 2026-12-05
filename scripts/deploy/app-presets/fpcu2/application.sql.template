@@ -76,10 +76,22 @@ ON CONFLICT (code) DO UPDATE SET
   name = EXCLUDED.name,
   status = EXCLUDED.status,
   sso_enabled = EXCLUDED.sso_enabled,
-  -- 只覆盖本脚本维护的 SSO 字段，保留管理端里配过的登录页外观等其它键
-  sso_config = coalesce(eadaf.applications.sso_config, '{}'::jsonb) || EXCLUDED.sso_config,
+  -- 只覆盖本脚本维护的 SSO 字段，保留管理端里配过的登录页外观等其它键。
+  -- 空 client_secret 不得覆盖库里已有的密钥（否则升级/重装会把已生成的密钥清空）。
+  sso_config = coalesce(eadaf.applications.sso_config, '{}'::jsonb)
+    || (EXCLUDED.sso_config - 'client_secret')
+    || CASE
+         WHEN coalesce(EXCLUDED.sso_config->>'client_secret', '') <> ''
+         THEN jsonb_build_object('client_secret', EXCLUDED.sso_config->>'client_secret')
+         ELSE '{}'::jsonb
+       END,
   api_enabled = EXCLUDED.api_enabled,
-  api_connect_config = EXCLUDED.api_connect_config,
+  -- 同理：空 app_secret 不得覆盖已有的 api_connect_config
+  api_connect_config = CASE
+    WHEN coalesce(EXCLUDED.api_connect_config->>'app_secret', '') <> ''
+    THEN EXCLUDED.api_connect_config
+    ELSE coalesce(eadaf.applications.api_connect_config, '{}'::jsonb)
+  END,
   bizdata_scope_codes = EXCLUDED.bizdata_scope_codes,
   builtin_api_scope = EXCLUDED.builtin_api_scope,
   description = EXCLUDED.description,

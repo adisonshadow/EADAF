@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # EADAF 鉴权密钥自描述改造 —— 真接口回归矩阵。
 #
-# 覆盖：SSO 用户 JWT（应用密钥签发）/ 平台会话 JWT / 应用 Token（平台密钥签发）
+# 覆盖：SSO 用户 JWT（平台密钥签发）/ 平台会话 JWT / 应用 Token（平台密钥签发）
 #       在「带 ?app= / 不带 ?app=」下的期望行为，以及负例与刷新链路。
+# 2026-12 起应用密钥不再签发用户 JWT；`?app=` 只做应用上下文校验且需与令牌 application_id 一致。
 #
 # 用法（默认打本机 dev 后端；密钥从环境变量读，不写进仓库）：
 #   EADAF_APP_SECRET=<应用统一密钥> bash scripts/verify-sso-auth-matrix.sh

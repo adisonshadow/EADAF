@@ -138,6 +138,11 @@ async function execute(row) {
       last_password_updated: new Date(),
       must_change_password: payload.mustChangePassword !== false,
     });
+    try {
+      require('../../middlewares/auth').invalidateUserSecurityCache(payload.userId);
+    } catch {
+      // ignore cache cleanup failure
+    }
     return;
   }
   if (row.action_type === 'log_rotation') {

@@ -1,11 +1,13 @@
 // @ts-ignore
 import { request } from '@/utils/request';
 
-/** 内置 API 访问限制 */
+/** 内置 API 访问限制（未配置 = 默认拒绝） */
 export interface BuiltinApiAccessRestriction {
-  mode: 'role' | 'department';
+  mode: 'none' | 'role' | 'department' | 'duty';
   roleIds?: string[];
   departmentIds?: string[];
+  /** 三员职责：system_admin | security_admin | auditor */
+  duties?: string[];
 }
 
 /** 内置 API 清单项（合并限制配置后） */

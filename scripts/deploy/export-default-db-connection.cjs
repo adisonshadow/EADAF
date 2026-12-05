@@ -118,7 +118,11 @@ async function main() {
   }
 
   const local = isLocalHost(row.host);
-  const password = decryptPassword(row.password_enc) || devEnv.POSTGRES_PASSWORD || '123456';
+  // 安全：平台库口令不随包分发。本地默认业务连接其实就是平台库，口令由目标机
+  // 首次安装时生成（eadaf-runtime/install.sh :: ensure_random_secrets），安装后
+  // fix-db-connection.js 缺省回退到 POSTGRES_PASSWORD，因此这里也不写口令。
+  // 外部地址不在平台库内，无法由安装流程生成，保留其连接口令以便默认连接可用。
+  const password = local ? '' : (decryptPassword(row.password_enc) || devEnv.POSTGRES_PASSWORD || '');
   const schema = row.target_schema || 'bizdata_mat';
   const bizHost = local ? 'postgres' : row.host;
   const bizPort = local ? 5432 : row.port;

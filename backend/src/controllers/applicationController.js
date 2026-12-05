@@ -20,12 +20,43 @@ const { existsBuiltinApiCode } = require('../services/builtinApi/catalog');
 const { redactFields } = require('../utils/redactFields');
 
 const SYSTEM_APPLICATION_CODE = 'EADAF';
-const APP_SECRET_REDACT_PATHS = ['sso_config.client_secret', 'api_connect_config.app_secret'];
+const APP_SECRET_REDACT_PATHS = [
+  'sso_config.client_secret',
+  'sso_config.salt',
+  'sso_config.secret',
+  'api_connect_config.app_secret',
+  'api_connect_config.salt',
+];
 
 function redactApplicationSnapshot(appLike) {
   if (!appLike) return appLike;
   const raw = typeof appLike.toJSON === 'function' ? appLike.toJSON() : { ...appLike };
-  return redactFields(raw, ['app_secret', 'client_secret'], APP_SECRET_REDACT_PATHS);
+  const out = redactFields(raw, ['app_secret', 'client_secret'], APP_SECRET_REDACT_PATHS);
+  // 密钥本身不回显，但要告诉管理端「是否已配置」，否则无法区分未生成/已生成
+  out.secret_configured = Boolean(
+    raw.api_connect_config?.app_secret
+    || raw.sso_config?.client_secret
+    || raw.sso_config?.salt,
+  );
+  return out;
+}
+/**
+ * 对外响应用的应用序列化：在审计快照脱敏的基础上，把密钥字段直接移除。
+ * 审计日志里保留 `[REDACTED]` 便于确认“确实有值”，但 API 响应不应回显占位符，
+ * 否则前端会把 `[REDACTED]` 当成真实密钥展示。
+ */
+function toPublicApplication(appLike) {
+  const out = redactApplicationSnapshot(appLike);
+  if (out?.sso_config && typeof out.sso_config === 'object') {
+    delete out.sso_config.client_secret;
+    delete out.sso_config.salt;
+    delete out.sso_config.secret;
+  }
+  if (out?.api_connect_config && typeof out.api_connect_config === 'object') {
+    delete out.api_connect_config.app_secret;
+    delete out.api_connect_config.salt;
+  }
+  return out;
 }
 function normalizeBizdataScopeCodes(value) {
   if (value === undefined) return undefined;
@@ -313,7 +344,7 @@ class ApplicationController {
       ctx.body = {
         code: 201,
         message: '应用端创建成功',
-        data: application
+        data: toPublicApplication(application)
       };
     } catch (error) {
       if (error.name === 'SequelizeUniqueConstraintError') {
@@ -372,7 +403,7 @@ class ApplicationController {
           message: 'success',
           data: {
             total: rows.length,
-            items: rows,
+            items: rows.map(toPublicApplication),
             current: 1,
             size: rows.length,
           },
@@ -391,7 +422,7 @@ class ApplicationController {
         message: 'success',
         data: {
           total: count,
-          items: rows,
+          items: rows.map(toPublicApplication),
           current: pageNum,
           size: sizeNum,
         },
@@ -437,7 +468,7 @@ class ApplicationController {
       ctx.body = {
         code: 200,
         message: 'success',
-        data: application
+        data: toPublicApplication(application)
       };
     } catch (error) {
       logger.error('获取应用端详情失败', { error: error.message });
@@ -668,7 +699,7 @@ class ApplicationController {
       ctx.body = {
         code: 200,
         message: 'success',
-        data: application
+        data: toPublicApplication(application)
       };
     } catch (error) {
       if (error.name === 'SequelizeUniqueConstraintError') {
@@ -718,7 +749,7 @@ class ApplicationController {
         code: 200,
         message: 'success',
         data: {
-          application: redactApplicationSnapshot(application),
+          application: toPublicApplication(application),
           buckets,
           bucketCount: buckets.length,
           objectCount: buckets.reduce((sum, b) => sum + (b.objectCount || 0), 0),

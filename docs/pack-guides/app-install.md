@@ -8,7 +8,7 @@ cd myapp-install-amd64-v0.1.3-20261007-1430
 DEPLOY_ROOT=/path/to/eadaf-runtime ./apply.sh
 ```
 
-安装包只含程序：镜像与前端页面。`apply.sh` 只注册应用到 EADAF，并拉起容器。不建模型、不物化表、不写业务数据。模型、数据 API 与业务数据用管理端「应用部署 → 应用数据导出/导入」。
+安装包只含程序：镜像与前端页面。`apply.sh` 只注册应用到 EADAF，并拉起容器。不建模型、不物化表、不写业务数据。模型、数据 API 与业务数据用管理端「系统运维 → 应用数据导出/导入」。
 
 ## 1. 访问方式：默认 IP + 端口，支持域名 + HTTPS
 
@@ -46,7 +46,7 @@ FRONTEND_URL_FORCE=1
 
 ### 2.2 在 EADAF 管理端登记 SSO 回调
 
-管理端 → **应用 → FPCU设备管理 → SSO**，把「重定向 URI」改成完整地址：
+管理端 → **应用接入 → FPCU设备管理 → SSO**，把「重定向 URI」改成完整地址：
 
 ```text
 https://fpcu.example.com/auth/callback

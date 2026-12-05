@@ -64,6 +64,8 @@ if [[ -d "$PATCH_ROOT/docker-images" ]]; then
 fi
 
 if [[ -f "$DEPLOY_ROOT/.env" ]] && ! grep -q '^MINIO_ENDPOINT=' "$DEPLOY_ROOT/.env"; then
+  # 注意：这里保留旧版默认口令是刻意的。老部署的 MinIO 数据卷就是用这组凭据初始化的，
+  # 升级不能轮换（轮换后 API 连不上已有对象）；新装由 install.sh 生成随机口令。
   cat >>"$DEPLOY_ROOT/.env" <<'EOF'
 
 # 文件存储（MinIO 独立卷）。已有 .env 升级时补上，不覆盖其它项。
@@ -80,6 +82,29 @@ chmod +x "$DEPLOY_ROOT/lib.sh" "$DEPLOY_ROOT/ctl.sh" 2>/dev/null || true
 # 新版编排把备份目录挂到宿主机 <安装目录>/backup；老部署没有这个目录，
 # 先建好，避免 Docker 以 root 自动创建或 k8s hostPath 校验失败。
 mkdir -p "$DEPLOY_ROOT/backup"
+
+# 升级绝不会轮换已有密钥/口令（会破坏会话、加密数据与数据库）。
+# 这里只提示仍为空的 JWT_SECRET / ENCRYPTION_KEY，不阻塞升级、不自动生成。
+warn_placeholder_secrets() {
+  local file="$DEPLOY_ROOT/.env" key value
+  local -a missing=()
+  [[ -f "$file" ]] || return 0
+  for key in JWT_SECRET ENCRYPTION_KEY; do
+    value="$(grep -E "^${key}=" "$file" 2>/dev/null | tail -n1 | cut -d= -f2- || true)"
+    case "$value" in
+      ''|CHANGE_ME*|change-me*) missing+=("$key") ;;
+    esac
+  done
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    echo ""
+    echo "[WARN] 检测到 .env 中 ${missing[*]} 仍为空或占位值！"
+    echo "[WARN] 升级不会自动生成/轮换密钥（避免会话失效、加密数据无法解密）。"
+    echo "[WARN] 首次安装请运行 ./install.sh 生成；已有部署请手工设置后重启 eadaf-api。"
+    echo ""
+  fi
+}
+warn_placeholder_secrets
+
 # shellcheck disable=SC1091
 source "$DEPLOY_ROOT/lib.sh"
 load_deploy_choice "$DEPLOY_ROOT"
