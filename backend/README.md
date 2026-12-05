@@ -8,8 +8,8 @@ Koa + Sequelize 实现的 EADAF REST API，提供身份权限、应用 SSO、业
 - **组织与角色**：部门树、成员与组织多角色绑定、RBAC 角色与权限
 - **权限资源**：菜单 / 按钮 / API 权限维护与角色授权
 - **应用与 SSO**：三方应用注册、SSO 配置、应用侧 API 接入
-- **业务数据**：实体模型、枚举、关系、物化预览/执行、数据库连接（PostgreSQL / MongoDB / Redis）
-- **AI 管理**：Provider、Model、Scope、Tool、Skill、Chat 网关、Tool 调用、请求日志
+- **数据开发**：实体模型、枚举、关系、物化预览/执行、数据库连接（PostgreSQL / MongoDB / Redis）
+- **AI 能力**：Provider、Model、Scope、Tool、Skill、Chat 网关、Tool 调用、AI 请求日志
 - **其他**：企业文件存储（轻量 multipart ≤100MB + tus 超大文件断点续传）、健康检查、Swagger 文档
 
 ## 安装

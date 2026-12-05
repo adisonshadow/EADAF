@@ -50,12 +50,12 @@ function resolvePageScope(pathname: string): PageScopeConfig {
   }
 
   return {
-    headerCaption: '成员管理助手',
+    headerCaption: '用户管理助手',
     systemPromptPrefix:
-      '你是 EADAF 成员管理助手。创建用户时 departmentId 必填；受限用户需绑定合适角色与 bizdata_scope 数据规则。',
+      '你是 EADAF 用户管理助手。创建用户时 departmentId 必填；受限用户需绑定合适角色与 bizdata_scope 数据规则。',
     welcome: {
-      title: '成员管理',
-      description: '点击成员姓名旁的 @ 添加引用，快捷提示会随上下文更新。',
+      title: '用户管理',
+      description: '点击用户姓名旁的 @ 添加引用，快捷提示会随上下文更新。',
     },
     prompts: [],
   };

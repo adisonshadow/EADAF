@@ -193,108 +193,147 @@ const CRITICAL_PATHS = [
   '/app_deployment/publish-platform', '/app_deployment/publish-app',
   '/ai_management', '/ai_management/providers', '/ai_management/models', '/ai_management/scopes',
   '/ai_management/tools', '/ai_management/skills', '/ai_management/chat-demo',
-  '/ai_management/request-logs', '/system', '/system/operation-logs', '/system/health', '/system/settings', '/account/center', '/account/sessions',
+  '/ai_management/request-logs', '/system', '/system/operation-logs', '/system/health', '/system/settings',
+  '/system/developer-secret', '/system/backup', '/account/center', '/account/sessions',
 ];
 for (const p of CRITICAL_PATHS) {
   assert.ok(metaByPath.has(p), `appRouteMeta 缺少关键 path: ${p}`);
 }
 
-// 关键 UI 属性与现网一致
-assert.equal(metaByPath.get('/member_org')?.icon, 'TeamOutlined');
-assert.equal(metaByPath.get('/permissions')?.icon, 'AuditOutlined');
-assert.equal(metaByPath.get('/business_data')?.icon, 'DatabaseOutlined');
-assert.equal(metaByPath.get('/app_deployment')?.name, '应用部署');
-assert.equal(metaByPath.get('/app_deployment')?.icon, 'DeploymentUnitOutlined');
-assert.equal(metaByPath.get('/business_data/model-design')?.name, '数据模型');
+// 布局属性（菜单字段已迁到 routes/menuTree.ts，这里只验证布局标志）
 assert.equal(metaByPath.get('/business_data/model-design')?.noContentPadding, true);
-assert.equal(metaByPath.get('/business_data/model-design/relations-graph')?.hideInMenu, true);
-assert.equal(metaByPath.get('/business_data/data-standards')?.requiresFeature, 'metadataEnabled');
-assert.equal(metaByPath.get('/business_data/metadata')?.requiresFeature, 'metadataEnabled');
 assert.equal(metaByPath.get('/business_data/metadata')?.noContentPadding, true);
 assert.equal(metaByPath.get('/api_services/list')?.noContentPadding, true);
-assert.equal(metaByPath.get('/api_services/:id/edit')?.hideInMenu, true);
 assert.equal(metaByPath.get('/api_services/:id/edit')?.noContentPadding, true);
-assert.equal(metaByPath.get('/ai_management/scopes')?.hideInMenu, true);
-assert.equal(metaByPath.get('/system')?.name, '系统');
-assert.equal(metaByPath.get('/system')?.icon, 'SettingOutlined');
-assert.equal(metaByPath.get('/system')?.hideInMenu, true);
-assert.equal(metaByPath.get('/system/operation-logs')?.name, '操作日志');
-assert.equal(metaByPath.get('/system/operation-logs')?.hideInMenu, true);
-assert.equal(metaByPath.get('/system/health')?.name, '系统健康');
-assert.equal(metaByPath.get('/system/health')?.hideInMenu, true);
-assert.equal(metaByPath.get('/system/settings')?.hideInMenu, true);
-assert.equal(metaByPath.get('/account/center')?.hideInMenu, true);
-assert.equal(metaByPath.get('/account/center')?.layout, undefined);
-assert.equal(metaByPath.get('/account/sessions')?.name, '我的账户登录信息');
-assert.equal(metaByPath.get('/account/sessions')?.hideInMenu, true);
+assert.equal(metaByPath.get('/account/center')?.name, '个人中心');
+assert.equal(metaByPath.get('/account/sessions')?.name, '登录设备');
 
-// 菜单根顺序（系统分组不进主导航，仅头像下拉）
+// 菜单树（routes/menuTree.ts）：7 个一级，顺序固定
 const menu = buildMenuData();
-const rootPaths = menu.map((m) => m.path);
-assert.deepEqual(rootPaths, [
-  '/member_org',
-  '/permissions',
-  '/service_provider',
-  '/file_storage',
-  '/business_data',
-  '/api_services',
-  '/app_deployment',
-  '/ai_management',
+assert.deepEqual(menu.map((m) => m.key), ['data', 'api', 'app', 'files', 'ai', 'iam', 'ops']);
+assert.deepEqual(
+  menu.map((m) => m.name),
+  ['数据开发', 'API 与集成', '应用接入', '文件存储', 'AI 能力', '身份与权限', '系统运维'],
+);
+assert.equal(menu.find((m) => m.key === 'app')?.path, '/service_provider');
+
+const childPaths = (key: string) =>
+  (menu.find((m) => m.key === key)?.children ?? []).map((c) => c.path);
+
+assert.deepEqual(childPaths('data'), [
+  '/business_data/model-design',
+  '/business_data/database-connections',
+  '/business_data/materialization/execute',
+  '/business_data/database',
+  '/business_data/metrics',
+]);
+assert.deepEqual(childPaths('api'), [
+  '/api_services/list',
+  '/api_services/collection-pipelines',
+  '/api_services/outbound-webhooks',
+  '/api_services/hooks',
+]);
+assert.deepEqual(childPaths('files'), ['/file_storage/buckets', '/file_storage/browser']);
+assert.deepEqual(childPaths('ai'), [
+  '/ai_management/providers',
+  '/ai_management/models',
+  '/ai_management/tools',
+  '/ai_management/skills',
+  '/ai_management/request-logs',
+  '/ai_management/chat-demo',
+]);
+assert.deepEqual(childPaths('iam'), [
+  '/member_org/member',
+  '/member_org/organization',
+  '/member_org/role',
+  '/permissions/menu',
+  '/permissions/button',
+  '/permissions/api',
+]);
+assert.deepEqual(childPaths('ops'), [
+  '/system/settings',
+  '/system/developer-secret',
+  '/system/backup',
+  '/system/operation-logs',
+  '/system/health',
+  '/app_deployment/platform-data',
+  '/app_deployment/app-data',
 ]);
 
-// 应用部署子菜单：4 项，顺序与需求一致（发布平台 / 发布应用 仅 DEV 模式可用，菜单仍展示）
-const appDeploymentRoot = menu.find((m) => m.path === '/app_deployment');
+// metadata 开启 → 数据标准 / 元数据追加到末尾
+const withMeta = buildMenuData({ metadataEnabled: true } as Parameters<typeof buildMenuData>[0]);
 assert.deepEqual(
-  (appDeploymentRoot?.children ?? []).map((c) => c.path),
-  [
-    '/app_deployment/app-data',
-    '/app_deployment/platform-data',
-    '/app_deployment/publish-platform',
-    '/app_deployment/publish-app',
-  ],
-);
-assert.deepEqual(
-  (appDeploymentRoot?.children ?? []).map((c) => c.name),
-  ['应用数据导出/导入', 'EADAF数据导出/导入', '发布平台', '发布应用'],
-);
-
-// 抽样：member_org 子菜单
-const memberRoot = menu.find((m) => m.path === '/member_org');
-assert.deepEqual(
-  (memberRoot?.children ?? []).map((c) => c.path),
-  ['/member_org/member', '/member_org/organization', '/member_org/role'],
-);
-
-// 抽样：business_data 子菜单（execute 三级路径应上提为二级；metadata 功能关闭时隐藏相关项）
-const bizRoot = menu.find((m) => m.path === '/business_data');
-assert.deepEqual(
-  (bizRoot?.children ?? []).map((c) => c.path),
+  (withMeta.find((m) => m.key === 'data')?.children ?? []).map((c) => c.path),
   [
     '/business_data/model-design',
-    '/business_data/materialization/execute',
-    '/business_data/metrics',
     '/business_data/database-connections',
-    '/business_data/database',
-  ],
-);
-
-// metadataEnabled 开启时，数据标准/元数据进入 business_data 子菜单（且顺序与现网一致）
-const bizWithMeta = buildMenuData({ metadataEnabled: true } as Parameters<typeof buildMenuData>[0]);
-const bizWithMetaRoot = bizWithMeta.find((m) => m.path === '/business_data');
-assert.deepEqual(
-  (bizWithMetaRoot?.children ?? []).map((c) => c.path),
-  [
-    '/business_data/model-design',
     '/business_data/materialization/execute',
-    '/business_data/metrics',
-    '/business_data/database-connections',
     '/business_data/database',
+    '/business_data/metrics',
     '/business_data/data-standards',
     '/business_data/metadata',
   ],
 );
 
-console.log('buildAppRouteMeta 菜单派生冒烟通过');
+// devMode 开启 → 打包两项出现；默认（未传）隐藏
+const withDev = buildMenuData({ devMode: true } as Parameters<typeof buildMenuData>[0]);
+assert.deepEqual(
+  (withDev.find((m) => m.key === 'ops')?.children ?? []).map((c) => c.path).slice(-2),
+  ['/app_deployment/publish-platform', '/app_deployment/publish-app'],
+);
+
+// 系统运维 › 平台数据导出/导入 · 应用数据导出/导入 · 平台打包 · 应用打包：顺序固定，且四项都带图标
+assert.deepEqual(
+  (withDev.find((m) => m.key === 'ops')?.children ?? [])
+    .filter((c) => String(c.path).startsWith('/app_deployment/'))
+    .map((c) => [c.path, c.icon]),
+  [
+    ['/app_deployment/platform-data', 'CloudSyncOutlined'],
+    ['/app_deployment/app-data', 'SwapOutlined'],
+    ['/app_deployment/publish-platform', 'CloudUploadOutlined'],
+    ['/app_deployment/publish-app', 'BuildOutlined'],
+  ],
+);
+
+// 三员开启：审计员只看到「系统运维（日志/健康）」和「三员（审计）」，不再落到 403
+const auditorMenu = buildMenuData({ threeMemberEnabled: true } as Parameters<typeof buildMenuData>[0], undefined, {
+  threeMemberEnabled: true,
+  threeMemberRole: 'auditor',
+});
+assert.deepEqual(auditorMenu.map((m) => m.key), ['ops', 'three']);
+assert.deepEqual(
+  (auditorMenu.find((m) => m.key === 'ops')?.children ?? []).map((c) => c.path),
+  ['/system/operation-logs', '/system/health'],
+);
+assert.deepEqual(
+  (auditorMenu.find((m) => m.key === 'three')?.children ?? []).map((c) => c.path),
+  ['/three_member/audit'],
+);
+
+// 三员开启：系统管理员只剩「数据开发 → 数据库连接」这一个业务入口
+const systemAdminMenu = buildMenuData({ threeMemberEnabled: true } as Parameters<typeof buildMenuData>[0], undefined, {
+  threeMemberEnabled: true,
+  threeMemberRole: 'system_admin',
+});
+assert.deepEqual(
+  (systemAdminMenu.find((m) => m.key === 'data')?.children ?? []).map((c) => c.path),
+  ['/business_data/database-connections'],
+);
+
+// 访问限制：业务数据组被限制到角色 r1 时，r2 看不到整组
+const restrictedMenu = buildMenuData(
+  {},
+  [
+    {
+      code: 'business_data:manage',
+      access_restriction: { mode: 'role', roleIds: ['r1'] },
+    },
+  ] as Parameters<typeof buildMenuData>[1],
+  { roleIds: ['r2'] },
+);
+assert.equal(restrictedMenu.some((m) => m.key === 'data'), false);
+
+console.log('buildAppRouteMeta + 菜单树派生冒烟通过');
 
 /* ---------------- 业务路由派生（P4c） ---------------- */
 

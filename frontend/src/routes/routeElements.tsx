@@ -74,6 +74,8 @@ const Skills = lazy(() => import('@/pages/AIManagement/Skills'));
 const SkillFormPage = lazy(() => import('@/pages/AIManagement/Skills/FormPage'));
 const RequestLogs = lazy(() => import('@/pages/AIManagement/RequestLogs'));
 const SystemSettings = lazy(() => import('@/pages/System/Settings'));
+const DeveloperSecret = lazy(() => import('@/pages/System/DeveloperSecret'));
+const DataBackup = lazy(() => import('@/pages/System/Backup'));
 const OperationLogs = lazy(() => import('@/pages/System/OperationLogs'));
 const SystemHealth = lazy(() => import('@/pages/System/Health'));
 const ThreeMemberHome = lazy(() => import('@/pages/ThreeMember/Home'));
@@ -129,8 +131,10 @@ export const PAGE_ELEMENTS: Record<string, ReactNode | ((mode: string) => ReactN
   dataStandards: <DataStandards />,
   metadataCatalog: <MetadataCatalog />,
 
-  /* system */
+  /* system（系统运维） */
   systemSettings: <SystemSettings />,
+  developerSecret: <DeveloperSecret />,
+  dataBackup: <DataBackup />,
   operationLogs: <OperationLogs />,
   systemHealth: <SystemHealth />,
   threeMemberHome: <ThreeMemberHome />,

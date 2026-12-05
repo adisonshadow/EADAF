@@ -43,6 +43,12 @@ const UI_THEME_OPTIONS: { label: string; value: UiThemePreference }[] = [
   { label: '深色', value: 'dark' },
 ];
 
+/** 导航位置：顶部（默认）/ 左侧。存服务端，全站生效 */
+const NAV_LAYOUT_OPTIONS: { label: string; value: 'top' | 'side' }[] = [
+  { label: '顶部导航', value: 'top' },
+  { label: '左侧导航', value: 'side' },
+];
+
 const LOG_SIZE_UNITS = [
   { label: 'MB', value: 'm' },
   { label: 'GB', value: 'g' },
@@ -120,6 +126,10 @@ export const GeneralSettingsTab: React.FC = () => {
   const [threeMemberEnabled, setThreeMemberEnabled] = useState(
     Boolean(initialState?.systemFeatures?.threeMemberEnabled),
   );
+  const [navLayout, setNavLayout] = useState<'top' | 'side'>(
+    initialState?.systemFeatures?.navLayout === 'side' ? 'side' : 'top',
+  );
+  const [navLayoutSaving, setNavLayoutSaving] = useState(false);
   const initialAccessTtl = splitDuration(initialState?.systemFeatures?.jwtExpiresIn, { amount: 24, unit: 'h' });
   const initialRefreshTtl = splitDuration(initialState?.systemFeatures?.jwtRefreshExpiresIn, { amount: 7, unit: 'd' });
   const [accessAmount, setAccessAmount] = useState(initialAccessTtl.amount);
@@ -188,6 +198,7 @@ export const GeneralSettingsTab: React.FC = () => {
         setVersion(data?.version || '');
         setMetadataEnabled(Boolean(data?.metadataEnabled));
         setThreeMemberEnabled(Boolean(data?.threeMemberEnabled));
+        setNavLayout(data?.navLayout === 'side' ? 'side' : 'top');
         applyAuthTokenFields(data);
         applyLogFields(data);
         applyFileStorageFields(data?.fileStorage);
@@ -394,6 +405,38 @@ export const GeneralSettingsTab: React.FC = () => {
     }
   };
 
+  /** 导航位置：存服务端 system_features.navLayout，保存成功后立刻套到 AppLayout，不用刷新 */
+  const handleNavLayoutChange = async (value: 'top' | 'side') => {
+    if (value === navLayout) return;
+    const previous = navLayout;
+    setNavLayout(value);
+    setNavLayoutSaving(true);
+    try {
+      const res = await putSystemFeatures({ navLayout: value });
+      if (res.code === 202) {
+        setNavLayout(previous);
+        message.info(res.message || '已提交审批');
+        return;
+      }
+      if (isApiSuccess(res)) {
+        const data = getApiData<API.SystemFeatures>(res);
+        const next: 'top' | 'side' = data?.navLayout === 'side' ? 'side' : 'top';
+        setNavLayout(next);
+        setInitialState((prev) =>
+          prev ? { ...prev, systemFeatures: { ...prev.systemFeatures, navLayout: next } } : prev,
+        );
+        message.success('导航位置已保存，已全站生效');
+      } else {
+        setNavLayout(previous);
+        message.error(res.message || '保存失败');
+      }
+    } catch {
+      setNavLayout(previous);
+    } finally {
+      setNavLayoutSaving(false);
+    }
+  };
+
   return (
     <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
       <Card title="系统">
@@ -557,6 +600,21 @@ export const GeneralSettingsTab: React.FC = () => {
       </Card>
       <Card title="样式">
         <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div>
+              <Typography.Text strong>导航位置</Typography.Text>
+              <div style={{ color: '#888', fontSize: 12, marginTop: 4 }}>
+                全站生效（保存到服务端）。左侧为折叠式侧边菜单；顶部为一级横排、二级在下拉里。
+                两种位置的菜单项与图标一致
+              </div>
+            </div>
+            <Segmented
+              options={NAV_LAYOUT_OPTIONS}
+              value={navLayout}
+              disabled={!canMaintain || navLayoutSaving}
+              onChange={(value) => void handleNavLayoutChange(value as 'top' | 'side')}
+            />
+          </div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div>
               <Typography.Text strong>界面主题</Typography.Text>

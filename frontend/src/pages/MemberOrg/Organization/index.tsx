@@ -241,7 +241,7 @@ const Page: React.FC = () => {
               transition: 'background-color 0.3s',
             },
           })}
-          headerTitle="组织架构管理"
+          headerTitle="组织架构"
           search={{
             labelWidth: 'auto',
             defaultCollapsed: false,

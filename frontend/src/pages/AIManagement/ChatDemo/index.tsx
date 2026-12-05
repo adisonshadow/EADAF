@@ -159,7 +159,7 @@ const ChatDemoPage: React.FC = () => {
             {isEmpty ? (
               <Flex vertical flex={1} align="center" justify="center" gap={16} style={{ padding: 24 }}>
                 <Welcome
-                  title="AI Chat Demo"
+                  title="对话调试"
                   description="选择模型后开始对话，体验 EADAF AI 网关流式能力"
                   variant="borderless"
                 />

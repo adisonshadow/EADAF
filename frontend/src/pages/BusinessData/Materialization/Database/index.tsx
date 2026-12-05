@@ -174,7 +174,7 @@ const MaterializedDatabasePage: React.FC = () => {
                   )}
                 </Space>
               }
-              headerTitle={selectedScope ? `物化表（${selectedScope}）` : '全部物化表'}
+              headerTitle={selectedScope ? `物化表（${selectedScope}）` : '物化表'}
             />
           </div>
         </Splitter.Panel>

@@ -10,6 +10,7 @@ import {
   type RouteScopeGroup,
 } from './semanticRegistry';
 import { resolveRouteElement } from './routeElements';
+import LandingRedirect from './landing';
 import type { ComponentType, ReactNode } from 'react';
 import { setNavigate } from '@/utils/navigation';
 
@@ -25,6 +26,7 @@ const ApplicationOutboundWebhooksDocs = lazy(() => import('@/pages/ServiceProvid
 const ApplicationApiSkill = lazy(() => import('@/pages/ServiceProvider/Applications/PublicApiCatalog/ApiSkillPage'));
 const AccountCenter = lazy(() => import('@/pages/account/center'));
 const AccountSessions = lazy(() => import('@/pages/account/sessions'));
+const NoAccess = lazy(() => import('@/pages/NoAccess'));
 const Page404 = lazy(() => import('@/pages/404'));
 const Page403 = lazy(() => import('@/pages/403'));
 const Page401 = lazy(() => import('@/pages/401'));
@@ -145,7 +147,7 @@ export default function AppRoutes() {
     <>
       <NavigationBinder />
       <Routes>
-        <Route path="/" element={<Navigate to="/member_org" replace />} />
+        <Route path="/" element={<LandingRedirect />} />
 
         {/* 公开 API 文档：独立路由，不挂 AI、也不用管理台外壳 */}
         <Route path="/public/applications/:code/api-docs" element={<ApplicationPublicApiCatalog />} />
@@ -168,9 +170,10 @@ export default function AppRoutes() {
             <Route element={<AIHostLayout />}>
               {buildBusinessRoutes()}
             </Route>
-            {/* 个人中心 / 会话管理：保留管理台外壳，但不加载 AIBase */}
+            {/* 个人中心 / 会话管理 / 无权限空状态：保留管理台外壳，但不加载 AIBase */}
             <Route path="/account/center" element={<AccountCenter />} />
             <Route path="/account/sessions" element={<AccountSessions />} />
+            <Route path="/no-access" element={<NoAccess />} />
           </Route>
         </Route>
 

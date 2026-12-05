@@ -56,7 +56,7 @@ const ToolsPage: React.FC = () => {
         rowKey="id"
         scroll={{ x: 'max-content' }}
         search={search}
-        headerTitle="Tool 列表"
+        headerTitle="工具（Tools）"
         columns={[
           ...augmentColumnsWithChatReference(toolTableColumns, 'name', buildAIToolReference),
           {

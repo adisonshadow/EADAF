@@ -14,11 +14,11 @@ function resolvePageScope(pathname: string): PageScopeConfig {
   if (pathname.includes('/providers')) {
     return {
       fallbackSkillSlugs: ['aibase-provider-manage'],
-      headerCaption: 'AI 服务商助手',
+      headerCaption: '模型服务商助手',
       systemPromptPrefix:
-        '你是 EADAF AI 服务商管理助手。用户不懂技术：能识别服务商时自动选用内置 baseUrl，只向用户索取 API Key，禁止询问 endpoint/baseUrl/adapterType。',
+        '你是 EADAF 模型服务商管理助手。用户不懂技术：能识别服务商时自动选用内置 baseUrl，只向用户索取 API Key，禁止询问 endpoint/baseUrl/adapterType。',
       welcome: {
-        title: 'AI 服务商',
+        title: '模型服务商',
         description: '点击服务商名称旁的 @ 添加引用，快捷提示会随上下文更新。',
       },
       prompts: [],

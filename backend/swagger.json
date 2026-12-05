@@ -2515,6 +2515,14 @@
             "description": "当前平台版本（仓库根 package.json，只读，PUT 不写入）",
             "example": "1.3.5"
           },
+          "navLayout": {
+            "type": "string",
+            "enum": [
+              "top",
+              "side"
+            ],
+            "description": "导航位置：top 顶部导航（默认）/ side 左侧导航。全站生效"
+          },
           "metadataEnabled": {
             "type": "boolean",
             "description": "是否启用元数据目录",
@@ -8997,6 +9005,14 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "navLayout": {
+                    "type": "string",
+                    "enum": [
+                      "top",
+                      "side"
+                    ],
+                    "description": "导航位置：top 顶部导航（默认）/ side 左侧导航。全站生效"
+                  },
                   "metadataEnabled": {
                     "type": "boolean"
                   },

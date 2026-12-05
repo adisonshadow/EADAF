@@ -1,23 +1,17 @@
 import { PageContainer } from '@ant-design/pro-components';
 import { Tabs } from 'antd';
 import React from 'react';
-import {
-  ApiServiceSettingsTab,
-  BackupSettingsTab,
-  GeneralSettingsTab,
-} from './tabs';
-import { DeveloperSecretTab } from './DeveloperSecretTab';
+import { ApiServiceSettingsTab, GeneralSettingsTab } from './tabs';
 
 /**
- * 系统设置。
- * 注意：「应用数据导出/导入」「EADAF数据导出/导入」已迁到导航「应用部署」下，
- * 不再作为系统设置 Tab；设置里只保留通用 / API 服务 / 备份 / 开发者密钥。
- * 「是否启用元数据」在通用设置的「系统」分组里，跟在三员管理后面。
- * 「登录有效期」是系统分组下面的独立卡片。
- * 通用设置分五项：系统（当前版本、三员、元数据、浏览器 API Key）、
- * 登录有效期、样式（界面主题、表格密度）、
- * 文件存储（图片/文档/视频上限、图片格式与 WebP 压缩）、日志（大小与保留时间）。
- * 「开发者密钥」面向开发/测试环境，开启后 AI Agent 可持密钥调用全部内置 API。
+ * 系统设置：只保留"平台级全局设置"。
+ *
+ * 已迁出（到「系统运维」独立页面）：
+ * - 开发者密钥 → 系统运维 → 开发者密钥
+ * - 备份 / 恢复 → 系统运维 → 数据备份
+ *
+ * 仍在「通用」里的对象级配置（文件存储、日志滚动）计划后续跟随对象页（见方案 3.1 原则 4）：
+ * 文件存储 → 存储桶页；日志滚动 → 操作日志页。API 服务参数 → API 服务页。
  */
 const SystemSettingsPage: React.FC = () => {
   return (
@@ -33,12 +27,6 @@ const SystemSettingsPage: React.FC = () => {
             key: 'api-service',
             label: 'API 服务',
             children: <ApiServiceSettingsTab />,
-          },
-          { key: 'backup', label: '备份', children: <BackupSettingsTab /> },
-          {
-            key: 'developer-secret',
-            label: '开发者密钥',
-            children: <DeveloperSecretTab />,
           },
         ]}
       />

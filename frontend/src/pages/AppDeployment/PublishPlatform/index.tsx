@@ -52,7 +52,7 @@ const { Text, Paragraph } = Typography;
 const OUT_RELATIVE = 'deploy-artifacts/EADAF';
 
 /**
- * 「应用部署 → 发布平台」：等价 `pnpm pack:eadaf`，在 DEV 模式的开发机上真实执行，
+ * 「系统运维 → 平台打包」：等价 `pnpm pack:eadaf`，在 DEV 模式的开发机上真实执行，
  * 输出实时日志，结束后给出打包产物的目标目录与文件；历史记录存在本机浏览器。
  */
 const PublishPlatformPage: React.FC = () => {
@@ -202,7 +202,7 @@ const PublishPlatformPage: React.FC = () => {
   };
 
   return (
-    <PageContainer title="发布平台">
+    <PageContainer title="平台打包">
       <Row gutter={[16, 16]}>
         <Col xs={24} xl={10}>
           <Card
@@ -244,7 +244,7 @@ const PublishPlatformPage: React.FC = () => {
                     type="error"
                     showIcon
                     style={{ marginBottom: 16 }}
-                    message="当前不是 DEV 模式，发布平台已停用"
+                    message="当前不是 DEV 模式，平台打包已停用"
                     description={status?.devModeHint || DEV_MODE_HINT}
                   />
                 )}
@@ -506,7 +506,7 @@ const PublishPlatformPage: React.FC = () => {
         </Col>
         <Col xs={24} xl={14}>
           <PackConsole
-            title="发布平台控制台"
+            title="平台打包控制台"
             doneTitle="平台包打包完成"
             job={stream.job}
             lines={stream.lines}
@@ -522,7 +522,7 @@ const PublishPlatformPage: React.FC = () => {
             }
           />
           <PackHistory
-            title="发布平台 · 打包历史"
+            title="平台打包 · 打包历史"
             records={history.records}
             onClear={history.clear}
             onRemove={history.remove}

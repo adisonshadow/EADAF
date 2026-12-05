@@ -196,7 +196,7 @@ const OutboundWebhookFormPage: React.FC<FormPageProps> = ({ mode }) => {
   useAISurface({
     id: mode === 'create' ? 'apiservice.outbound_webhook.create' : 'apiservice.outbound_webhook.edit',
     domain: 'apiservice',
-    label: '提交外部API编辑',
+    label: '外部推送编辑',
     read: () => ({
       ...formValuesRef.current,
       requestStructure: requestStructureRef.current,
@@ -338,7 +338,7 @@ const OutboundWebhookFormPage: React.FC<FormPageProps> = ({ mode }) => {
   const handleAiGenerate = () => {
     addReference({
       type: 'outbound_webhook',
-      label: '提交外部API',
+      label: '外部推送',
       content: formValuesRef.current.name || formValuesRef.current.code || '',
       unique: true,
     });
@@ -352,8 +352,8 @@ const OutboundWebhookFormPage: React.FC<FormPageProps> = ({ mode }) => {
 
   const isEdit = mode === 'edit';
   const pageTitle = isEdit
-    ? `编辑提交外部API${webhookMeta?.code ? ` · ${webhookMeta.code}` : ''}`
-    : '新建提交外部API';
+    ? `编辑外部推送${webhookMeta?.code ? ` · ${webhookMeta.code}` : ''}`
+    : '新建外部推送';
 
   if (loading) {
     return (
@@ -420,7 +420,7 @@ const OutboundWebhookFormPage: React.FC<FormPageProps> = ({ mode }) => {
                   <ProFormText
                     name="name"
                     label="名称"
-                    placeholder="提交外部API名称"
+                    placeholder="外部推送名称"
                     rules={[{ required: true, message: '请输入名称' }]}
                   />
                 </Col>

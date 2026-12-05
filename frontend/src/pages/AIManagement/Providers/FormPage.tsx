@@ -29,9 +29,9 @@ import { useInitialState } from '@/providers/InitialStateProvider';
 export type ProviderPageMode = 'create' | 'view' | 'edit';
 
 const PAGE_TITLE: Record<ProviderPageMode, string> = {
-  create: '新建 AI 服务商',
-  view: 'AI 服务商详情',
-  edit: '编辑 AI 服务商',
+  create: '新建模型服务商',
+  view: '模型服务商详情',
+  edit: '编辑模型服务商',
 };
 
 interface ProviderFormPageProps {

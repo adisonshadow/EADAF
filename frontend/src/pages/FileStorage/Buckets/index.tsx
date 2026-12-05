@@ -79,7 +79,7 @@ const BucketsPage: React.FC = () => {
 
   const openEdit = (record: BucketRecord) => {
     if (record.isSystem) {
-      message.warning('系统内置 Bucket 不可编辑');
+      message.warning('系统内置存储桶不可编辑');
       return;
     }
     setEditing(record);
@@ -146,12 +146,12 @@ const BucketsPage: React.FC = () => {
         actionRef={actionRef}
         rowKey="bucketId"
         scroll={{ x: 'max-content' }}
-        headerTitle="Bucket 管理"
+        headerTitle="存储桶"
         search={search}
         options={DEFAULT_PRO_TABLE_OPTIONS}
         toolBarRender={() => [
           <Button key="create" type="primary" className="btn-gradient-primary" icon={<PlusOutlined />} onClick={openCreate}>
-            新建 Bucket
+            新建存储桶
           </Button>,
         ]}
         request={async (params) => {
@@ -230,14 +230,14 @@ const BucketsPage: React.FC = () => {
       />
 
       <ModalForm
-        title={editing ? '编辑 Bucket' : '新建 Bucket'}
+        title={editing ? '编辑存储桶' : '新建存储桶'}
         open={modalOpen}
         form={form}
         modalProps={{ destroyOnHidden: true, onCancel: () => setModalOpen(false) }}
         onFinish={handleSubmit}
         width={640}
       >
-        <ProFormText name="code" label="Bucket 编码" rules={[{ required: true }]} disabled={!!editing} />
+        <ProFormText name="code" label="存储桶编码" rules={[{ required: true }]} disabled={!!editing} />
         <ProFormText name="name" label="名称" rules={[{ required: true }]} />
         <ProFormTextArea name="description" label="描述" />
         <ProFormSelect

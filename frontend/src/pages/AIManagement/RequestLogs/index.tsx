@@ -39,7 +39,7 @@ const RequestLogsPage: React.FC = () => {
   return (
     <PageContainer pageHeaderRender={() => <></>}>
       <UrlSyncedProTable
-        headerTitle="请求日志"
+        headerTitle="AI 请求日志"
         actionRef={actionRef}
         rowKey="id"
         search={{ labelWidth: 'auto' }}
@@ -70,7 +70,7 @@ const RequestLogsPage: React.FC = () => {
         options={DEFAULT_PRO_TABLE_OPTIONS}
       />
 
-      <Drawer title="请求日志详情" width={520} open={drawerOpen} onClose={() => setDrawerOpen(false)}>
+      <Drawer title="AI 请求日志详情" width={520} open={drawerOpen} onClose={() => setDrawerOpen(false)}>
         <Spin spinning={loading}>
           {detail && (
             <ProDescriptions column={1} dataSource={detail}>

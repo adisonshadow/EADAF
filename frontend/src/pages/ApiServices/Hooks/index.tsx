@@ -67,7 +67,7 @@ const HookListPage: React.FC = () => {
   useAISurface({
     id: 'apiservice.hook.list',
     domain: 'apiservice',
-    label: '钩子管理列表',
+    label: '事件钩子列表',
     read: () => ({ rows: rowsSnapshot, total: rowsSnapshot.length }),
     refresh: () => actionRef.current?.reload(),
     matchMutation: (m) => String(m.type || '').startsWith('hook.'),
@@ -83,7 +83,7 @@ const HookListPage: React.FC = () => {
 
   return (
     <UrlSyncedProTable<API.HookListItem>
-      headerTitle="钩子管理"
+      headerTitle="事件钩子"
       actionRef={actionRef}
       rowKey="id"
       scroll={{ x: 'max-content' }}
@@ -110,7 +110,7 @@ const HookListPage: React.FC = () => {
                 icon={<PlayCircleOutlined />}
                 onClick={() => void handleToggle(record)}
               />
-              <Popconfirm title="确定删除该钩子？（运行历史将保留）" onConfirm={() => void handleDelete(record)}>
+              <Popconfirm title="确定删除该事件钩子？（运行历史将保留）" onConfirm={() => void handleDelete(record)}>
                 <TableActionButton title="删除" icon={<DeleteOutlined />} danger />
               </Popconfirm>
             </TableActions>

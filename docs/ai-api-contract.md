@@ -88,7 +88,7 @@ https / localhost 可用，原代码 `navigator.clipboard?.writeText(...).then(.
 
 现在统一走 [`frontend/src/utils/clipboard.ts`](../frontend/src/utils/clipboard.ts)：
 安全上下文用 Clipboard API，否则回退隐藏 textarea + `execCommand('copy')`；
-应用内的 UUID、指标 code、实体 code、成员密码、打包日志等复制按钮也一并换掉了。
+应用内的 UUID、指标 code、实体 code、用户密码、打包日志等复制按钮也一并换掉了。
 
 复制的 URL 形如：
 
@@ -121,7 +121,7 @@ curl -s 'http://127.0.0.1:29526/api/v1/ai/tools/invoke' \
   -d '{"functionName":"eadaf_api_contract","arguments":{"app":"YS","keyword":"product"}}'
 ```
 
-或在管理端 **AI 管理 → Skills** 里看到全局 Skill `eadaf-api-contract`（名称「API 契约优先」）。
+或在管理端 **AI 能力 → 技能** 里看到全局 Skill `eadaf-api-contract`（名称「API 契约优先」）。
 
 ## 5. 和「业务应用的业务 API Skill」的关系
 

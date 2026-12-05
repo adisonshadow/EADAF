@@ -205,7 +205,7 @@ const MetricsListPage: React.FC = () => {
           <Splitter.Panel>
             <div style={{ height: '100%', overflow: 'auto', paddingLeft: 4 }}>
               <UrlSyncedProTable<API.BizdataMetric>
-                headerTitle={selectedScope ? `指标（${selectedScope}）` : '全部指标'}
+                headerTitle={selectedScope ? `指标（${selectedScope}）` : '指标'}
                 rowKey="id"
                 loading={loading}
                 dataSource={filteredMetrics}

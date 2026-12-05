@@ -267,7 +267,7 @@ export function buildAIProviderReference(provider: {
   providerType?: string;
   isActive?: boolean;
 }): AddReferenceParams {
-  const label = provider.name || provider.slug || provider.id || 'AI 服务商';
+  const label = provider.name || provider.slug || provider.id || '模型服务商';
   return {
     type: 'ai-provider',
     label,
