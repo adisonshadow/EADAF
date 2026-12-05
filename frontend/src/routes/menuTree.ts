@@ -185,15 +185,25 @@ export const EADAF_MENU: MenuNode[] = [
     icon: 'SettingOutlined',
     menuCode: 'system:manage',
     children: [
-      
+      {
+        key: 'ops.settings',
+        label: '系统设置',
+        path: '/system/settings',
+        duty: ['system_admin', 'security_admin'],
+      },
       {
         key: 'ops.devSecret',
         label: '开发者密钥',
         path: '/system/developer-secret',
         duty: ['system_admin', 'security_admin'],
       },
-      
-      
+      {
+        key: 'ops.backup',
+        label: '数据备份',
+        path: '/system/backup',
+        duty: ['system_admin', 'security_admin'],
+      },
+      { key: 'ops.logs', label: '操作日志', path: '/system/operation-logs', duty: ['auditor'] },
       { key: 'ops.health', label: '系统健康', path: '/system/health', duty: ['auditor'] },
       // 数据迁移与打包四项：顺序固定为
       // 平台数据导出/导入 → 应用数据导出/导入 → 平台打包 → 应用打包。
@@ -229,23 +239,6 @@ export const EADAF_MENU: MenuNode[] = [
         menuCode: 'app_deployment:manage',
         requiresFeature: 'devMode',
       },
-
-      {
-        key: 'ops.backup',
-        label: '数据备份',
-        path: '/system/backup',
-        duty: ['system_admin', 'security_admin'],
-      },
-
-      { key: 'ops.logs', label: '操作日志', path: '/system/operation-logs', duty: ['auditor'] },
-
-      {
-        key: 'ops.settings',
-        label: '系统设置',
-        path: '/system/settings',
-        duty: ['system_admin', 'security_admin'],
-      },
-
     ],
   },
   {
