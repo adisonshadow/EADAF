@@ -1,4 +1,4 @@
-# EADAF 外部应用接入指南
+﻿# EADAF 外部应用接入指南
 
 > **以仓库里的示例应用 [`app_example`](../app_example/README.md) 为例**（雨伞品牌独立站，应用 code 为 `YS`），讲解外部系统如何接入 EADAF 平台，配置鉴权并调用 API。
 >
@@ -50,12 +50,12 @@
 | 概念 | 说明 |
 |------|------|
 | **应用（Application）** | EADAF 中注册的业务应用。示例是 `app_example`，code 为 `YS`，拥有独立的 `application_id` + `app_secret` |
-| **app_secret** | 应用统一密钥，用于换取访问令牌（**只在 BFF 或其它服务端保存，绝不暴露到前端**） |
-| **访问令牌（JWT）** | 用 `app_secret` 换取的 Bearer Token，默认有效期 24 小时 |
+| **app_secret** | 应用统一密钥，用于换取应用 Token（**只在 BFF 或其它服务端保存，绝不暴露到前端**）；**不再用于用户 JWT 的签名 / 验签** |
+| **访问令牌（JWT）** | 用 `app_secret` 换取的 Bearer Token，默认有效期 24 小时；由平台密钥签发 |
 | **内置 API** | EADAF 平台自带的用户/组织/角色/权限等管理 API |
 | **业务数据 API** | EADAF 为该应用数据模型创建并发布的 REST API。示例是订单、会员、伞品，路径形如 `/api/v1/data/YS/order/Order` |
 | **采集管道** | 业务应用向 EADAF 提交原始数据的入口。`app_example` 本身不靠采集管道取数，接法与下面第五节相同 |
-| **用户 SSO JWT** | 终端用户经 EADAF 登录后回调下发的用户令牌（与下方应用 Token **不是同一种**） |
+| **用户 SSO JWT** | 终端用户经 EADAF 登录后回调下发的用户令牌（与下方应用 Token **不是同一种**）；由**平台密钥**签发，应用密钥不参与 |
 
 > `app_example` 的页面登录走用户 SSO（BFF 换票），见 [用户 SSO 接入指南](./sso-integration-guide.md)。本章后续步骤讲的是 **服务端应用 Token** 调 API。
 
@@ -67,12 +67,17 @@
 
 | 步骤 | 操作 | 产出 |
 |------|------|------|
-| ① | 在导航「应用」里创建应用，名称填「雨伞品牌独立站销售管理系统」，code 填 `YS` | 获得 `application_id`（示例为 `1e71c653-630f-4006-b6df-081172b15752`） |
+| ① | 在导航「应用接入」里创建应用，名称填「雨伞品牌独立站销售管理系统」，code 填 `YS` | 获得 `application_id`（示例为 `1e71c653-630f-4006-b6df-081172b15752`） |
 | ② | 点击「密钥管理」→「生成密钥」 | 获得 `app_secret`（64 位十六进制字符串） |
 | ③ | 点击「API 配置」→ 开启「启用 API」 | 应用 API 功能激活 |
 | ④ | 在「可访问 API 域」勾选 `YS` | 授权数据 API 访问范围 |
 | ⑤ | 在「可访问内置 API」勾选该应用需要的内置 API（如用户列表、部门列表等） | 授权内置 API 访问范围 |
 | ⑥ | （如需采集）创建采集管道并发布，将 `YS` 应用加入允许列表 | 获得 ingest 路由路径 |
+
+> **安全边界（2026-12 起）**
+> - **应用创建 / 更新 / 删除 / 生成密钥 / 写入顶层 Skill 仅超级管理员**（直接绑定 `SUPER_ADMIN` 角色）可操作；普通登录用户的应用列表 / 详情仍可读（页面需要应用下拉），但响应已脱敏，**不返回** `client_secret` / `app_secret` / `salt`。
+> - 密钥**只在服务端保存**：生成响应里的 `app_secret` 只出现一次，之后列表 / 详情 / 登录响应都不会再返回。`POST /auth/login` 响应里的 `sso.sso_config` 也只回传跳转所需字段，不含任何密钥。
+> - 用户 JWT 由**平台密钥**签发，业务 BFF **不能**再用应用密钥本地验签（见 [SSO §6](./sso-integration-guide.md)）。新接入请走 OAuth 授权码 + PKCE。
 
 **开发者需要向 EADAF 管理员索要：**
 
@@ -206,11 +211,13 @@ Authorization: Bearer eyJhbGciOiJIUzI1NiIs...
 | 角色列表 | GET | `/api/v1/roles` | `authorization:role:list` |
 | 权限列表 | GET | `/api/v1/permissions` | `authorization:permission:list` |
 | 业务数据模型 | GET | `/api/v1/business-data/schema` | `bizdata:entity:schema` |
-| 执行物化 | POST | `/api/v1/business-data/materialization/execute` | `bizdata:materialization:execute` |
+| 物化执行 | POST | `/api/v1/business-data/materialization/execute` | `bizdata:materialization:execute` |
 | 指标看板 | GET | `/api/v1/business-data/metrics/dashboard` | `bizdata:metrics:dashboard` |
 | AI 对话 | POST | `/api/v1/ai/chat/completions` | `ai:runtime:chat` |
 
 > **授权机制说明**：应用令牌（`type: 'application'`）调用内置 API 时，仅检查该 API 的 `code` 是否在应用的 `builtin_api_scope.permissionCodes` 中。**不受角色/组织限制**（角色/组织限制仅对用户令牌生效）。EADAF 系统应用（code=`EADAF`）不受任何限制。
+
+> **用户令牌调内置 API（管理台 / BFF 代用户）**：**未配置 `access_restriction` 的接口默认 `403`**，不再默认放行。访问限制支持 `mode: none`（显式放行）/ `role` / `department` / `duty`（三员职责：`system_admin` / `security_admin` / `auditor`，仅三员模式启用时生效）；用户角色 / 组织 / 职责一律**以数据库为准**，不采信令牌自带声明；`SUPER_ADMIN` 短路只认直接绑定角色，不认组织继承。升级脚本 `backend/scripts/migrate-builtin-api-default-deny.sql` 会补齐缺失的种子（幂等，**不覆盖**已有配置）。
 
 ### 示例：获取部门树
 
@@ -675,7 +682,10 @@ public class EadafClient {
 
 - EADAF 应用配置的 `redirect_uri` 填 **BFF** 回调，不要填前端页面
 - 对接推荐 `HEADER_REDIRECT`；平台默认仍为 `POST_REDIRECT`
-- 用户 JWT 与应用 API Token 使用同一应用密钥体系签发/验签，但**令牌用途不同**，不可混用
+- **用户 JWT 由平台密钥签发**，与应用 Token 的用途和密钥体系都不同，不可混用；**应用密钥不再参与用户 JWT 的签名 / 验签**
+- 老流程（应用密钥签发的用户 JWT）**已停用**：旧令牌不再被接受（401 `TOKEN_INVALID`），业务侧用应用密钥本地验签也不再可行。新接入走 **OAuth 2.0 授权码 + PKCE**（平台 RS256 + JWKS 公钥本地验签），存量接入至少改为调用 `/auth/check` 在线校验
+- `?app={application_id}` 仅做应用上下文校验，且必须与令牌自述的 `application_id` 一致（不一致 401 `APP_CONTEXT_INVALID`）；签名校验由平台密钥 / JWKS 完成，与 `?app=` 无关
+- 初始账号或管理员刚重置密码的账号，在改密前调其他接口会返回 `403 PASSWORD_CHANGE_REQUIRED`；先完成改密
 - HashRouter（Electron）二次跳转必须带 `/#/auth/callback?...`
 
 完整流程、BFF 接口清单、联调与排障：**[用户 SSO 接入指南](./sso-integration-guide.md)**。
@@ -700,8 +710,9 @@ public class EadafClient {
 | `app_secret` 泄露 | 立即通知 EADAF 管理员重新生成密钥，旧 Token 失效 |
 | 频繁换 Token | Token 默认 24h 有效，建议缓存并在到期前 5 分钟刷新 |
 | 用户 SSO 登录后又回登录页 | 见 [SSO 故障速查](./sso-integration-guide.md#10-常见故障速查)：Hash 回调格式、StrictMode、check 误清 token |
-| SSO `check` 总是 401 | 验签密钥须与「密钥管理」一致，且请求带 `?app={application_id}` |
-| 业务应用一发 EADAF 请求就掉登录 | 该接口的 401 被当成会话失效：SSO 用户 JWT（应用密钥签发）调 AI / DataAPI 等接口时漏带 `?app=` 必然 401。见 [SSO §6.3 验签密钥怎么选](./sso-integration-guide.md#63-验签密钥怎么选app-与令牌自述)，并让 401 先复核 `/auth/check?app=` 再清登录态 |
+| SSO `check` 总是 401 | 旧的应用密钥签发用户令牌不再被接受；业务侧仍用应用密钥本地验签（已不可行）；未登录 / 令牌过期。用 `/api/v1/auth/check` 或迁移授权码 + PKCE |
+| 业务应用一发 EADAF 请求就掉登录 | 401 语义混淆：旧版「应用密钥签发」的用户令牌已不再被接受（401 `TOKEN_INVALID`），需重新登录或迁移；缺 `?app=` 不再导致平台签名令牌 401。先复核 `/auth/check` 再清登录态，见 [SSO §6.3](./sso-integration-guide.md) |
+| `403 请先修改初始密码`（`PASSWORD_CHANGE_REQUIRED`） | 账号处于 `must_change_password=true`（初始 admin 或管理员刚重置密码）。先完成改密；改密前只放行改密 / 登出 / 刷新 / check 等必要接口 |
 | DataAPI 403 但用户已登录 | 缺的是**应用 Token / 域授权**，与用户 SSO JWT 无关 |
 
 ### 权限相关
@@ -709,6 +720,8 @@ public class EadafClient {
 | 问题 | 原因 | 解决方案 |
 |------|------|---------|
 | `403 无权访问该内置 API：未授权` | 该内置 API 未在应用的「可访问内置 API」中授权 | 联系 EADAF 管理员在应用 API 配置中勾选对应 API |
+| `403 无权访问该内置 API：未配置访问限制（默认拒绝）` | 用**用户令牌**调用，而该接口没配 `access_restriction`（默认拒绝） | 管理员在「平台接口权限」里显式放行（`mode:none`）或按 `role` / `department` / `duty` 配置；升级脚本 `backend/scripts/migrate-builtin-api-default-deny.sql` 只补缺失种子，不覆盖已有配置 |
+| `403 无权访问该内置 API：角色/组织/三员职责不满足` | 用户令牌调用的接口配置了访问限制 | 联系管理员按角色 / 组织 / 三员职责调整；用户角色与职责以数据库为准，令牌自带声明无效 |
 | `403 无权访问该 API 服务` | 业务数据 API 配置了角色/组织限制，应用令牌无法通过 | 联系 EADAF 管理员将 API 访问策略改为「无限制」 |
 | `401 无效的应用令牌` | 应用未启用 API 或状态非 ACTIVE | 联系管理员检查应用状态和 `api_enabled` |
 | `403 当前业务系统无权向该采集管道提交数据` | 采集管道开启了来源限制且未包含该应用 | 联系管理员将 `YS` 加入管道应用白名单 |
@@ -729,6 +742,7 @@ public class EadafClient {
 4. **环境隔离**：开发/测试/生产环境使用不同的 EADAF 应用和密钥
 5. **日志脱敏**：日志中不要记录完整的 `app_secret` 和 `token`
 6. **超时设置**：HTTP 客户端设置合理的连接超时（建议 10s）和读取超时（建议 30s）
+7. **别再本地验用户 JWT**：应用密钥只用于换应用 Token / OAuth `client_secret`，用户 JWT 的校验走平台 `/auth/check` 或授权码 + PKCE 的 JWKS 公钥验签
 
 ---
 
@@ -756,5 +770,5 @@ public class EadafClient {
 
 ---
 
-> **文档版本**：2026-11-08   
+> **文档版本**：2026-12-06
 > **SSO 权威文档**：[sso-integration-guide.md](./sso-integration-guide.md)  

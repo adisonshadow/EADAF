@@ -33,8 +33,30 @@ if docker inspect EADAF-nginx >/dev/null 2>&1; then
   docker rm -f EADAF-nginx >/dev/null || true
 fi
 
+# 升级 / 手工启动时只做提示，绝不自动生成或轮换密钥（会破坏会话、加密数据与数据库）。
+# 首次安装的随机密钥由 ./install.sh 生成。
+warn_placeholder_secrets() {
+  local file="$ROOT/.env" key value
+  local -a missing=()
+  [[ -f "$file" ]] || return 0
+  for key in JWT_SECRET ENCRYPTION_KEY; do
+    value="$(grep -E "^${key}=" "$file" 2>/dev/null | tail -n1 | cut -d= -f2- || true)"
+    case "$value" in
+      ''|CHANGE_ME*|change-me*) missing+=("$key") ;;
+    esac
+  done
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    echo ""
+    log_warn "检测到 .env 中 ${missing[*]} 仍为空或占位值！"
+    log_warn "启动不会自动生成密钥：升级时轮换 JWT_SECRET / ENCRYPTION_KEY 会导致会话失效、加密数据无法解密。"
+    log_warn "首次安装请运行 ./install.sh 生成；已有部署请手工设置后重启 eadaf-api。"
+    echo ""
+  fi
+}
+
 load_dotenv
 apply_public_host_urls
+warn_placeholder_secrets
 mkdir -p "$ROOT/data" "$ROOT/backup" "$ROOT/logs/api" "$ROOT/logs/nginx"
 
 log_step "2/6 加载全部镜像"

@@ -6,6 +6,8 @@ const fs = require('fs');
 const SystemController = require('../controllers/systemController');
 const authWithBuiltinApiGuard = require('../middlewares/withBuiltinApiGuard');
 const requireDeveloperSecretAdmin = require('../middlewares/requireDeveloperSecretAdmin');
+const requireDutyOrSuperAdmin = require('../middlewares/requireDutyOrSuperAdmin');
+const requireBackupAdmin = requireDutyOrSuperAdmin(['system_admin', 'security_admin']);
 
 const { operationAudit } = require('../middlewares/operationAudit');
 const router = new Router({ prefix: '/api/v1/system' });
@@ -53,6 +55,7 @@ const restoreUploadMiddleware = koaBody({
  *           schema:
  *             type: object
  *             properties:
+ *               navLayout: { type: string, enum: [top, side], description: '导航位置：top 顶部导航（默认）/ side 左侧导航。全站生效' }
  *               metadataEnabled: { type: boolean }
  *               apiServiceAllowWriteOperations: { type: boolean, description: 'API 测试中是否允许执行写操作（仅测试页，含自定义 SQL）' }
  *               apiServiceTestAutoRollback: { type: boolean, description: 'API 测试中写操作是否自动回滚（仅测试页；false 时测试数据落库）' }
@@ -276,6 +279,7 @@ router.post('/backups/run', authWithBuiltinApiGuard, operationAudit({
 router.post(
   '/backups/restore',
   authWithBuiltinApiGuard,
+  requireBackupAdmin,
   operationAudit({
     domain: 'system',
     operationType: 'EXECUTE',

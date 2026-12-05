@@ -2,14 +2,14 @@ const jwt = require('jsonwebtoken');
 const config = require('../config');
 const logger = require('../utils/logger');
 const Application = require('../models/application');
-const { resolveSsoSigningSecret, hasSsoSigningSecret } = require('../utils/ssoSecret');
+const User = require('../models/user');
 const ssoSession = require('../utils/ssoSession');
 const { getPublicKey } = require('../utils/ssoKeys');
 
 /**
- * 查一个可用于验签的 SSO 应用。
- * 应用必须 ACTIVE + 启用 SSO + 有统一密钥（client_secret / app_secret / 旧 salt）。
- * @returns {Promise<{application: object, secret: string}|null>}
+ * 查一个 `?app=` 显式声明的 SSO 应用。
+ * 应用必须 ACTIVE + 启用 SSO；不再要求应用密钥（2026-12 起停止用应用密钥签用户 JWT）。
+ * @returns {Promise<{application: object}|null>}
  */
 async function findSsoSigningApp(applicationId) {
   if (!applicationId) return null;
@@ -22,110 +22,92 @@ async function findSsoSigningApp(applicationId) {
     },
   });
 
-  if (!application || !hasSsoSigningSecret(application)) return null;
+  if (!application) return null;
 
-  return { application, secret: resolveSsoSigningSecret(application) };
+  return { application };
 }
 
 /**
- * 候选验签密钥顺序（纯函数，自检见 scripts/verify-auth-secret-candidates.js）。
+ * 候选验签密钥（纯函数，自检见 scripts/verify-auth-secret-candidates.js）。
  *
- * 顺序决定「哪类令牌能被接受」，因此不能只按 `?app=` 判断：
- *   1. 带 `?app=`：应用密钥优先（老流程的 SSO 用户 JWT），平台密钥兜底
- *      （应用 Token 是平台密钥签发的，客户端多带了个 app 也不该 401）
- *   2. 应用 Token（`type=application`，平台密钥签发）：平台密钥优先
- *   3. 其余（SSO 用户 JWT / Phase 2 授权码换来的平台签发令牌）：令牌自述 application_id 优先
+ * 2026-12 起用户令牌也由平台密钥签名，应用密钥不再参与验签：
+ * - HS256 平台密钥：平台会话 JWT、应用 Token、SSO 用户 JWT；
+ * - RS256 公钥：OAuth Phase 2 由 `/oauth/token` 签发的用户令牌。
  *
- * 平台候选有两把：HS256 的平台密钥（平台会话 JWT、应用 Token）与 RS256 的公钥
- * （Phase 2 起由 `/oauth/token` 签发的用户令牌）。
+ * `queryApp` 仅用于把应用元信息带到日志/会话归属，不改变验签密钥。
  *
  * @param {object} input
- * @param {{application: object|null, secret: string}|null} [input.queryApp] `?app=` 解析出的应用
- * @param {{application: object|null, secret: string}|null} [input.claimedApp] 令牌自述 application_id 解析出的应用
+ * @param {{application: object|null}|null} [input.queryApp] `?app=` 解析出的应用
  * @param {string} input.platformSecret 平台 JWT 对称密钥
  * @param {string} [input.platformPublicKey] 平台 RS256 公钥（PEM）
- * @param {boolean} [input.isApplicationToken] 令牌为应用 Token（type=application）
- * @returns {Array<{key: string, algorithms: string[], application: object|null, source: 'app'|'platform'}>}
+ * @returns {Array<{key: string, algorithms: string[], application: object|null, source: 'platform'}>}
  */
 function buildSecretCandidates({
   queryApp,
-  claimedApp,
   platformSecret,
   platformPublicKey,
-  isApplicationToken,
-}) {
+} = {}) {
   const HMAC_ALGS = ['HS256', 'HS384', 'HS512'];
-
-  const platformCandidates = [
+  const candidates = [
     {
       key: platformSecret,
       algorithms: HMAC_ALGS,
-      application: null,
+      application: queryApp?.application || null,
       source: 'platform',
     },
-    ...(platformPublicKey
-      ? [{
-          key: platformPublicKey,
-          algorithms: ['RS256'],
-          application: null,
-          source: 'platform',
-        }]
-      : []),
   ];
-
-  /** 应用密钥签发的令牌（老流程，HMAC） */
-  const appCandidate = (entry) => (entry && entry.secret
-    ? {
-        key: entry.secret,
-        algorithms: HMAC_ALGS,
-        application: entry.application || null,
-        source: 'app',
-      }
-    : null);
-
-  const candidates = [];
-  const add = (candidate) => {
-    if (!candidate || !candidate.key) return;
-    if (candidates.some((item) => item.key === candidate.key)) return;
-    candidates.push(candidate);
-  };
-
-  if (queryApp) {
-    add(appCandidate(queryApp));
-    platformCandidates.forEach(add);
-  } else if (isApplicationToken) {
-    platformCandidates.forEach(add);
-    add(appCandidate(claimedApp));
-  } else {
-    add(appCandidate(claimedApp));
-    platformCandidates.forEach(add);
+  if (platformPublicKey) {
+    candidates.push({
+      key: platformPublicKey,
+      algorithms: ['RS256'],
+      application: null,
+      source: 'platform',
+    });
   }
-
-  return candidates;
+  return candidates.filter((candidate) => Boolean(candidate.key));
 }
 
-/** 旧流程使用情况的限流日志（避免每个请求一条） */
-const LEGACY_LOG_COOLDOWN_MS = 60 * 1000;
-let lastLegacyLogAt = 0;
-function noteLegacyUsage(ctx) {
+/**
+ * 强制首登改密：初始管理员/被重置密码的账号在改密前只允许访问改密与登出等必要接口。
+ * 轻量缓存避免每个请求查库；改密后最多 5 秒生效。
+ */
+const USER_SECURITY_TTL_MS = 5 * 1000;
+const userSecurityCache = new Map();
+
+const PASSWORD_CHANGE_ALLOW_PATTERNS = [
+  /^\/api\/v1\/auth(\/|$)/,
+  /^\/api\/v1\/users\/[^/]+\/change-password$/,
+  /^\/api\/v1\/system\/(features|runtime-config)$/,
+  /^\/api\/v1\/applications-public\//,
+];
+
+function isPasswordChangeAllowed(method, path) {
+  if (String(method).toUpperCase() === 'OPTIONS') return true;
+  return PASSWORD_CHANGE_ALLOW_PATTERNS.some((re) => re.test(String(path || '')));
+}
+
+async function loadUserSecurityState(userId) {
+  const key = String(userId || '');
+  if (!key) return null;
+  const cached = userSecurityCache.get(key);
   const now = Date.now();
-  if (now - lastLegacyLogAt < LEGACY_LOG_COOLDOWN_MS) return;
-  lastLegacyLogAt = now;
-  logger.warn('仍在使用 SSO 旧流程（?app= + 应用密钥签发的用户 JWT）；该路径保留 2 个版本后停用，请迁移到授权码 + PKCE', {
-    method: ctx.method,
-    url: ctx.url,
-    application_id: ctx.query?.app || null,
+  if (cached && now - cached.at < USER_SECURITY_TTL_MS) return cached.state;
+  const user = await User.findByPk(userId, {
+    attributes: ['user_id', 'status', 'must_change_password'],
   });
+  const state = user
+    ? { status: user.status, mustChangePassword: Boolean(user.must_change_password) }
+    : null;
+  userSecurityCache.set(key, { state, at: now });
+  return state;
 }
 
 /**
  * Bearer Token 认证中间件
  * 支持标准 JWT 认证和第三方应用 SSO 认证
  *
- * 密钥选择：过去只看 URL 上有没有 `?app=`，而两类令牌正好用两把密钥签发
- * （SSO 用户 JWT 用应用密钥、应用 Token 用平台密钥），客户端漏带 / 多带 `?app=`
- * 都必然 401（现象：业务应用一发 EADAF 请求就掉登录）。现在改为按令牌自身的
- * 线索挑密钥：令牌里的 application_id 声明 + `?app=` 显式声明 + 平台密钥兜底。
+ * 2026-12 起用户令牌统一由平台密钥签名，应用密钥只用于应用 Token 的换取（/applications/token），
+ * 不再参与任何用户身份的验签。`?app=` 仅校验应用上下文，不改变验签密钥。
  */
 module.exports = async (ctx, next) => {
   const authHeader = ctx.headers.authorization;
@@ -220,11 +202,8 @@ module.exports = async (ctx, next) => {
       return;
     }
 
-    // 先不验签解一层：只用来判断「该用哪把密钥」，是否可信仍由下面的 jwt.verify 决定
+    // 先不验签解一层只用于日志/上下文判断，是否可信仍由下面的 jwt.verify 决定
     const { app } = ctx.query;
-    const unverified = jwt.decode(token) || {};
-    const claimedAppId = typeof unverified === 'object' ? unverified.application_id : null;
-    const isApplicationToken = typeof unverified === 'object' && unverified.type === 'application';
 
     const platformSecret = config.api.security.jwtSecret;
 
@@ -254,26 +233,11 @@ module.exports = async (ctx, next) => {
       });
     }
 
-    // 候选密钥顺序：
-    //   - 带 ?app=：应用密钥优先，平台密钥兜底（应用 Token 是平台密钥签的，多带 app 也要能用）
-    //   - 应用 Token（type=application，平台密钥签发）：平台密钥优先
-    //   - 其余（SSO 用户 JWT）：令牌自述的 application_id 优先
-    const claimedApp = !queryApp && !isApplicationToken && claimedAppId
-      ? await findSsoSigningApp(claimedAppId)
-      : null;
-    if (claimedApp) {
-      logger.debug('使用 SSO 认证（令牌自述 application_id）', {
-        application_id: claimedApp.application.application_id,
-        application_name: claimedApp.application.name
-      });
-    }
-
+    // 候选验签密钥：2026-12 起用户令牌也由平台密钥签名，不再使用应用密钥。
     const secretCandidates = buildSecretCandidates({
       queryApp,
-      claimedApp,
       platformSecret,
       platformPublicKey: getPublicKey(),
-      isApplicationToken,
     });
 
     let payload = null;
@@ -292,18 +256,26 @@ module.exports = async (ctx, next) => {
     }
     if (!matchedCandidate) throw expiredError || lastError || new Error('invalid token');
 
-    // 用应用密钥验过的用户令牌即 SSO 认证（平台签发/平台会话/应用 Token 都不算）。
-    // 这条路径已弃用（保留 2 个版本）：通过响应头暴露给接入方/运维，便于观测存量并排期迁移。
-    const isSsoAuth = matchedCandidate.source === 'app';
-    if (isSsoAuth) {
-      // 注意：HTTP 头只能是 ASCII（中文会让 Node 抛 Invalid character in header content）
-      ctx.set('Deprecation', 'true');
-      ctx.set(
-        'Warning',
-        '299 - "EADAF SSO: legacy flow (?app= + app-secret-signed user JWT) is deprecated; migrate to /oauth/authorize + PKCE (docs/sso-integration-guide.md section 13)"',
-      );
-      ctx.set('Link', '<https://github.com/adisonshadow/EADAF/blob/main/docs/sso-integration-guide.md>; rel="deprecation"');
-      noteLegacyUsage(ctx);
+    // `?app=` 与令牌自述的 application_id 必须一致，避免拿 A 应用令牌去声明 B 应用上下文
+    if (
+      queryApp?.application
+      && payload?.application_id
+      && String(payload.application_id) !== String(queryApp.application.application_id)
+    ) {
+      logger.warn('认证失败：?app= 与令牌 application_id 不一致', {
+        method: ctx.method,
+        url: ctx.url,
+        query_app: queryApp.application.application_id,
+        token_app: payload.application_id,
+      });
+      ctx.status = 401;
+      ctx.body = {
+        code: 401,
+        message: '应用上下文与令牌不一致',
+        error_code: 'APP_CONTEXT_INVALID',
+        data: null,
+      };
+      return;
     }
 
     // 应用令牌（type=application）：外部系统通过 app_secret 换取的 JWT，用于调用内置 API。
@@ -401,17 +373,39 @@ module.exports = async (ctx, next) => {
 
     // 将用户信息存储到 ctx.state 中
     ctx.state.user = payload;
-    ctx.state.isSsoAuth = isSsoAuth;
-    // 本次请求按哪个应用验的签：刷新令牌要用它保持应用会话
-    // （刷新令牌自身不带 application_id，避免超过 eadaf.refresh_tokens.token 的 255 上限）
-    ctx.state.ssoApplicationId = matchedCandidate.application?.application_id || null;
+    ctx.state.isSsoAuth = false;
+    // 本次请求关联的应用：优先取令牌自述的 application_id（SSO 用户令牌），
+    // 其次是 `?app=` 显式声明的应用。刷新令牌要用它保持应用会话。
+    ctx.state.ssoApplicationId = payload.application_id
+      || queryApp?.application?.application_id
+      || null;
+
+    // 账号状态与强制改密：禁用/删除立即失效，初始密码未改只放行改密相关接口
+    const securityState = await loadUserSecurityState(payload.user_id);
+    if (!securityState || securityState.status !== 'ACTIVE') {
+      ctx.status = 401;
+      ctx.body = { code: 401, message: '用户不存在或已被禁用', error_code: 'USER_INACTIVE', data: null };
+      return;
+    }
+    if (
+      securityState.mustChangePassword
+      && !isPasswordChangeAllowed(ctx.method, ctx.path)
+    ) {
+      ctx.status = 403;
+      ctx.body = {
+        code: 403,
+        message: '请先修改初始密码',
+        error_code: 'PASSWORD_CHANGE_REQUIRED',
+        data: null,
+      };
+      return;
+    }
     
     logger.debug('认证成功', {
       method: ctx.method,
       url: ctx.url,
       user_id: payload.user_id,
       username: payload.username,
-      isSsoAuth: isSsoAuth
     });
     
     await next();
@@ -449,3 +443,6 @@ module.exports = async (ctx, next) => {
 // 供自检脚本使用（不改中间件行为）
 module.exports.buildSecretCandidates = buildSecretCandidates;
 module.exports.findSsoSigningApp = findSsoSigningApp;
+module.exports.invalidateUserSecurityCache = (userId) => {
+  if (userId) userSecurityCache.delete(String(userId));
+};

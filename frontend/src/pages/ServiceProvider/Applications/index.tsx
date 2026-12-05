@@ -70,6 +70,8 @@ interface ApplicationRecord extends API.Application {
   builtin_api_scope?: API.BuiltinApiScope;
   outbound_webhook_scope?: API.OutboundWebhookScope;
   bizdata_scope_codes?: string[];
+  /** 后端脱敏后仍告知「是否已生成统一密钥」，密钥本身不回显 */
+  secret_configured?: boolean;
 }
 
 /** 从 outbound_webhook_scope 解析 Tree 勾选 keys */
@@ -676,6 +678,7 @@ const Page: React.FC = () => {
         if (secret) {
           setCurrentApplication({
             ...currentApplication,
+            secret_configured: true,
             api_connect_config: {
               app_secret: secret,
             },
@@ -750,7 +753,7 @@ const Page: React.FC = () => {
     }}>
       <UrlSyncedProTable<ApplicationRecord, API.getApplicationsParams, API.Application>
         defaultPageSize={PAGE_SIZE}
-        headerTitle="应用列表"
+        headerTitle="应用接入"
         actionRef={actionRef}
         rowKey="application_id"
         scroll={{ x: 'max-content' }}
@@ -1063,6 +1066,13 @@ const Page: React.FC = () => {
                 >
                   {currentApplication?.api_connect_config?.app_secret
                     || currentApplication?.sso_config?.client_secret}
+                </Text>
+              </>
+            ) : currentApplication?.secret_configured ? (
+              <>
+                <h5><FileDoneOutlined /> 已生成统一密钥</h5>
+                <Text type="secondary">
+                  出于安全考虑，密钥不会再次回显；如已遗失请重新生成（旧密钥立即失效）。
                 </Text>
               </>
             ) : null}

@@ -74,7 +74,7 @@ class BuiltinApiController {
         ctx.status = 400;
         ctx.body = {
           code: 400,
-          message: '内置 API 访问限制无效（mode=none|role|department；role/department 需对应非空 id 列表）',
+          message: '内置 API 访问限制无效（mode=none|role|department|duty；role/department 需对应非空 id 列表，duty 需非空职责）',
           data: null,
         };
         return;
@@ -145,7 +145,7 @@ class BuiltinApiController {
         ctx.status = 400;
         ctx.body = {
           code: 400,
-          message: '内置 API 访问限制无效（mode=none|role|department；role/department 需对应非空 id 列表）',
+          message: '内置 API 访问限制无效（mode=none|role|department|duty；role/department 需对应非空 id 列表，duty 需非空职责）',
           data: null,
         };
         return;

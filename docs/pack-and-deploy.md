@@ -7,28 +7,28 @@
 服务器上用 Node 直接跑开发环境见 [dev-server-deploy.md](./dev-server-deploy.md)。
 
 > 本节说的是 **运行时安装包 / 升级包 / 补丁包**（`deploy-artifacts/EADAF`、`deploy-artifacts/APP` 下的 `.tar.gz`）。  
-> 管理端导航「应用部署」里按实例迁配置与业务数据的 ZIP，见 [data-transfer.md](./data-transfer.md)，二者不要混用。
+> 管理端导航「系统运维」里按实例迁配置与业务数据的 ZIP，见 [data-transfer.md](./data-transfer.md)，二者不要混用。
 >
-> **数据包补丁已暂时停用。** 安装包只含最小种子（超级管理员、根部门「总部」、平台权限码、应用 EADAF、EADAF 自己的 Skill/Tool）。升级包只有程序和尚未执行的表结构 SQL，不含用户、组织、权限、应用、Skill/Tool。补丁包只有程序。要更新这些数据，用「应用部署」里的 EADAF / 应用数据包导出、导入。
+> **数据包补丁已暂时停用。** 安装包只含最小种子（超级管理员、根部门「总部」、平台权限码、应用 EADAF、EADAF 自己的 Skill/Tool）。升级包只有程序和尚未执行的表结构 SQL，不含用户、组织、权限、应用、Skill/Tool。补丁包只有程序。要更新这些数据，用「系统运维」里的平台 / 应用数据包导出、导入。
 
 ---
 
-## 0. 两种入口：命令行 与 管理端「应用部署」
+## 0. 两种入口：命令行 与 管理端「系统运维」
 
 | 入口 | 位置 | 说明 |
 |------|------|------|
 | 命令行 | 仓库根 `pnpm pack:eadaf` / `pnpm pack:app` | 交互式问答（网络、运行方式、种类、端口、版本、输出目录），见第 2、3 节 |
-| 管理端 | 导航 **应用部署 → 发布平台 / 发布应用** | 表单填同样的参数，后端在 **DEV 模式** 开发机上执行同一套脚本，页面实时输出日志，结束后给出产物（`.tar.gz`）的目标目录与完整路径 |
+| 管理端 | 导航 **系统运维 → 平台打包 / 应用打包** | 表单填同样的参数，后端在 **DEV 模式** 开发机上执行同一套脚本，页面实时输出日志，结束后给出产物（`.tar.gz`）的目标目录与完整路径 |
 
-「应用部署」菜单项：
+「系统运维」菜单项：
 
-- **应用数据导出/导入**、**EADAF数据导出/导入**：实例间迁移数据，见 [data-transfer.md](./data-transfer.md)。这两项已从「系统设置」迁到这里，设置页不再展示。
-- **发布平台**（`pnpm pack:eadaf`）、**发布应用**（`pnpm pack:app`）：**仅 DEV 模式可用**（后端 `NODE_ENV=development`，即 `pnpm dev` / `pnpm pm2dev` 起的开发栈）。非 DEV 模式页面会明确提示并禁用按钮，后端接口也会返回 403。
+- **应用数据导出/导入**、**平台数据导出/导入**：实例间迁移数据，见 [data-transfer.md](./data-transfer.md)。这两项已从「系统设置」迁到这里，设置页不再展示。
+- **平台打包**（`pnpm pack:eadaf`）、**应用打包**（`pnpm pack:app`）：**仅 DEV 模式可用**（后端 `NODE_ENV=development`，即 `pnpm dev` / `pnpm pm2dev` 起的开发栈）。非 DEV 模式页面会明确提示并禁用按钮，后端接口也会返回 403。
 
-两个发布页的约定：
+两个打包页的约定：
 
 - **目标目录默认按项目地址拼出**：平台 `<项目目录>/deploy-artifacts/EADAF`、应用 `<项目目录>/deploy-artifacts/APP`（后端用仓库根拼好回给页面，页面上的示例也只显示 `<项目目录>/...` 这种相对写法）。
-- **发布应用分两步**：先「选择应用 + 填项目目录」并点校验（目录下必须有 `eadaf.app.yaml`），校验通过后按「应用 → 项目目录」记进**浏览器本地缓存**，下次选同一个应用会自动回填并重新校验；再点「下一步」才出现其余打包配置。
+- **应用打包分两步**：先「选择应用 + 填项目目录」并点校验（目录下必须有 `eadaf.app.yaml`），校验通过后按「应用 → 项目目录」记进**浏览器本地缓存**，下次选同一个应用会自动回填并重新校验；再点「下一步」才出现其余打包配置。
 - **打包历史存在浏览器**（`localStorage`）：任务结束后自动记一条（版本、种类配置、状态、目标目录、产物文件名与大小），可直接复制目标目录去取包；换浏览器或清缓存后，服务端若还留着最近一次任务，会补记进历史。历史上限 50 条，可单条移除或整体清空。
 
 ### 0.1 默认版本号从哪来
@@ -71,7 +71,7 @@
 
 在本仓库根目录执行。交互顺序：网络 → 运行方式 → 默认发行版（回车为 Ubuntu）→ CPU 架构 → 安装 / 升级 / 补丁 → 版本 → 输出目录。仅安装包还会问宿主机端口（前端、后端、Postgres、Redis、MinIO）以及是否把 MySQL 当作业务库、是否把 MySQL 打进安装包。
 
-对应管理端「应用部署 → 发布平台」（仅 DEV 模式，见第 0 节）。种类旁边的「使用说明」打开的就是将打进包里的 `使用说明.md`。
+对应管理端「系统运维 → 平台打包」（仅 DEV 模式，见第 0 节）。种类旁边的「使用说明」打开的就是将打进包里的 `使用说明.md`。
 
 ```bash
 pnpm pack:eadaf
@@ -90,11 +90,13 @@ bash scripts/deploy/pack-eadaf.sh --network offline --runtime compose --os ubunt
 
 | 种类 | 包里有什么 |
 |------|------------|
-| 安装 | 运行时引导 + 程序镜像 + 前端 dist + 表结构 SQL + 最小种子（超级管理员、根部门「总部」、平台权限码、应用 EADAF、EADAF 自己的 Skill/Tool）+ 根目录 `使用说明.md`。不含业务应用和演示数据。宿主机端口写入 `.env`，容器内仍是 API `9526`、Web `9527`。选了使用 MySQL 时会写入默认业务连接「本地 MySQL（业务库）」；选了不打入 MySQL 时安装过程没有 MySQL。目标机执行 `./install.sh` 时先列出这些默认值，回车即沿用 |
-| 升级 | 程序镜像 + 前端 dist + 尚未执行的表结构 SQL。不含用户、组织、权限目录、应用、Skill/Tool。旧库第一次升级只把 `schema-baseline.txt` 里的表结构脚本记为已执行，不重放。数据更新用「应用部署 → EADAF数据导出/导入」或「应用数据导出/导入」 |
+| 安装 | 运行时引导 + 程序镜像 + 前端 dist + 表结构 SQL + 最小种子（超级管理员、根部门「总部」、平台权限码、应用 EADAF、EADAF 自己的 Skill/Tool）+ 根目录 `使用说明.md`。不含业务应用和演示数据。宿主机端口写入 `.env`，容器内仍是 API `9526`、Web `9527`。`.env` 里的 `JWT_SECRET` / `ENCRYPTION_KEY` / 数据库 / 缓存 / 对象存储口令一律为空占位，由目标机首次执行 `./install.sh` 生成随机值（`.env` 置 `600`）；初始 `admin` 随机口令只在终端显示一次并要求首登改密。选了使用 MySQL 时会写入默认业务连接「本地 MySQL（业务库）」；选了不打入 MySQL 时安装过程没有 MySQL。目标机执行 `./install.sh` 时先列出这些默认值，回车即沿用 |
+| 升级 | 程序镜像 + 前端 dist + 尚未执行的表结构 SQL。不含用户、组织、权限目录、应用、Skill/Tool。旧库第一次升级只把 `schema-baseline.txt` 里的表结构脚本记为已执行，不重放。数据更新用「系统运维 → 平台数据导出/导入」或「应用数据导出/导入」 |
 | 补丁 | 只含所选程序种类（`web` / `api`）。~~数据补丁只含系统应用 `EADAF` 的 BizData 模型 upsert~~ 已暂时停用 |
 
-~~数据补丁从开发库读取 `EADAF` 的 `bizdata_scope_codes`。没有 scope、或 scope 下没有实体时，导出失败，不会打出空包或整库。~~ 配置与业务数据改走管理端「应用部署」的 EADAF / 应用数据包，见 [data-transfer.md](./data-transfer.md)。
+~~数据补丁从开发库读取 `EADAF` 的 `bizdata_scope_codes`。没有 scope、或 scope 下没有实体时，导出失败，不会打出空包或整库。~~ 配置与业务数据改走管理端「系统运维」的平台 / 应用数据包，见 [data-transfer.md](./data-transfer.md)。
+
+> **密钥不随包分发。** 打包时 `env.template` 原样落成包内 `.env` 后，`scripts/deploy/lib-pack.sh` 会把密钥/口令类值再清空一遍（`JWT_SECRET`、`ENCRYPTION_KEY`、`POSTGRES_PASSWORD`、`REDIS_PASSWORD`、`MINIO_*` 口令、`MYSQL_ROOT_PASSWORD`、`FPCU2_APP_SECRET`、`SYSTEM_APPLICATION_SECRET`）。模板里的占位值不再被当成真实值打进包，也不在打包机生成随机值——统一由目标机首次安装时生成。升级包 / 补丁包不含 `.env`，升级时也不会轮换密钥。
 
 兼容入口（只出离线包）：
 
@@ -112,13 +114,15 @@ pnpm offline:patch all                           # web + api
 
 在本仓库根目录执行，源码指向应用仓库。交互顺序：应用目录 → CPU 架构（与 EADAF 包一致）→ 安装 / 升级 / 补丁 →（仅安装包）应用前后端端口 → 版本 → 输出目录。
 
-对应管理端「应用部署 → 发布应用」（仅 DEV 模式，见第 0 节）：页面上填应用目录、点「校验」读回 `eadaf.app.yaml` 与应用 `package.json` 版本后再打包。
+对应管理端「系统运维 → 应用打包」（仅 DEV 模式，见第 0 节）：页面上填应用目录、点「校验」读回 `eadaf.app.yaml` 与应用 `package.json` 版本后再打包。
 
 ```bash
 pnpm pack:app
 ```
 
 应用仓库根目录需要 `eadaf.app.yaml`。FPCU2 使用 `preset: fpcu2`，示例见 `scripts/deploy/app-presets/fpcu2/eadaf.app.yaml.example`。
+
+FPCU2 的应用密钥不再有固定默认值：打包时若未显式提供 `FPCU2_APP_SECRET`，包内 `.env` 只写空占位并附注释，由应用安装流程 / 管理端「应用接入 → 密钥管理」生成后回填，保证平台侧记录与应用服务端一致。已有现场的非空密钥不会被覆盖。
 
 默认写到 `deploy-artifacts/APP/`。文件名不含网络和运行方式：
 
@@ -127,7 +131,7 @@ pnpm pack:app
 | 安装、升级 | `<应用名>-<种类>-<架构>-v<版本>-<日期>-<时分>.tar.gz` |
 | 补丁 | `<应用名>-patch-<种类>-<架构>-v<版本>-<日期>-<时分>.tar.gz` |
 
-~~应用数据补丁写入的是该应用在 EADAF 里的 BizData，不是应用自带的另一套库。~~ 应用数据补丁已暂时停用。该应用的配置、模型与业务数据用「应用部署 → 应用数据导出/导入」。
+~~应用数据补丁写入的是该应用在 EADAF 里的 BizData，不是应用自带的另一套库。~~ 应用数据补丁已暂时停用。该应用的配置、模型与业务数据用「系统运维 → 应用数据导出/导入」。
 
 ---
 
@@ -138,6 +142,10 @@ pnpm pack:app
 - 安装：[pack-guides/eadaf-install.md](./pack-guides/eadaf-install.md)
 - 升级：[pack-guides/eadaf-upgrade.md](./pack-guides/eadaf-upgrade.md)
 - 补丁：[pack-guides/eadaf-patch.md](./pack-guides/eadaf-patch.md)
+
+安装包首次执行 `./install.sh` 时会：生成缺失的随机 `JWT_SECRET` / `ENCRYPTION_KEY` / 数据库 / 缓存 / 对象存储口令并 `chmod 600 .env`；平台健康检查通过后给 `admin` 设置随机初始口令并要求首登改密（口令只在终端显示一次，不写 `.env` 和安装日志）。已有非空值绝不会被覆盖，因此重复安装 / 升级不轮换密钥。
+
+数据库 / 缓存 / 对象存储端口仍发布到宿主机，绑定地址由 `.env` 的 `POSTGRES_HOST_BIND` / `REDIS_HOST_BIND` / `MYSQL_HOST_BIND` / `MINIO_HOST_BIND` 控制：默认 `0.0.0.0`（原行为），可改成 `127.0.0.1` 或指定网卡地址。
 
 ---
 
@@ -153,7 +161,7 @@ pnpm pack:app
 
 应用包（安装 / 升级 / 补丁）**只含程序**：镜像与前端 `dist`。包内**不跑**任何建模型、物化表或写业务数据的脚本，`apply.sh` 只做两件事——注册应用到 EADAF（`application.sql.template`，写 `eadaf.applications` 一行）与拉起容器。
 
-**模型、表结构、数据 API 与业务数据一律走管理端「应用部署 → 应用数据导出/导入」**，见 [data-transfer.md](./data-transfer.md)：
+**模型、表结构、数据 API 与业务数据一律走管理端「系统运维 → 应用数据导出/导入」**，见 [data-transfer.md](./data-transfer.md)：
 
 | 内容 | 走哪里 |
 |------|--------|
@@ -212,7 +220,7 @@ FRONTEND_URL_FORCE=1
 步骤：
 
 1. 反代把 `fpcu.example.com:443` 转到应用前端 `13308`、`eadaf.example.com:443` 转到平台前端 `9527`；保留原始 `Host`，传 `X-Forwarded-Proto: https`。域名启用后 `13303` / `13308` / `9526` / `9527` 不必再对外暴露。
-2. 管理端 → 应用 → FPCU → SSO：重定向 URI 填 `https://fpcu.example.com/auth/callback`，关闭「自动跟随本系统域名/IP」。
+2. 管理端 → 应用接入 → FPCU → SSO：重定向 URI 填 `https://fpcu.example.com/auth/callback`，关闭「自动跟随本系统域名/IP」。
 3. 应用包目录执行 `DEPLOY_ROOT=/path/to/eadaf-runtime ./restart.sh`，浏览器 `Ctrl+F5`。
 4. 按 §5.2 的三条 curl 自检。
 

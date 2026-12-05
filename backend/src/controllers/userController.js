@@ -16,6 +16,15 @@ const {
   assignRolesToEntity
 } = require('../services/roleBindingService');
 
+/** 改密/重置后立即让 auth 中间件的强制改密缓存失效（避免最多 5 秒的旧状态） */
+function invalidateUserSecurityCache(userId) {
+  try {
+    require('../middlewares/auth').invalidateUserSecurityCache(userId);
+  } catch {
+    // 缓存清理失败不影响主流程
+  }
+}
+
 // 自定义错误类
 class CustomValidationError extends Error {
   constructor(message) {
@@ -282,6 +291,7 @@ class UserController {
       if (passwordWasReset) {
         await revokeUserRefreshTokens(user_id);
       }
+      invalidateUserSecurityCache(user_id);
       logger.debug('User updated successfully', { user_id });
 
       // 重新获取更新后的用户数据
@@ -1132,6 +1142,7 @@ class UserController {
         must_change_password: false,
       });
       await revokeUserRefreshTokens(user_id);
+      invalidateUserSecurityCache(user_id);
 
       logger.debug('User password reset successfully', { user_id });
 
@@ -1275,6 +1286,7 @@ class UserController {
       const hashedPassword = await bcrypt.hash(new_password, salt);
       await user.update({ password_hash: hashedPassword, last_password_updated: new Date(), must_change_password: false });
       await revokeUserRefreshTokens(user_id);
+      invalidateUserSecurityCache(user_id);
 
       ctx.state.auditContext = {
         resource_id: user_id,
@@ -1530,6 +1542,7 @@ class UserController {
 
       // 标记重置记录为已使用
       await resetRecord.update({ status: 'USED' });
+      invalidateUserSecurityCache(user_id);
 
       ctx.status = 200;
       ctx.body = {

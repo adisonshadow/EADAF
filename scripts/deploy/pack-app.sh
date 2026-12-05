@@ -230,15 +230,17 @@ if [[ "$KIND" == "install" ]]; then
 fi
 echo "  输出: $OUT_DIR/$ARCHIVE"
 if [[ "${PRESET:-}" == "fpcu2" && -z "${FPCU2_APP_SECRET:-}" ]]; then
-  FPCU_SECRET_DEFAULT="62bb0941354d3e506ed5b7d9126f2fd50655e0966d2695d127e3758477b8ed07"
+  # 不再使用固定默认密钥：应用密钥由应用安装流程 / 管理端「应用接入 → 密钥管理」生成后写入，
+  # 打包时留空占位，避免仓库和安装包里出现同一把可签 JWT 的密钥。
   if [[ "$NONINT" != "1" && -t 0 ]]; then
-    read -r -p "FPCU2 应用密钥 [$FPCU_SECRET_DEFAULT]: " FPCU2_APP_SECRET
-    FPCU2_APP_SECRET="${FPCU2_APP_SECRET:-$FPCU_SECRET_DEFAULT}"
-  else
-    FPCU2_APP_SECRET="$FPCU_SECRET_DEFAULT"
+    read -r -p "FPCU2 应用密钥（可留空，留空则由应用安装/管理端生成）: " FPCU2_APP_SECRET
   fi
-  export FPCU2_APP_SECRET
-  echo "  密钥: 已设置（${FPCU2_APP_SECRET:0:8}…）"
+  if [[ -n "${FPCU2_APP_SECRET:-}" ]]; then
+    export FPCU2_APP_SECRET
+    echo "  密钥: 使用已提供的值（${FPCU2_APP_SECRET:0:8}…）"
+  else
+    echo "  密钥: 未提供，包内 .env 写入空占位（不再使用固定默认值）"
+  fi
 fi
 confirm_or_die "$ASSUME_YES"
 
@@ -402,8 +404,8 @@ EOF
       FPCU2_WEB_HOST_PORT: "${HOST_WEB}"
       FPCU2_API_HOST_PORT: "${HOST_API}"
       FPCU2_APPLICATION_ID: "\${FPCU2_APPLICATION_ID:-10000000-0001-4000-8000-000000006666}"
-      FPCU2_APP_SECRET: "\${FPCU2_APP_SECRET:-62bb0941354d3e506ed5b7d9126f2fd50655e0966d2695d127e3758477b8ed07}"
-      SSO_JWT_SALT: "\${SSO_JWT_SALT:-\${FPCU2_APP_SECRET:-62bb0941354d3e506ed5b7d9126f2fd50655e0966d2695d127e3758477b8ed07}}"
+      FPCU2_APP_SECRET: "\${FPCU2_APP_SECRET:-}"
+      SSO_JWT_SALT: "\${SSO_JWT_SALT:-\${FPCU2_APP_SECRET:-}}"
       # 勿继承平台 .env 的 SSO_REDIRECT_MODE=POST_REDIRECT
       SSO_REDIRECT_MODE: HEADER_REDIRECT
     depends_on:
@@ -534,6 +536,8 @@ if ! declare -F load_deploy_choice >/dev/null 2>&1; then
 fi
 load_deploy_choice "$DEPLOY_ROOT"
 APP_NAME="$(awk -F= '/^name=/{print $2}' "$PATCH_ROOT/app.meta")"
+APP_CODE="$(awk -F= '/^code=/{print $2}' "$PATCH_ROOT/app.meta")"
+APP_CODE="${APP_CODE:-FPCU}"
 APP_WEB_PORT="$(awk -F= '/^web_port=/{print $2}' "$PATCH_ROOT/app.meta")"
 APP_API_PORT="$(awk -F= '/^api_port=/{print $2}' "$PATCH_ROOT/app.meta")"
 APP_WEB_PORT="${APP_WEB_PORT:-13308}"
@@ -561,9 +565,54 @@ if [[ -f "$ENV_FILE" ]]; then
   upsert_env "$ENV_FILE" FPCU2_WEB_HOST_PORT "$APP_WEB_PORT"
   upsert_env "$ENV_FILE" FPCU2_API_HOST_PORT "$APP_API_PORT"
   upsert_env "$ENV_FILE" FPCU2_APPLICATION_ID "${FPCU2_APPLICATION_ID:-10000000-0001-4000-8000-000000006666}"
-  if ! grep -qE '^FPCU2_APP_SECRET=.+' "$ENV_FILE" 2>/dev/null || grep -qE '^FPCU2_APP_SECRET=change-me$' "$ENV_FILE" 2>/dev/null; then
-    upsert_env "$ENV_FILE" FPCU2_APP_SECRET "62bb0941354d3e506ed5b7d9126f2fd50655e0966d2695d127e3758477b8ed07"
+  # 应用密钥不再写死默认值：缺失时只写空占位 + 注释，由应用安装流程 / 管理端生成后回填。
+  # 已有非空值（现场已生成过的密钥）保持不动，升级不轮换。
+  if ! grep -qE '^FPCU2_APP_SECRET=' "$ENV_FILE" 2>/dev/null; then
+    {
+      printf '\n# FPCU2 应用密钥：由应用安装流程生成，或管理端「应用接入 → 密钥管理」生成后回填\n'
+      printf 'FPCU2_APP_SECRET=\n'
+    } >>"$ENV_FILE"
   fi
+
+  # 应用密钥为空时自动补：优先沿用平台库里已有的密钥（升级/重装不轮换），
+  # 都没有才生成随机值。生成后同时写 .env 与 application.sql，保证两边一致。
+  resolve_fpcu2_app_secret() {
+    local current existing pod
+    current="$(grep -E '^FPCU2_APP_SECRET=' "$ENV_FILE" 2>/dev/null | tail -n1 | cut -d= -f2- || true)"
+    [[ -n "$current" ]] && return 0
+
+    set -a
+    # shellcheck disable=SC2046
+    export $(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "$ENV_FILE" | sed 's/#.*//' | xargs) 2>/dev/null || true
+    set +a
+
+    existing=""
+    if [[ "${DEPLOY_RUNTIME:-compose}" == "k8s" ]]; then
+      pod="$(kubectl get pod -n "${K8S_NAMESPACE:-eadaf}" -l app=eadaf-postgres -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+      if [[ -n "$pod" ]]; then
+        existing="$(kubectl exec -i -n "${K8S_NAMESPACE:-eadaf}" "$pod" -- \
+          env PGPASSWORD="${POSTGRES_PASSWORD:-123456}" \
+          psql -U "${POSTGRES_USER:-my_name}" -d "${POSTGRES_DATABASE:-eadaf_db}" -tA \
+          -c "select coalesce(sso_config->>'client_secret', api_connect_config->>'app_secret', '') from eadaf.applications where code='${APP_CODE}' limit 1;" 2>/dev/null || true)"
+      fi
+    else
+      existing="$(docker exec -i -e PGPASSWORD="${POSTGRES_PASSWORD:-123456}" "${POSTGRES_CONTAINER:-EADAF-postgres}" \
+        psql -U "${POSTGRES_USER:-my_name}" -d "${POSTGRES_DATABASE:-eadaf_db}" -tA \
+        -c "select coalesce(sso_config->>'client_secret', api_connect_config->>'app_secret', '') from eadaf.applications where code='${APP_CODE}' limit 1;" 2>/dev/null || true)"
+    fi
+    existing="$(printf '%s' "$existing" | tr -d '\r' | sed -n '1p')"
+
+    if [[ -z "$existing" ]]; then
+      existing="$(openssl rand -hex 32 2>/dev/null || od -An -tx1 -N32 /dev/urandom 2>/dev/null | tr -d ' \n')"
+      [[ -n "$existing" ]] || { echo "[WARN] 无法生成 FPCU2 应用密钥，请稍后在管理端生成后写入 .env"; return 0; }
+      echo "[OK] 已生成 FPCU2 应用密钥（首次安装，不打印）"
+    else
+      echo "[OK] 沿用平台库中已有的 FPCU2 应用密钥（未打印）"
+    fi
+    upsert_env "$ENV_FILE" FPCU2_APP_SECRET "$existing"
+  }
+  resolve_fpcu2_app_secret
+
   # 清掉旧包里已废弃的绝对对外地址；当前在用的域名配置（PUBLIC_URL / EADAF_FRONTEND_URL /
   # FPCU2_FRONTEND_URL / FPCU2_PUBLIC_API_BASE_URL）必须保留，否则每次升级都会把现场配置冲掉。
   # 只删除把地址写死成 localhost / 127.0.0.1 的残留值，避免盖过 Host 跟随 / 域名配置。
@@ -689,7 +738,7 @@ if [[ -f "$PATCH_ROOT/application.sql.template" && -f "$DEPLOY_ROOT/.env" ]]; th
   tmp="$(mktemp)"
   sed \
     -e "s|\${FPCU2_APPLICATION_ID}|$(sed_escape "${FPCU2_APPLICATION_ID:-10000000-0001-4000-8000-000000006666}")|g" \
-    -e "s|\${FPCU2_APP_SECRET}|$(sed_escape "${FPCU2_APP_SECRET:-62bb0941354d3e506ed5b7d9126f2fd50655e0966d2695d127e3758477b8ed07}")|g" \
+    -e "s|\${FPCU2_APP_SECRET}|$(sed_escape "${FPCU2_APP_SECRET:-}")|g" \
     -e "s|\${FPCU2_REDIRECT_URI}|$(sed_escape "$REDIRECT_URI")|g" \
     -e "s|\${FPCU2_REDIRECT_USE_SYSTEM_HOST}|${REDIRECT_USE_SYSTEM_HOST}|g" \
     "$PATCH_ROOT/application.sql.template" >"$tmp"

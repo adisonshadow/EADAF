@@ -4,23 +4,29 @@
 > 调用业务 DataAPI / 内置 API 请另见 [外部应用接入指南](./external-app-integration-guide.md)（应用 Token）。  
 > 本文为 SSO 唯一权威说明；旧 `backend/Documents/SSO*.md` 已废弃。
 
+> **2026-12 起的安全行为（先看这三条）**
+> 1. 用户 JWT 统一由**平台密钥 HS256** 签发，令牌里带 `application_id` 声明；**应用密钥不再签发用户 JWT**，旧令牌不再被 `auth` 中间件接受（401 `TOKEN_INVALID`）。
+> 2. 应用密钥（`app_secret` / `sso_config.client_secret`）主要用于两处：`POST /api/v1/applications/token` 换应用令牌、OAuth `/oauth/token` 的 `client_secret` 客户端认证；老流程 `/applications-sso` 回调校验用的 `secret` hash 仍由它派生，但**不再用于用户 JWT 签名/验签**。
+> 3. `?app=` 只做**应用上下文校验**：令牌自述的 `application_id` 必须与之一致，不一致 401 `APP_CONTEXT_INVALID`；它不再决定验签密钥。
+
 ---
 
 ## 1. 两种令牌（务必分清）
 
-| 令牌 | 如何获得 | 用途 | 密钥 |
-|------|----------|------|------|
-| **用户 SSO JWT** | 用户在 EADAF `/auth/login?app={application_id}` 登录后回调下发 | 标识**终端用户**；业务侧会话、`/auth/check` | 应用统一密钥（见 §6） |
-| **应用 API Token** | `POST /api/v1/applications/token`（`application_id` + `app_secret`） | 服务端调 DataAPI / 内置 API | 同一 `app_secret`，但签发的是 `type=application` 令牌 |
+| 令牌 | 如何获得 | 用途 | 签名 / 验签 |
+|------|----------|------|-------------|
+| **用户 SSO JWT** | 老流程：用户在 EADAF `/auth/login?app={application_id}` 登录后回调下发；新接入：§13 授权码 + PKCE 由 `/oauth/token` 换取 | 标识**终端用户**；业务侧会话、`/auth/check` | 老流程：**平台密钥 HS256**（令牌带 `application_id` 声明）；PKCE：平台 RS256 私钥，业务侧用 JWKS 公钥验签 |
+| **应用 API Token** | `POST /api/v1/applications/token`（`application_id` + `app_secret`） | 服务端调 DataAPI / 内置 API | **平台密钥 HS256**，`type=application`；`app_secret` 只用于换票，不参与签名 |
 
 - `app_secret` **只保存在应用服务端**，绝不能下发到前端、写进 Git 或塞进 URL。
 - 应用 Token **不能**代替用户 SSO JWT；用户 JWT **不能**当作应用 Token 调受保护的应用域 API。
+- **「应用密钥签发的用户 JWT」已停用**：平台不再签发，`auth` 中间件也不再接受。业务 BFF 若仍用应用密钥 `jwt.verify` 用户令牌，必然验签失败，须按 §6 / §13 改造。
 
 ---
 
 ## 2. EADAF 管理台配置
 
-1. 登录 EADAF 管理后台 → **三方应用 / 应用**
+1. 登录 EADAF 管理后台 → **应用接入**
 2. 打开目标应用的 **SSO**
 3. 开启 **启用 SSO**
 4. 填写：
@@ -30,6 +36,8 @@
 6. 保存
 
 只读信息（如有展示）：`client_id`（应用 code）、`issuer`（当前 EADAF origin）等，一般无需业务侧手填。
+
+> **权限与脱敏**：应用创建 / 更新 / 删除 / 生成密钥 / 写入顶层 Skill 仅超级管理员（直接绑定 `SUPER_ADMIN` 角色）可操作；普通登录用户的列表 / 详情仍可读（页面需要应用下拉），但响应已脱敏，不返回 `client_secret` / `app_secret` / `salt`。`POST /auth/login` 响应里的 `sso.sso_config` 也只回传跳转所需字段，**不返回任何密钥**。
 
 ### 开发/部署两套回调地址（DEV 专用重定向）
 
@@ -123,55 +131,61 @@ BFF 转发前端时，必须按前端 Router 选型拼 URL，否则会出现「�
 
 ---
 
-## 6. 验签密钥与 `/auth/check`
+## 6. 用户令牌验签与 `/auth/check`
 
-### 6.1 应用统一密钥（替代旧「签名盐」）
+### 6.1 用户令牌由平台密钥签发（不再有「应用签名密钥」）
 
-验签密钥解析优先级（EADAF 服务端）：
+- `/auth/login`（带 `application_id`）、`/auth/refresh`、`/auth/sso/exchange` 签发的用户 JWT 统一由**平台密钥 HS256** 签发；令牌里仍带 `application_id` 声明，用来标识「这次登录属于哪个 SSO 应用」，刷新时也据此保持归属。
+- **应用统一密钥 / 历史「签名盐」不再参与用户 JWT 的签名或验签**：旧文档里的 `SSO_JWT_SECRET` / `APP_SECRET` 本地验签已经不可行。它们现在的用途是：`app_secret`（「生成密钥」时会同步写入 `sso_config.client_secret`，两者同一个值）用于 `POST /api/v1/applications/token` 换应用令牌、OAuth `/oauth/token` 的 `client_secret` 客户端认证；旧版 `sso_config.salt` 只是历史兼容字段，同样不参与签名。
+- 旧版本用应用密钥签发的用户 JWT **不再被接受**：`auth` 中间件只用平台密钥（HS256）与平台 RS256 公钥验签，旧令牌一律 401 `TOKEN_INVALID`；重新登录即可拿到新令牌，依赖本地验签的业务必须按下文迁移。
 
-1. `sso_config.client_secret`
-2. `api_connect_config.app_secret`
-3. 旧版 `sso_config.salt`（仅兼容历史数据）
+### 6.2 BFF 侧验签策略
 
-BFF 本地 `jwt.verify` 使用的密钥必须与上述应用密钥**完全一致**（通常配置为环境变量，例如 `SSO_JWT_SECRET` / `APP_SECRET`，名称自定）。  
-旧文档中的 `SSO_JWT_SALT` /「签名盐值」已过时，请勿再按独立 salt 字段对接。
+| 场景 | 推荐做法 |
+|------|----------|
+| 已迁移到 §13 授权码 + PKCE | 用 `{eadaf}/.well-known/jwks.json` 公钥**本地验签**（RS256），校验 `iss` / `aud` / `exp`；不需要共享密钥，也不需要 `?app=` |
+| 仍在用 `/auth/login?app=` 兼容入口 | 用户 JWT 是 HS256 平台密钥签名，业务侧拿不到也无法本地验签；改为调 `GET {eadaf}/api/v1/auth/check` 做**在线校验** |
+| 只想拿当前用户信息 | 在线校验 `/auth/check`，用返回的 `data`（`user_id` / `username` / `role_ids` / …） |
 
-### 6.2 `/auth/check` 推荐策略（BFF）
+`/auth/check` 推荐策略（BFF）：
 
 1. **优先请求 EADAF**：  
    `GET {eadaf}/api/v1/auth/check?app={application_id}`  
    Header：`Authorization: Bearer <user_jwt>`
-2. EADAF 不可达或非明确拒绝时，再 `jwt.verify(应用统一密钥)` / `jwt.decode` 本地回退
+2. EADAF 不可达（网络错误 / 5xx）时，不要直接把用户踢回登录页，按「暂不可判定」处理（保留本地会话、稍后重试）
 3. 仅当明确 **401 / 无效 token** 时清理本地登录态；网络抖动不要立刻清 token 并踢回登录页
+4. `/auth/check` 在「强制首登改密」期间仍可用（§6.7），改密前也允许完成登录态检查
 
-登录时 EADAF 前端会把 URL 中的 `app` 作为 `application_id` 传给 `POST /api/v1/auth/login`，从而用应用密钥签发用户 JWT，与 `check?app=` 一致。
+> `{eadaf_frontend}/auth/login?app={application_id}` 兼容入口仍能完成登录并下发平台签名的用户令牌，但它**不是新接入的推荐方式**（令牌经过浏览器地址 / 表单，且业务侧只能在线校验）。新应用请直接走 §13。
 
-### 6.3 验签密钥怎么选（`?app=` 与令牌自述）
+### 6.3 `?app=` 的语义：只做应用上下文校验
 
-EADAF 侧按顺序挑验签密钥，因此**同一个 token 带不带 `?app=` 都能通过**：
+`?app={application_id}` 不再决定验签密钥，也不再区分「用户 JWT / 应用 Token」：
 
-| 顺序 | 依据 | 说明 |
-|------|------|------|
-| 1 | `?app={application_id}` | 显式声明；该应用必须存在、`ACTIVE` 且已启用 SSO，否则 401 |
-| 2 | JWT 负载里的 `application_id` | 新版 EADAF 签发用户 JWT 时会写入，令牌自描述 |
-| 3 | 平台密钥 | 平台会话 JWT、以及用平台密钥签发的**应用 Token** |
+- **必须与令牌自述的 `application_id` 一致**：登录 / 刷新 / SSO 换票签发的用户令牌带 `application_id` 声明，与 `?app=` 不同时返回 401 `APP_CONTEXT_INVALID`（「应用上下文与令牌不一致」）；
+- `?app=` 指向的应用必须存在、`ACTIVE` 且 `sso_enabled=true`，否则 401 `APP_CONTEXT_INVALID`（「无效的第三方应用认证」）；
+- **不带 `application_id` 的平台会话令牌**（管理台登录）带任意合法 `?app=` 仍可用，此时 `?app=` 只标注本次请求的应用上下文，不改变身份；
+- OAuth（§13）令牌用 `aud` / `azp` 标识应用，BFF 用 JWKS 本地验签时校验即可，不需要 `?app=`。
 
-- 用户 JWT（应用密钥签发）与**应用 Token**（`POST /applications/token`，平台密钥签发）是两把密钥，过去靠「URL 上有没有 `?app=`」区分，客户端漏带/多带都会 401 —— 业务侧若把 401 当会话失效，用户就会「一发请求就掉登录」。
-- 客户端的稳妥做法仍是**显式带 `?app={application_id}`**（兼容旧后端与旧令牌）；`@eadaf/ai-base` 会自动读**令牌自述的 `application_id`** 补上它。
-- ⚠️ **别把「AI 归属应用」当 SSO 应用**：ai-base 配置里的 `applicationId`（EADAF 控制台用的是内置应用 `EADAF`，它并未启用 SSO）只用于 Skill/Scope 归属，把它塞进 `?app=` 会得到 401「无效的第三方应用认证」。`?app=` 只能是**签发该用户 JWT 的那个应用**。
+实践建议：
+
+- 业务应用调 EADAF 接口时带上 `?app={application_id}` 仍有价值（应用上下文校验 + 日志 / 会话归属）；`@eadaf/ai-base` 会自动读**令牌自述的 `application_id`** 补上它。
+- ⚠️ **别把「AI 归属应用」当 SSO 应用**：ai-base 配置里的 `applicationId`（EADAF 控制台常用内置应用 `EADAF`，它并未启用 SSO）只用于 Skill/Scope 归属，把它塞进 `?app=` 会得到 401「无效的第三方应用认证」。`?app=` 只能是**签发该用户 JWT 的那个应用**。
 - 旧版本签发的用户 JWT 不带 `application_id` 声明：ai-base 支持用 `ssoApplicationId` 显式声明"本前端的令牌由哪个 SSO 应用签发"（示例应用已配）。**注意它和 `applicationId` 不是一个东西**，别把归属应用配进去。
 
-### 6.4 401 的可编程错误码
+### 6.4 401 / 403 的可编程错误码
 
 `auth` 中间件的 401 响应带 `error_code`，客户端据此区分「该刷新/重新登录」还是「只是这个接口没权限」：
 
 | `error_code` | 含义 | 客户端建议动作 |
 |--------------|------|----------------|
 | `TOKEN_EXPIRED` | 访问令牌过期 | 静默刷新一次；失败则重新登录 |
-| `TOKEN_INVALID` | 验签失败 / 载荷不合法 / 应用令牌无效 / 刷新令牌已轮换 | 清应用会话 → 回登录页 |
+| `TOKEN_INVALID` | 验签失败 / 载荷不合法 / 应用令牌无效 / **旧的应用密钥签发用户 JWT** / 刷新令牌已轮换 | 清应用会话 → 回登录页 |
 | `SESSION_REVOKED` | 会话已被撤销（登出、退出所有设备、刷新令牌重放） | 清应用会话 → 回登录页 |
 | `AUTH_MISSING` / `AUTH_MALFORMED` | 没带 / 格式不对的 Authorization 头 | 清应用会话 → 回登录页 |
-| `APP_CONTEXT_INVALID` | `?app=` 指向的应用不可用于 SSO | **不要清会话**：这是配置/接口问题，提示并联系管理员 |
+| `APP_CONTEXT_INVALID` | `?app=` 指向的应用不可用于 SSO，或与令牌 `application_id` 不一致 | **不要清会话**：这是配置 / 接口问题，提示并联系管理员 |
+| `PASSWORD_CHANGE_REQUIRED`（403） | 账号 `must_change_password=true`，改密前调用了受限接口 | **不要清会话**：引导用户先改密（§6.7） |
+| `无权访问该内置 API：…`（403） | 用户令牌调内置 API 时未配置访问限制（默认拒绝），或角色 / 组织 / 三员职责不满足 | 提示权限问题，按需联系管理员配置（见 [外部应用接入指南](./external-app-integration-guide.md)） |
 
 > 401 一律当"掉登录"是历史坑（见 §10）；接口级问题请只提示、不清登录态。
 
@@ -200,6 +214,19 @@ EADAF 侧按顺序挑验签密钥，因此**同一个 token 带不带 `?app=` �
 - 收紧前请确认接入方已按 401 `TOKEN_EXPIRED` 做**静默刷新再重放**（`POST /api/v1/auth/refresh`，凭刷新令牌本身，不需要有效 access token）；
 - 令牌快过期/已过期时刷新即可，不必重新登录；`SESSION_REVOKED` / `TOKEN_INVALID` 则必须重新登录；
 - 参考实现：管理台 `frontend/src/utils/request.ts`（axios 拦截器 + 单飞刷新）、示例应用 `app_example/src/auth/auth.ts`（fetch 层拦截器，覆盖数据请求与 AI 助手）。
+
+### 6.7 强制首登改密（403 `PASSWORD_CHANGE_REQUIRED`）
+
+安装会为初始管理员生成随机口令并置 `must_change_password=true`；管理员重置某个用户密码后也会置位。改密前 `auth` 中间件只放行必要接口：
+
+- 改密（`/api/v1/auth/*`、用户改密接口）、登出、刷新、`/auth/check`、系统 features / runtime-config、公开目录等；
+- **其余接口一律 403 `PASSWORD_CHANGE_REQUIRED`**（不是 401，**不要清会话**）。
+
+客户端处理：
+
+- `POST /auth/login` 响应里有 `must_change_password` 字段，登录后可直接先跳改密页；
+- 收到 403 `PASSWORD_CHANGE_REQUIRED` 时提示「请先修改初始密码」，改密成功后重试原操作；
+- 改密后最多 ~5 秒生效（服务端有短缓存），不要因为立即重试仍 403 就判定失败。
 
 
 ---
@@ -248,7 +275,7 @@ EADAF 侧可公开拉取的配置（跳转用，非完整密钥）：
 GET {eadaf}/api/v1/applications-sso/{application_id}
 ```
 
-返回含 `redirect_uri`、`redirect_mode`、`currentTimestamp`、`secret`（回调校验用 hash）等，**不会**下发 `app_secret`。
+返回含 `redirect_uri`、`redirect_mode`、`currentTimestamp`、`secret`（回调校验用 hash）等，**不会**下发 `app_secret`。该接口是老流程的跳转信息，`secret` 不是用户 JWT 的签名 / 验签密钥。
 
 ---
 
@@ -265,12 +292,14 @@ GET {eadaf}/api/v1/applications-sso/{application_id}
 - [ ] EADAF 应用 SSO 已启用，`redirect_uri` = BFF `/auth/callback`
 - [ ] 本地开发与部署的回调地址不同时，勾选「启用DEV专用重定向」并把 DEV 地址填成本机 BFF（见 §2）
 - [ ] `redirect_mode` 与 BFF 一致（推荐 `HEADER_REDIRECT`）
-- [ ] 已在「密钥管理」生成统一密钥；BFF 验签密钥与之一致
+- [ ] 已在「密钥管理」生成统一密钥（只用于应用 Token / OAuth `client_secret`，**不用于用户 JWT 验签**）
 - [ ] BFF → 前端二次跳转格式匹配 HashRouter / BrowserRouter
 - [ ] 浏览器 / Electron 实际落地 URL 中可见 `token=`（或 `access_token=`），且前端回调页被路由命中
 - [ ] 登录后进入业务首页，而不是再次 `/login`
 - [ ] DevTools：本地已有用户 token；随后业务 API 带 `Authorization: Bearer ...`
-- [ ] BFF `check` 使用 `?app={application_id}`（或本地同一密钥验签）
+- [ ] BFF 校验用户令牌：PKCE 流程用 JWKS 公钥本地验签（RS256）；仍用 `/auth/login?app=` 兼容入口的则调 `/api/v1/auth/check`（**应用密钥本地验签已不可行**）
+- [ ] `?app=` 只做上下文：带 `application_id` 声明的令牌必须与之一致，不一致会 401 `APP_CONTEXT_INVALID`
+- [ ] 初始 / 被重置密码的账号首次登录能完成改密（否则其他接口 403 `PASSWORD_CHANGE_REQUIRED`，见 §6.7）
 
 ---
 
@@ -281,10 +310,11 @@ GET {eadaf}/api/v1/applications-sso/{application_id}
 | 登录后又回登录页 | Hash 回调格式错误；StrictMode 双跑；check 误清 token；回跳路径写成了 `/login` |
 | **应用里退出后，一点登录又自动登进去** | 只清了应用本地令牌，没退 EADAF 的 IdP 会话。退出要走登出中转页（§7.1），登录页收到 `logged_out=1` 时不要自动跳 SSO |
 | **EADAF 退出后，应用仍停着 / 只报"无效的令牌"** | Phase 0 的能力边界：其它应用要等自己下次探测（`/auth/check` 返回 401）才回登录页；Phase 1 起 `sid` 撤销即时生效，Phase 3 back-channel 后无需探测 |
-| **一发后端请求就掉登录** | 客户端把 401 一律当会话失效：某些接口（AI / DataAPI / 存储）漏带 `?app=` 时必然 401。先复核 `/auth/check?app=` 再决定是否清 token（见 §8.3）；`@eadaf/ai-base` 会按令牌自述的 `application_id` 自动补 `?app=` |
-| 401 **无效的第三方应用认证** | `?app=` 指向的应用不可用于 SSO：不存在 / 非 `ACTIVE` / `sso_enabled=false` / 没生成统一密钥。常见误用是把「AI 归属应用」（如控制台的内置应用 EADAF）塞进了 `?app=`，以及把「AI 归属应用」和「签发该 JWT 的应用」混为一谈 |
+| **一发后端请求就掉登录** | 401 语义混淆：旧版「应用密钥签发」的用户令牌已不再被接受（401 `TOKEN_INVALID`），需重新登录或迁移 §13；缺 `?app=` 不再导致平台签名令牌 401。先复核 `/auth/check` 再决定是否清 token（见 §8 第 3 条） |
+| 401 **无效的第三方应用认证**（`APP_CONTEXT_INVALID`） | `?app=` 指向的应用不可用于 SSO：不存在 / 非 `ACTIVE` / `sso_enabled=false`；或 `?app=` 与令牌自述的 `application_id` 不一致。常见误用是把「AI 归属应用」（如控制台的内置应用 EADAF）塞进了 `?app=`，以及把「AI 归属应用」和「签发该 JWT 的应用」混为一谈 |
 | 回调 400「缺少 token」 | `redirect_mode` / 参数名与 BFF 不一致（EADAF 下发的是 `access_token`） |
-| check 总是 401 | 验签密钥不一致；未带 `app={application_id}` 调 EADAF check；登录未走 SSO（未传 `application_id`）导致密钥不匹配 |
+| check 总是 401 | 旧的应用密钥签发用户令牌不再被接受；业务侧仍用应用密钥本地验签；未登录 / 令牌已过期。用 `/auth/check` 或 §13 PKCE 重试 |
+| 403 **请先修改初始密码**（`PASSWORD_CHANGE_REQUIRED`） | 账号处于 `must_change_password=true`（初始 admin / 管理员刚重置密码）。先完成改密，改密前只放行改密、登出、刷新、check 等接口（§6.7） |
 | DataAPI 403、登录却正常 | 应用 Token / 域授权问题，与 SSO 用户 JWT 无关 |
 | URL 超长、偶发丢参 | `user_info` 未裁剪；改用 POST 模式或 BFF 会话存 token |
 | POST 回调前端收不到 | POST 必须由 BFF 接；纯前端页面无法可靠读 body |
@@ -314,7 +344,7 @@ Content-Type: application/json
 }
 ```
 
-提供且应用已启用 SSO 时：用应用统一密钥签发 `token` / `refresh_token`，并可能在 `data.sso` 中带回配置摘要。
+提供且应用已启用 SSO 时：由**平台密钥**签发 `token` / `refresh_token`，令牌里带 `application_id` 声明；`data.sso.sso_config` 只回传跳转所需字段（`protocol` / `redirect_mode` / `redirect_uri` / `client_id` / `issuer` / `frontend_url` 等），**不返回** `client_secret` / `app_secret` / `salt`。
 
 ### 11.3 校验用户 JWT
 
@@ -322,6 +352,8 @@ Content-Type: application/json
 GET {eadaf}/api/v1/auth/check?app={application_id}
 Authorization: Bearer {user_jwt}
 ```
+
+`?app=` 只做应用上下文校验：带了就必须与令牌自述的 `application_id` 一致，不带不影响用户令牌自身的验签。
 
 ### 11.4 拉取公开 SSO 跳转信息
 
@@ -389,26 +421,34 @@ sequenceDiagram
 
 ---
 
-## 13. 新接入（推荐）：授权码 + PKCE
+## 13. 新接入（唯一推荐）：授权码 + PKCE
 
-> **Phase 2 起新增的接入方式，也是后续唯一推荐的方式。** §2–§12 描述的老流程
-> （`/auth/login?app=` 把令牌放进 URL / POST body、用应用密钥签用户 JWT）进入**弃用窗口**：
-> 保留 2 个版本，之后停用。老应用无需立刻改造，但新应用请走本节。
+> **§2–§12 描述的老流程已停用**：用**应用密钥**签发用户 JWT、业务侧用应用密钥本地验签的路径不再签发也不再接受（旧令牌 401 `TOKEN_INVALID`）。新接入一律走本节，存量应用必须迁移。
+> `/auth/login?app=` 兼容入口现在签发的是**平台密钥**用户令牌，只能靠 `/auth/check` 在线校验、不能本地验签，建议尽快迁到本节。
+
+**业务应用获取用户身份的推荐方式**
+
+| 场景 | 推荐方式 |
+|------|----------|
+| 浏览器里登录业务应用（BFF 形态） | **本节授权码 + PKCE**：浏览器只拿 `code`，BFF 换票并用 JWKS 公钥本地验签，令牌只落服务端 |
+| 业务 BFF 已有用户令牌，只想确认「这人是谁 / 会话是否有效」 | 调 `GET {eadaf}/api/v1/auth/check` 在线校验（§6.2）；不要用应用密钥本地验签 |
+| 服务端调 EADAF DataAPI / 内置 API（与用户身份无关） | `POST /api/v1/applications/token` 换**应用 Token**（§11.5、[外部应用接入指南](./external-app-integration-guide.md)） |
+| Electron / 纯前端直连 | 同样走授权码 + PKCE（BFF 或主进程承载换票与验签），不要把应用密钥打进客户端 |
 
 ### 13.1 和老的相比，好在哪
 
-| 维度 | 老流程 | 授权码 + PKCE |
-|------|--------|----------------|
+| 维度 | 老流程（已停用） | 授权码 + PKCE |
+|------|------------------|----------------|
 | 令牌是否进浏览器地址栏 | 是（`?access_token=...` / 表单） | **否**，浏览器只拿一次性 `code` |
-| 令牌签名密钥 | 应用统一密钥（分发到每个应用） | **平台私钥 RS256**，应用用 JWKS 公钥验签 |
-| 验签是否需要 `?app=` | 需要（漏带就 401） | **不需要**（`iss`/`aud`/`azp`/`sid` 都在令牌里） |
+| 令牌签名密钥 | 应用统一密钥（已停用，平台不再使用 / 接受） | **平台私钥 RS256**，应用用 JWKS 公钥验签 |
+| 验签是否需要 `?app=` | 需要共享应用密钥（已不可行） | **不需要**（`iss`/`aud`/`azp`/`sid` 都在令牌里） |
 | 刷新令牌存放 | 浏览器 localStorage | **只落 BFF**（服务端会话） |
 | CSRF / 重放防护 | `state` 仅透传 | `state` + PKCE(S256) + 一次性 code（120s） |
 
 ### 13.2 准备（管理台）
 
-1. 三方应用 → 该应用 → **SSO**：启用 SSO，`redirect_uri` 填 **BFF 的回调**（如 `http://localhost:4100/auth/callback`）；
-2. **密钥管理**：生成应用统一密钥（= OAuth `client_secret`，只放 BFF）。
+1. 应用接入 → 该应用 → **SSO**：启用 SSO，`redirect_uri` 填 **BFF 的回调**（如 `http://localhost:4100/auth/callback`）；
+2. **密钥管理**：生成应用统一密钥（= OAuth `client_secret`，只放 BFF；生成 / 轮换仅超级管理员可操作）。
 
 ### 13.3 端点
 
@@ -501,10 +541,11 @@ async function verifyEadafToken(token, { eadafBaseUrl, applicationId }) {
 | 换票 401 `invalid_client` | `client_secret` 不对（注意用「密钥管理」里生成的那把） |
 | 授权页提示"授权码存储不可用" | 平台 Redis 不可用（授权码必须一次性，宁可不发） |
 | 本地验签总失败 | 忘了限定 `algorithms: ['RS256']`、`iss` 与实际访问地址不一致（可用 `SSO_ISSUER` 固定）、容器重建换了密钥（生产用 `SSO_JWT_PRIVATE_KEY` 固定） |
+| 用应用密钥验 `/auth/login` 下发的用户令牌失败 | 老流程用户令牌已是**平台密钥 HS256** 签名，应用密钥本地验签**已不可行**；改调 `/api/v1/auth/check` 在线校验，或迁移到本节 PKCE（JWKS RS256） |
 
 ---
 
-## 14. 单点登出（SLO）与弃用时间表
+## 14. 单点登出（SLO）与老流程迁移
 
 ### 14.1 RP-Initiated Logout（应用发起，推荐）
 
@@ -549,33 +590,26 @@ logout_token=<RS256 签名的 JWT>
 
 > 实测效果：在 EADAF 侧撤销会话后，应用 BFF **无需轮询**即清掉会话，`/auth/me` 立刻 401。
 
-### 14.3 老流程弃用时间表
+### 14.3 老流程（应用密钥签发用户 JWT）已停用
 
-老流程 = `GET {eadaf_frontend}/auth/login?app=` + 用**应用密钥**签发的用户 JWT（§2–§12）。
-新接入一律走 §13 的授权码 + PKCE。
+**已停用**的是「用应用密钥签发 / 验签用户 JWT」这条路径。现状：`/auth/login`（带 `application_id`）、`/auth/refresh`、`/auth/sso/exchange` 签发的用户 JWT 统一由**平台密钥 HS256** 签发；`auth` 中间件只接受平台密钥签发的令牌。由此：
 
-| 阶段 | 状态 | 老流程 | 新流程 |
-|------|------|--------|--------|
-| 当前（开发版） | 双栈 | 可用（会返回弃用响应头） | 可用，推荐 |
-| 下一个大版本 | 弃用期 | 可用，文档标注弃用，新接入必须走新流程 | 唯一推荐 |
-| 再下一个大版本 | 停用 | **停用**（`?app=` 不再作为验签依据） | — |
+- 用应用密钥（`app_secret` / `sso_config.client_secret` / 旧 `salt`）签发的用户 JWT **不再签发、也不再被接受**，调用任何受保护接口都会 401 `TOKEN_INVALID`；
+- 业务 BFF 用应用密钥 `jwt.verify` 用户 JWT 的写法**已不可行**，必须二选一：
+  1. 迁移到 §13 授权码 + PKCE（平台 RS256，业务侧用 JWKS 公钥本地验签）—— 推荐；
+  2. 改为调 `GET /api/v1/auth/check` 做在线校验（不本地验签）；
+- `?app=` 仍可用，但只做应用上下文校验（§6.3），不再承担验签密钥选择；
+- 旧版本为观测存量而返回的 `Deprecation` / `Warning` / `Link` 响应头已随老路径移除，**不要**再依赖响应头判断迁移进度。
 
-**怎么观测还有多少存量调用**：只有"应用密钥签发的用户 JWT"会带上这些响应头——
+**迁移步骤**：
 
-```http
-Deprecation: true
-Warning: 299 - "EADAF SSO: legacy flow (?app= + app-secret-signed user JWT) is deprecated; ..."
-Link: <.../docs/sso-integration-guide.md>; rel="deprecation"
-```
-
-后端同时会打限流 warn 日志（默认 1 分钟一条，含 `application_id`），可以用来盘出还需要迁移的应用。
-
-**迁移步骤**：按 §13 接授权码 + PKCE；BFF 可直接对照
-[`app_example/server/index.mjs`](../app_example/server/index.mjs)（示例应用已按 BFF 形态改造）
-或 [`docs/sso-bff-template`](./sso-bff-template/README.md)。
+1. 在管理台确认该应用已启用 SSO、`redirect_uri` = BFF 回调（§2、§13.2）；
+2. 按 §13 实现授权码 + PKCE，BFF 用 `/.well-known/jwks.json` 公钥验签并校验 `iss` / `aud` / `exp`；
+3. 删除 BFF 里「用应用密钥验用户 JWT」的代码路径；应用密钥只保留「换应用 Token」与「OAuth `client_secret`」两个用途；
+4. 可对照 [`app_example/server/index.mjs`](../app_example/server/index.mjs)（示例应用已按 BFF 形态改造）或 [`docs/sso-bff-template`](./sso-bff-template/README.md)。
 
 ---
 
-> **文档版本**：2026-08-09  
+> **文档版本**：2026-12-06
 > **适用**：当前 EADAF 开发版  
 > **相关**：AI 调用约定见 [`docs/eadaf-api-skill/SKILL.md`](./eadaf-api-skill/SKILL.md)

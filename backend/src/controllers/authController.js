@@ -2,7 +2,7 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { Op } = require('sequelize');
 const config = require('../config');
-const { resolveSsoSigningSecret, hasSsoSigningSecret } = require('../utils/ssoSecret');
+const { hasSsoSigningSecret } = require('../utils/ssoSecret');
 const { resolveSsoRedirectUri, requestHostInfo, isPlatformDevMode, isAllowedPostLogoutRedirect } = require('../utils/ssoRedirectUri');
 const ssoSession = require('../utils/ssoSession');
 const authTokenSettings = require('../services/system/authTokenSettings');
@@ -236,11 +236,10 @@ class AuthController {
 
       logger.debug('User logged in successfully', { username, isDevMode });
 
-      // 如果提供了 application_id，获取应用的 SSO 配置
-      let jwtSecret = config.api.security.jwtSecret;
+      // 如果提供了 application_id，获取应用的 SSO 配置。
+      // 令牌一律用平台密钥签名（2026-12 起停止用应用密钥签用户 JWT）：
+      // application_id 只作为声明写入，供业务应用识别来源与刷新时保持归属。
       let application = null;
-      // 用应用密钥签发时把 application_id 写进令牌：验签端据此选密钥，
-      // 请求就不必再依赖 URL 上的 ?app=（漏带会 401，业务应用表现为「一调后端就掉登录」）
       let tokenAppId = null;
       
       if (application_id) {
@@ -252,13 +251,9 @@ class AuthController {
           }
         });
 
-        if (application) {
-          const signingSecret = resolveSsoSigningSecret(application);
-          if (signingSecret) {
-            jwtSecret = signingSecret;
-            tokenAppId = application.application_id;
-            logger.debug('Using SSO app secret as JWT secret', { application_id });
-          }
+        if (application && hasSsoSigningSecret(application)) {
+          tokenAppId = application.application_id;
+          logger.debug('Using platform secret for SSO user JWT', { application_id });
         }
       }
 
@@ -281,12 +276,12 @@ class AuthController {
           ...(tokenAppId ? { application_id: tokenAppId } : {}),
           ...(sid ? { sid } : {}),
         },
-        jwtSecret,
+        config.api.security.jwtSecret,
         { expiresIn: authTokenSettings.resolveLoginAccessExpiresIn() }
       );
 
-      // 从业务应用登录时，token 是应用密钥签发的，不能写入管理台会话位。
-      // 同一 sid 再签一份平台令牌，打开管理台才是已登录。
+      // 同一 sid 再签一份平台令牌，保证从业务应用登录后打开管理台也是已登录。
+      // 主令牌本身现已由平台密钥签名，这两个字段保留用于兼容既有前端/接入方。
       let platformToken = null;
       let platformRefreshToken = null;
       if (tokenAppId) {
@@ -372,11 +367,18 @@ class AuthController {
           application_name: application.name,
           application_code: application.code,
           sso_config: {
-            ...application.sso_config,
-            // 显式回传本次登录是否要求人类验证，登录页据此决定弹不弹滑块
-            login_verify_enabled: loginVerifyRequired,
+            // 只回传登录页/跳转需要的非敏感字段；应用统一密钥绝不进登录响应
+            protocol: application.sso_config.protocol,
             redirect_mode: redirectMode,
             redirect_uri: resolvedRedirectUri,
+            redirect_uri_use_system_host: !!application.sso_config.redirect_uri_use_system_host,
+            client_id: application.sso_config.client_id,
+            base_url: application.sso_config.base_url,
+            issuer: application.sso_config.issuer,
+            frontend_url: application.sso_config.frontend_url,
+            login_page: application.sso_config.login_page,
+            // 显式回传本次登录是否要求人类验证，登录页据此决定弹不弹滑块
+            login_verify_enabled: loginVerifyRequired,
           }
         };
 
@@ -469,11 +471,10 @@ class AuthController {
         return;
       }
 
-      let jwtSecret = config.api.security.jwtSecret;
       let tokenAppId = null;
 
       if (refreshAppId) {
-        // 验证application_id并获取SSO签名密钥
+        // application_id 只用于令牌声明与刷新归属；不再用应用密钥签名
         const application = await Application.findOne({
           where: {
             application_id: refreshAppId,
@@ -492,9 +493,8 @@ class AuthController {
           return;
         }
 
-        jwtSecret = resolveSsoSigningSecret(application);
         tokenAppId = application.application_id;
-        logger.debug('Using SSO app secret for token refresh', { application_id: refreshAppId });
+        logger.debug('Using platform secret for SSO token refresh', { application_id: refreshAppId });
       }
 
       // 轮换 + 重放检测统一在 services/sso/refreshRotation 里（与 /oauth/token 共用一份实现）
@@ -517,8 +517,7 @@ class AuthController {
 
       const { user, sid: sessionId, newRefreshToken } = rotation;
 
-      // 老流程用**应用密钥/HMAC** 签访问令牌（老应用本地验签的兼容窗口）；
-      // 新流程（/oauth/token）用平台私钥 RS256 签，应用侧走 JWKS。
+      // 访问令牌统一由平台密钥签名；OAuth Phase 2 的 /oauth/token 仍走 RS256 + JWKS。
       const token = jwt.sign(
         {
           user_id: user.user_id,
@@ -526,7 +525,7 @@ class AuthController {
           ...(tokenAppId ? { application_id: tokenAppId } : {}),
           ...(sessionId ? { sid: sessionId } : {}),
         },
-        jwtSecret,
+        config.api.security.jwtSecret,
         { expiresIn: authTokenSettings.resolveLoginAccessExpiresIn() }
       );
 
@@ -970,13 +969,6 @@ class AuthController {
         ctx.body = { code: 400, message: '应用不存在或未启用 SSO', data: null };
         return;
       }
-      const signingSecret = resolveSsoSigningSecret(application);
-      if (!signingSecret) {
-        ctx.status = 400;
-        ctx.body = { code: 400, message: '应用未配置 SSO 签名密钥', data: null };
-        return;
-      }
-
       const user = await User.findByPk(sessionUser.user_id, {
         attributes: ['user_id', 'username', 'status', 'must_change_password'],
       });
@@ -993,6 +985,7 @@ class AuthController {
         platform: false,
         req: ctx,
       });
+      // 统一平台密钥签名，token 里保留 application_id 供业务应用识别来源
       const token = jwt.sign(
         {
           user_id: user.user_id,
@@ -1000,7 +993,7 @@ class AuthController {
           application_id: application.application_id,
           ...(sid ? { sid } : {}),
         },
-        signingSecret,
+        config.api.security.jwtSecret,
         { expiresIn: authTokenSettings.resolveLoginAccessExpiresIn() },
       );
       const refreshToken = ssoSession.newRefreshToken();

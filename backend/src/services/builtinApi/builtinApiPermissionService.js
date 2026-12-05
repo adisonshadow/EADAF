@@ -6,13 +6,14 @@ const { loadInheritedRolesForUser, isDepartmentUsableById } = require('../roleBi
 /** 系统内置应用 code：该应用为 EADAF 本系统，拥有全部内置 API 访问权，不受授权范围限制 */
 const SYSTEM_APPLICATION_CODE = 'EADAF';
 const SUPER_ADMIN_ROLE_CODE = 'SUPER_ADMIN';
+const DUTY_VALUES = new Set(['system_admin', 'security_admin', 'auditor']);
 
 let matchersCache = null;
 let restrictionCache = null;
 let restrictionCacheAt = 0;
 const RESTRICTION_TTL_MS = 30 * 1000;
 
-/** user_id → { roleIds, roleCodes, departmentId, cachedAt } */
+/** user_id → { roleIds, roleCodes, departmentId, threeMemberRole, cachedAt } */
 const userAuthCache = new Map();
 const USER_AUTH_CACHE_TTL_MS = 60 * 1000;
 
@@ -21,7 +22,14 @@ function normalizeAccessRestriction(input) {
     return null;
   }
   if (input.mode === 'none') {
-    return { mode: 'none', roleIds: [], departmentIds: [] };
+    return { mode: 'none', roleIds: [], departmentIds: [], duties: [] };
+  }
+  if (input.mode === 'duty') {
+    const duties = Array.isArray(input.duties)
+      ? [...new Set(input.duties.map(String).filter((d) => DUTY_VALUES.has(d)))]
+      : [];
+    if (!duties.length) return null;
+    return { mode: 'duty', roleIds: [], departmentIds: [], duties };
   }
   const mode = input.mode === 'role' || input.mode === 'department' ? input.mode : null;
   if (!mode) return null;
@@ -31,7 +39,7 @@ function normalizeAccessRestriction(input) {
     : [];
   if (mode === 'role' && !roleIds.length) return null;
   if (mode === 'department' && !departmentIds.length) return null;
-  return { mode, roleIds, departmentIds };
+  return { mode, roleIds, departmentIds, duties: [] };
 }
 
 function buildMatchers() {
@@ -116,10 +124,16 @@ async function resolveUserAuthFromDb(userId) {
   }
 
   const user = await User.findByPk(userId, {
-    attributes: ['user_id', 'department_id'],
+    attributes: ['user_id', 'department_id', 'three_member_role'],
   });
   if (!user) {
-    const empty = { roleIds: [], roleCodes: [], departmentId: null, cachedAt: now };
+    const empty = {
+      roleIds: [],
+      roleCodes: [],
+      departmentId: null,
+      threeMemberRole: null,
+      cachedAt: now,
+    };
     userAuthCache.set(key, empty);
     return empty;
   }
@@ -142,29 +156,26 @@ async function resolveUserAuthFromDb(userId) {
     roleIds,
     roleCodes,
     departmentId: user.department_id ? String(user.department_id) : null,
+    threeMemberRole: user.three_member_role || null,
     cachedAt: now,
   };
   userAuthCache.set(key, resolved);
   return resolved;
 }
 
+/**
+ * 角色/组织/职责一律以数据库为准，不信任令牌自带的 roleIds/roleCodes/departmentId
+ * —— 否则任何能签出用户 JWT 的路径（历史 SSO 应用密钥、固定 JWT_SECRET）都能自带 SUPER_ADMIN。
+ */
 async function enrichUserAuthContext(authContext) {
   if (!authContext?.userId) return authContext;
-
-  const hasRoleIds = Array.isArray(authContext.roleIds) && authContext.roleIds.length > 0;
-  const hasDept = Boolean(authContext.departmentId);
-  const hasRoleCodes = Array.isArray(authContext.roleCodes) && authContext.roleCodes.length > 0;
-
-  let fromDb = null;
-  if (!(hasRoleIds && hasDept && hasRoleCodes)) {
-    fromDb = await resolveUserAuthFromDb(authContext.userId);
-  }
-
+  const fromDb = await resolveUserAuthFromDb(authContext.userId);
   return {
     ...authContext,
-    roleIds: hasRoleIds ? authContext.roleIds : (fromDb?.roleIds || []),
-    roleCodes: hasRoleCodes ? authContext.roleCodes : (fromDb?.roleCodes || []),
-    departmentId: hasDept ? authContext.departmentId : (fromDb?.departmentId || null),
+    roleIds: fromDb.roleIds || [],
+    roleCodes: fromDb.roleCodes || [],
+    departmentId: fromDb.departmentId || null,
+    threeMemberRole: fromDb.threeMemberRole || null,
   };
 }
 
@@ -173,6 +184,9 @@ async function enrichUserAuthContext(authContext) {
  *
  * 每次都实时解析，不吃 userAuthCache：临时组过期要让权限立刻失效，
  * 不能等缓存过期。组织停用/过期时 loadInheritedRolesForUser 返回空数组。
+ *
+ * 注意：继承角色只用于 role/department 限制匹配，**不能**用来获得 SUPER_ADMIN
+ * 短路（超管判定只认用户直接绑定的角色，见 assertBuiltinApiAccess）。
  */
 async function withInheritedDepartmentRoles(authContext) {
   if (!authContext?.departmentId) return authContext;
@@ -190,6 +204,13 @@ async function withInheritedDepartmentRoles(authContext) {
 
 /**
  * 鉴权：根据调用主体（应用令牌 / 用户令牌）与命中的内置 API 条目判断是否放行。
+ *
+ * 用户令牌的规则（2026-12 起）：
+ * - 未配置 accessRestriction → **拒绝**（默认拒绝，避免新接口漏配即公开）；
+ * - `mode:none` → 显式放行；
+ * - `mode:role` / `mode:department` → 按用户直接角色 + 组织继承角色匹配；
+ * - `mode:duty` → 仅三员启用时按职责（system_admin/security_admin/auditor）放行；
+ * - SUPER_ADMIN 短路只认「直接绑定」的角色，不认组织继承，防止部门绑超管绕过。
  */
 async function assertBuiltinApiAccess(ctx, matched) {
   if (!matched) return;
@@ -207,21 +228,38 @@ async function assertBuiltinApiAccess(ctx, matched) {
   }
 
   const restriction = matched.accessRestriction;
-  if (!restriction || restriction.mode === 'none') {
-    return;
-  }
-
   let authContext = extractUserAuthContext(ctx);
   if (!authContext || authContext.kind !== 'user') {
     throw Object.assign(new Error('无权访问该内置 API'), { status: 403 });
   }
 
+  // 角色/组织/职责以数据库为准；令牌里自带的声明一律不采信
   authContext = await enrichUserAuthContext(authContext);
-  authContext = await withInheritedDepartmentRoles(authContext);
 
   if ((authContext.roleCodes || []).includes(SUPER_ADMIN_ROLE_CODE)) {
     return;
   }
+
+  if (!restriction) {
+    throw Object.assign(new Error('无权访问该内置 API：未配置访问限制（默认拒绝）'), { status: 403 });
+  }
+  if (restriction.mode === 'none') {
+    return;
+  }
+
+  if (restriction.mode === 'duty') {
+    const { isThreeMemberEnabled } = require('../system/threeMember');
+    if (!(await isThreeMemberEnabled())) {
+      throw Object.assign(new Error('无权访问该内置 API：三员模式未启用'), { status: 403 });
+    }
+    const duty = authContext.threeMemberRole || null;
+    if (!duty || !restriction.duties.includes(duty)) {
+      throw Object.assign(new Error('无权访问该内置 API：三员职责不满足'), { status: 403 });
+    }
+    return;
+  }
+
+  authContext = await withInheritedDepartmentRoles(authContext);
 
   if (restriction.mode === 'role') {
     const userRoleIds = (authContext.roleIds || []).map(String);

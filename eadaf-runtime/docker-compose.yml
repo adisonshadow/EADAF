@@ -31,8 +31,10 @@ services:
       NODE_ENV: production
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       REDIS_HOST: redis
       REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       API_HOST: "0.0.0.0"
       API_PORT: "9526"
       LOG_FILE: /data/logs/app.log
@@ -68,7 +70,7 @@ services:
     container_name: EADAF-postgres
     restart: unless-stopped
     ports:
-      - "${POSTGRES_HOST_PORT:-35432}:5432"
+      - "${POSTGRES_HOST_BIND:-0.0.0.0}:${POSTGRES_HOST_PORT:-35432}:5432"
     environment:
       POSTGRES_DB: ${POSTGRES_DATABASE:-eadaf_db}
       POSTGRES_USER: ${POSTGRES_USER:-my_name}
@@ -86,12 +88,29 @@ services:
     container_name: EADAF-redis
     restart: unless-stopped
     ports:
-      - "${REDIS_HOST_PORT:-36379}:6379"
-    command: redis-server --appendonly yes
+      - "${REDIS_HOST_BIND:-0.0.0.0}:${REDIS_HOST_PORT:-36379}:6379"
+    # 有 REDIS_PASSWORD 时启用 requirepass（首次安装生成）；没有则维持无密码，兼容旧部署。
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command:
+      - sh
+      - -c
+      - |
+        if [ -n "$$REDIS_PASSWORD" ]; then
+          exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"
+        fi
+        exec redis-server --appendonly yes
     volumes:
       - EADAF_redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test:
+        - CMD-SHELL
+        - |
+          if [ -n "$$REDIS_PASSWORD" ]; then
+            redis-cli --no-auth-warning -a "$$REDIS_PASSWORD" ping | grep -q PONG
+          else
+            redis-cli ping | grep -q PONG
+          fi
       interval: 5s
       timeout: 5s
       retries: 10
@@ -101,7 +120,7 @@ services:
     container_name: EADAF-mysql
     restart: always
     ports:
-      - "${MYSQL_HOST_PORT:-13306}:3306"
+      - "${MYSQL_HOST_BIND:-0.0.0.0}:${MYSQL_HOST_PORT:-13306}:3306"
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-Root@123456}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-bizdata}
@@ -122,7 +141,7 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-eadaf}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-eadaf-minio-secret}
     ports:
-      - "${MINIO_HOST_PORT:-9000}:9000"
+      - "${MINIO_HOST_BIND:-0.0.0.0}:${MINIO_HOST_PORT:-9000}:9000"
     volumes:
       - eadaf_minio_data:/data
     healthcheck:

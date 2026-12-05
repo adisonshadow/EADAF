@@ -10,6 +10,8 @@ PLATFORM_FILE="$ROOT/.deploy-platform"
 STATIC_ROOT="$ROOT/docker-static"
 INSTALL_LOG="$ROOT/logs/install-$(date +%Y%m%d-%H%M%S).log"
 mkdir -p "$ROOT/logs"
+# 3 = 启动时的原始 stdout（终端）。初始管理员口令只写这里，不进入 tee 日志。
+exec 3>&1
 exec > >(tee -a "$INSTALL_LOG") 2>&1
 on_install_fail() {
   local code=$?
@@ -197,10 +199,13 @@ REDIS_PORT_DEFAULT=36379
 MINIO_PORT_DEFAULT=9000
 MYSQL_PORT_DEFAULT=13306
 
+ENV_CREATED_NOW=0
+
 ensure_env_file() {
   if [[ ! -f "$ROOT/.env" ]]; then
     [[ -f "$ROOT/env.template" ]] || die "缺少 .env 与 env.template"
     cp "$ROOT/env.template" "$ROOT/.env"
+    ENV_CREATED_NOW=1
     echo "已从 env.template 生成 .env"
   fi
 }
@@ -216,6 +221,120 @@ upsert_env() {
   else
     printf '%s=%s\n' "$key" "$value" >>"$file"
   fi
+}
+
+# 生成 n 字节随机值的 hex 表示（2n 个字符）。openssl 不可用时退回 /dev/urandom。
+random_hex() {
+  local bytes="$1" out=""
+  if command -v openssl >/dev/null 2>&1; then
+    out="$(openssl rand -hex "$bytes" 2>/dev/null || true)"
+    if [[ -n "$out" ]]; then
+      printf '%s\n' "$out"
+      return 0
+    fi
+  fi
+  od -An -tx1 -N"$bytes" /dev/urandom 2>/dev/null | tr -d ' \n'
+}
+
+# 读取 .env 单键的值（不存在时返回空，不因 grep 无匹配触发 set -e）。
+env_file_get() {
+  local key="$1" value=""
+  value="$(grep -E "^${key}=" "$ROOT/.env" 2>/dev/null | tail -n1 | cut -d= -f2- || true)"
+  printf '%s\n' "$value"
+}
+
+# 值为空或明确占位才需要生成。allow_legacy=1 时连旧模板的默认值也视为占位
+# （仅在本次新建 .env 时使用；已有部署的 .env 一律不覆盖）。
+secret_needs_fill() {
+  local value="$1" allow_legacy="${2:-0}"
+  case "$value" in
+    ''|CHANGE_ME|CHANGE_ME_*|change-me|change-me-*|CHANGEME) return 0 ;;
+  esac
+  if [[ "$allow_legacy" == "1" ]]; then
+    case "$value" in
+      123456|Root@123456|eadaf|eadaf-minio-secret|my-jwt-secret-key)
+        return 0
+        ;;
+      0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef)
+        return 0
+        ;;
+    esac
+  fi
+  return 1
+}
+
+# 首次安装生成随机密钥/口令；已有非空值绝不覆盖（升级安全）。
+# 只改 .env，不打印任何口令值。
+ensure_random_secrets() {
+  ensure_env_file
+  load_dotenv
+  local legacy="${ENV_CREATED_NOW:-0}"
+  local pg_generated=0 key value new_value updated=0
+  local -a keys=(JWT_SECRET ENCRYPTION_KEY POSTGRES_PASSWORD REDIS_PASSWORD MINIO_ROOT_PASSWORD)
+  if [[ "${USE_MYSQL:-0}" == "1" ]]; then
+    keys+=(MYSQL_ROOT_PASSWORD)
+  fi
+
+  echo ""
+  echo "检查 .env 中的密钥/口令 ..."
+  for key in "${keys[@]}"; do
+    value="$(env_file_get "$key")"
+    if secret_needs_fill "$value" "$legacy"; then
+      case "$key" in
+        JWT_SECRET|ENCRYPTION_KEY) new_value="$(random_hex 32)" ;;
+        *) new_value="$(random_hex 24)" ;;
+      esac
+      [[ -n "$new_value" ]] || die "无法生成随机值（缺少 openssl / od）。请手工设置 .env 中的 ${key}"
+      upsert_env "$key" "$new_value"
+      updated=$((updated + 1))
+      if [[ "$key" == "POSTGRES_PASSWORD" ]]; then
+        pg_generated=1
+      fi
+      echo "[OK] 已生成随机值: ${key}"
+    fi
+  done
+
+  # MinIO 访问凭据跟随 root 凭据（API 缺省读取 MINIO_ROOT_*；这里同步只是让 .env 保持自洽）。
+  if secret_needs_fill "$(env_file_get MINIO_ACCESS_KEY)" 0; then
+    local minio_user
+    minio_user="$(env_file_get MINIO_ROOT_USER)"
+    upsert_env MINIO_ACCESS_KEY "${minio_user:-eadaf}"
+    updated=$((updated + 1))
+  fi
+  if secret_needs_fill "$(env_file_get MINIO_SECRET_KEY)" 0; then
+    upsert_env MINIO_SECRET_KEY "$(env_file_get MINIO_ROOT_PASSWORD)"
+    updated=$((updated + 1))
+  fi
+
+  # 平台库口令刚生成时，内置的「本地 PostgreSQL（应用库）」连接口令必须一起改，
+  # 否则 API 启动后 fix-db-connection 仍用旧口令连库。
+  if [[ "$pg_generated" == "1" ]]; then
+    local biz_host biz_pass
+    biz_host="$(env_file_get BIZDATA_CONN_HOST)"
+    biz_pass="$(env_file_get BIZDATA_CONN_PASSWORD)"
+    if [[ -n "$biz_pass" ]]; then
+      case "$biz_host" in
+        ''|postgres|localhost|127.0.0.1)
+          upsert_env BIZDATA_CONN_PASSWORD "$(env_file_get POSTGRES_PASSWORD)"
+          updated=$((updated + 1))
+          echo "[OK] 已同步 BIZDATA_CONN_PASSWORD（本地 PostgreSQL）"
+          ;;
+      esac
+    fi
+  fi
+
+  if [[ "$updated" -gt 0 ]]; then
+    chmod 600 "$ROOT/.env" 2>/dev/null || true
+    echo "[OK] 已生成 ${updated} 项随机密钥/口令并写入 .env（权限 600）。"
+    echo "     升级已有部署时不会重新生成，避免破坏已有会话、加密数据与数据库。"
+  else
+    echo "[OK] .env 已有密钥/口令，本次未重新生成（升级安全）。"
+  fi
+}
+
+# 16 位（8 字节 hex）随机初始口令：只用 0-9a-f，避免 shell 转义问题。
+generate_admin_password() {
+  random_hex 8
 }
 
 keep_packed_ports() {
@@ -513,6 +632,84 @@ run_auto() {
   run_up
 }
 
+# 初始管理员口令只在终端显示一次：绕过 tee 日志，写到 /dev/tty（不可用时用启动时保存的 fd 3）。
+# 两个通道都不可用时宁可不显示，也不把口令写进安装日志。
+print_admin_password_once() {
+  local pass="$1" line fd=""
+  local -a lines=(
+    ""
+    "============================================================"
+    "  EADAF 初始管理员账号: admin"
+    "  初始密码: ${pass}"
+    "  该口令只显示这一次，不会写入 .env 或安装日志；首次登录后必须修改。"
+    "============================================================"
+    ""
+  )
+  if { : >/dev/tty; } 2>/dev/null; then
+    fd=/dev/tty
+  elif { : >&3; } 2>/dev/null; then
+    fd=3
+  fi
+  if [[ -n "$fd" ]]; then
+    local shown=0
+    if [[ "$fd" == "/dev/tty" ]]; then
+      if { for line in "${lines[@]}"; do printf '%s\n' "$line"; done; } >/dev/tty 2>/dev/null; then
+        shown=1
+      fi
+    elif { for line in "${lines[@]}"; do printf '%s\n' "$line"; done; } >&3 2>/dev/null; then
+      shown=1
+    fi
+    if [[ "$shown" == "1" ]]; then
+      echo "[OK] 初始管理员口令已生成，仅在上方终端显示一次（未写入 .env / 日志）。"
+      return 0
+    fi
+  fi
+  echo "[WARN] 初始管理员口令已设置，但当前没有可用终端显示它。"
+  echo "[WARN] 请手工重新设置一个口令（仅 admin 仍为初始状态时生效）："
+  echo "       docker compose exec -T eadaf-api node scripts/set-initial-admin-password.js '<随机口令>'"
+  echo "[WARN] 首次登录后必须修改密码。"
+}
+
+# 在平台健康检查通过后调用：设置 admin 的随机初始口令并要求首登改密。
+# 容器内脚本只在 admin 仍是种子默认哈希时生效，重复执行/升级会自行跳过。
+initialize_initial_admin_password() {
+  local admin_pass="" result="" rc=0
+  if [[ "${DEPLOY_RUNTIME:-compose}" == "k8s" ]]; then
+    echo "[WARN] K8s 运行方式：请手工设置初始管理员口令，例如："
+    echo "       kubectl -n ${K8S_NAMESPACE:-eadaf} exec deploy/eadaf-api -- node scripts/set-initial-admin-password.js '<随机口令>'"
+    echo "       首次登录后必须修改密码。"
+    return 0
+  fi
+  admin_pass="$(generate_admin_password)"
+  if [[ -z "$admin_pass" ]]; then
+    echo "[WARN] 无法生成初始管理员口令，已跳过。可手工执行："
+    echo "       docker compose exec -T eadaf-api node scripts/set-initial-admin-password.js '<随机口令>'"
+    return 0
+  fi
+  if ! command -v docker >/dev/null 2>&1; then
+    echo "[WARN] 未找到 docker，跳过初始管理员口令设置。"
+    return 0
+  fi
+  if ! docker compose version >/dev/null 2>&1 && ! command -v docker-compose >/dev/null 2>&1; then
+    echo "[WARN] 未找到 docker compose，跳过初始管理员口令设置。"
+    return 0
+  fi
+  init_compose
+  if result="$(compose exec -T eadaf-api node scripts/set-initial-admin-password.js "$admin_pass" 2>&1)"; then
+    printf '%s\n' "$result"
+    if grep -q '\[set-initial-admin-password\] OK' <<<"$result"; then
+      print_admin_password_once "$admin_pass"
+    else
+      echo "[OK] admin 密码此前已初始化过，本次未修改。"
+    fi
+  else
+    rc=$?
+    printf '%s\n' "$result"
+    echo "[WARN] 设置初始管理员口令失败（退出码 ${rc}），不影响平台启动。可手工执行："
+    echo "       docker compose exec -T eadaf-api node scripts/set-initial-admin-password.js '<随机口令>'"
+  fi
+}
+
 run_status() {
   chmod +x "$ROOT/status.sh" 2>/dev/null || true
   bash "$ROOT/status.sh"
@@ -583,9 +780,17 @@ if [[ -z "$ACTION" ]]; then
 fi
 
 case "$ACTION" in
-  auto) run_auto ;;
+  auto)
+    ensure_random_secrets
+    run_auto
+    initialize_initial_admin_password
+    ;;
   install-docker) run_install_docker ;;
-  up) run_up ;;
+  up)
+    ensure_random_secrets
+    run_up
+    initialize_initial_admin_password
+    ;;
   status) run_status ;;
   exit) echo "已退出"; exit 0 ;;
   *) die "未知 --action: $ACTION（auto|install-docker|up|status）" ;;

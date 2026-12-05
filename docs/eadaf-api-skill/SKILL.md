@@ -18,9 +18,9 @@ description: >-
 | 概念 | 说明 |
 |------|------|
 | **应用（Application）** | 平台登记的外部系统，有 `application_id`（UUID）与 `app_secret`（64 位十六进制） |
-| **应用 Token** | 用 `application_id` + `app_secret` 换取的 JWT（默认 24h），`type=application`，代表"应用"而非用户 |
-| **开发者密钥** | 开发/测试环境专用：管理员在设置里生成一次，直接当 Bearer 使用，拥有全部内置 API 权限；**不是**应用 Token，也不要下发浏览器 |
-| **用户令牌** | 终端用户登录后签发的 JWT，代表"某个人"；与**应用 Token 不能互相替代** |
+| **应用 Token** | 用 `application_id` + `app_secret` 换取的 JWT（默认 24h），`type=application`，代表"应用"而非用户；**平台密钥签发** |
+| **开发者密钥** | 开发/测试环境专用：管理员在「系统运维 → 开发者密钥」生成一次，直接当 Bearer 使用，拥有全部平台接口权限；**不是**应用 Token，也不要下发浏览器 |
+| **用户令牌** | 终端用户登录后签发的 JWT，代表"某个人"，**由平台密钥签发**（老流程）或平台 RS256 私钥签发（OAuth 授权码流程）；与应用 Token 不能互相替代 |
 | **业务数据 API** | 已发布的实体 REST 服务，`/api/v1/data/{routePath}` |
 | **内置 API** | 平台能力 API（用户、部门、文件、bizdata 建模等），按 permission code 逐条授权给应用 |
 | **公开发现接口** | 免登录：api-catalog / apis.json / api-skill.md，`{key}` = 应用 code 或 application_id |
@@ -52,21 +52,26 @@ Content-Type: application/json
 3. 验签：`GET {base_url}/.well-known/jwks.json`（RS256 公钥）、`GET {base_url}/.well-known/openid-configuration`。令牌自带 `iss`/`sub`/`aud`/`azp`/`sid`，**不需要** `?app=`。
 4. 访问令牌只留在 BFF，不下发浏览器；`code` 一次性，失败不要复用。
 
-**老流程（仍可用，已标记弃用，后续版本停用）**：`/auth/login?app=` + 应用密钥签发用户 JWT；响应头带 `Deprecation` / `Warning`。
+**老流程（已停用）**：`/auth/login?app=` 曾用**应用密钥**签发用户 JWT。该路径已不再签发、也不再被接受：
+
+- 应用密钥（`client_secret` / `app_secret` / 旧 `salt`）签发的用户 JWT 调任何受保护接口都会 `401 TOKEN_INVALID`；
+- `/auth/login?app=` 兼容入口即使仍能完成登录，下发的也是**平台密钥 HS256** 用户令牌，业务侧**不能**再用应用密钥本地验签；
+- 存量接入必须迁移到上面的授权码 + PKCE（平台 RS256 + JWKS），或改为调 `GET {base_url}/api/v1/auth/check` 在线校验。
+
+老流程其余约定（仅迁移期参考）：
 
 - `redirect_uri` 必须是**业务 BFF 回调**，不要填前端页面。
 - `redirect_mode`：`POST_REDIRECT`（平台默认，表单 POST）或 `HEADER_REDIRECT`（302 + query）。
 - EADAF → BFF 字段：`access_token`、`refresh_token`、`token_type`、`expires_in`、`user_info`（JSON 字符串）；不下发 `app_secret`。
 - BFF → 前端建议用 `token`，兼容 `access_token`。二次跳转必须匹配前端路由模式：HashRouter 用 `{frontend}/#/auth/callback?token=...`，BrowserRouter 用 `{frontend}/auth/callback?token=...`（用错模式取不到 token）。
-- 验签密钥 = 应用统一密钥 `client_secret`（= `app_secret`）；旧 `salt` 仅为兼容，无需单独"签名盐"。
-- 老流程调受保护接口时 `?app={application_id}` 建议带上（新流程不需要）。
-- 登录入口 `{frontend}/auth/login?app={application_id}`。
-- 校验用户：`GET {base_url}/api/v1/auth/check` + `Bearer <user_jwt>`，`data` 含 `user_id`/`username`/`role_ids`/`role_codes`/`department_id`。
+- **应用密钥只用于**应用 Token 换取（§2.1）与 OAuth `client_secret` 客户端认证，**不再用于用户 JWT 的签名 / 验签**；旧 `salt` 同理。
+- 登录入口 `{frontend}/auth/login?app={application_id}`；`?app=` 仅做应用上下文校验，且必须与令牌自述的 `application_id` 一致（不一致 `401 APP_CONTEXT_INVALID`），新流程不需要。
+- 校验用户：`GET {base_url}/api/v1/auth/check` + `Bearer <user_jwt>`，`data` 含 `user_id`/`username`/`role_ids`/`role_codes`/`department_id`；`?app=` 非必需，带上则需与令牌 `application_id` 一致。
 - 公开只读信息：`GET {base_url}/api/v1/applications-sso/{application_id}`（含 `redirect_uri`、`redirect_mode`、`protocol`，不含密钥）。
 
 ### 2.4 开发者密钥（仅开发 / 测试环境）
 
-开发服务器上，管理员可以打开 **设置 → 开发者密钥**，创建形如
+开发服务器上，管理员可以打开 **系统运维 → 开发者密钥**，创建形如
 `eadaf_dev_<12位识别段>_<64位随机串>` 的密钥。明文只在创建时显示一次；之后直接当 Bearer 用，不需要再换应用 Token：
 
 ```http
@@ -74,7 +79,7 @@ GET {base_url}/api/v1/applications
 Authorization: Bearer eadaf_dev_xxxxxxxxxxxx_xxxxxxxx...
 ```
 
-- **权限**：拥有全部内置 API 权限（应用管理、bizdata 建模 / 物化、API 服务、文件存储、系统设置等），不受内置 API 的角色 / 组织限制。
+- **权限**：拥有全部平台接口权限（应用管理、bizdata 建模 / 物化、API 服务、文件存储、系统设置等），不受平台接口的角色 / 组织 / 三员职责限制。
 - **身份**：代表"开发工具 / AI Agent"，不是终端用户，也不是业务应用。审计日志会记为 `DEVELOPER_SECRET`。
 - **失效**：管理员关闭总开关、禁用或删除该密钥后立即返回 `401`，错误码为 `DEVELOPER_SECRET_DISABLED` / `DEVELOPER_SECRET_INVALID`。
 - **生产禁用**：生产系统应保持关闭。密钥只放服务端环境变量或密钥管理（如 `EADAF_DEVELOPER_SECRET`），不要进前端、Git、日志、URL 或公开聊天记录。
@@ -193,6 +198,13 @@ POST / 测试页传对象：`{"limit":20,"skip":0,"filter":{"status":"open"}}`�
 
 须在应用"可访问内置 API"里授权对应 permission code（如 `user:account:list`、`organization:department:tree`），逐条生效、不支持通配。命中授权即放行，**不受角色/组织限制**；未授权 `403`。完整清单与参数看 `api-catalog.builtinApis[]`。
 
+**用户令牌**调内置 API 的规则（管理台 / 业务 BFF 代用户调用）：
+
+- **未配置 `access_restriction` 的接口默认 `403`**（默认拒绝，避免漏配即公开）；
+- 访问限制支持 `mode: none`（显式放行）/ `role` / `department` / `duty`（三员职责：`system_admin` / `security_admin` / `auditor`，仅三员模式启用时生效）；
+- 用户角色 / 组织 / 三员职责一律**以数据库为准**，不采信令牌自带声明；`SUPER_ADMIN` 短路只认直接绑定角色，不认组织继承；
+- 管理面种子按三员职责分配（用户 / 组织 / 角色 / 权限 / 系统设置 / 备份 / 日志 / 审批），其余管理面（应用管理、内置 API 配置、AI Provider、存储桶、自动化钩子等）仅 `SUPER_ADMIN`；业务 / 运行时接口显式放行。
+
 ## 7. 用 bizdata 内置 API 在平台外交付
 
 管理员把 `bizdata:*` 等具体 code 逐条勾给应用后，外部后端 / AI 不必打开控制台即可完成建模 → 物化 → Mock → 编排 API 服务。未授权 code 一律 `403`。
@@ -294,7 +306,7 @@ POST {base_url}/api/v1/admin/api-services
 | 下载 / 预览 | GET | `/api/v1/storage/objects/{objectId}/download`、`/preview` | 公开桶可匿名，其余按桶策略 |
 | 图片裁剪 | GET | `/api/v1/storage/objects/{objectId}/crop?w=&h=&fit=` | 见下 |
 
-- 鉴权用**应用 Token**（采集接口只认它）。存储/采集只认平台密钥签发的令牌，用应用密钥签发的 SSO 用户 JWT 或 OAuth 访问令牌会 `401`。业务表只存返回的 **objectId（UUID）**，不要把文件二进制塞进数据 API。
+- 鉴权用**应用 Token**（采集接口只认它）。采集接口对用户令牌 / OAuth 令牌一律 `401`；存储接口接受**平台密钥签发**的用户令牌与应用 Token，但不接受**应用密钥签发的用户 JWT（已停用）**或 OAuth（RS256）访问令牌。业务表只存返回的 **objectId（UUID）**，不要把文件二进制塞进数据 API。
 - `Upload-Metadata` 必填 `bucketCode`；`filename` 缺省为 `file`，建议显式传；可选 `contentType`、`md5`、`applicationId`。
 - 通道选择：普通文件走 multipart，但受"按类别"上限约束（默认图片 5MB / 文档 50MB / 视频 500MB，平台可调）；超限或要断点续传走 tus（tus 也能传小文件）。
 - 最后一次 PATCH 后轮询 `/result`：`uploading` / `pending_finalize` / `finalizing` 继续等（`202`）；`completed` / `duplicate` 取 `data.object`；`failed` / `expired` 失败。同 Bucket 内 MD5 相同自动去重，不重复落盘。
@@ -303,6 +315,8 @@ POST {base_url}/api/v1/admin/api-services
 ## 9. 调用检查清单
 
 - [ ] 调数据 API / 内置 API 用**应用 Token**；用户登录场景用 SSO 用户令牌，两者不混用
+- [ ] 用户令牌由**平台密钥**签发（老流程）或平台 RS256 私钥签发（OAuth）；应用密钥只用于换应用 Token / OAuth `client_secret`，**不能**验用户 JWT
+- [ ] 用户令牌调内置 API 时留意「未配置访问限制默认 403」；应用 Token 仍只看 `builtin_api_scope`
 - [ ] 开发期若用**开发者密钥**：确认只在开发/测试系统开启，任务完成禁用或删除；业务运行时仍用应用 Token
 - [ ] 路径 = `/api/v1/data/{code 冒号换斜杠}`，方法/后缀按 §3.2，不臆造 operation
 - [ ] 过滤用 `filter`（或顶层字段），知道顶层优先；分页只用 `limit` + `skip`
@@ -346,7 +360,7 @@ POST {base_url}/api/v1/admin/api-services
 
 外部集成方不需要这些；保留是为了改这份 Skill 时能定位事实来源。
 
-- `docs/sso-integration-guide.md`：SSO 唯一权威长文（老流程细节 + 第 13 节授权码/PKCE 全流程），公开仓库内可读。
+- `docs/sso-integration-guide.md`：SSO 唯一权威长文（老流程已停用说明 + 第 13 节授权码/PKCE 全流程 + 强制首登改密），公开仓库内可读。
 - `docs/external-app-integration-guide.md`：应用 API 接入长文（更详细，更新频率低于代码）。
 - `backend/src/services/apiService/operationCatalog.js`、`operationParameterSchemas.js`：operation 目录与参数/响应的单一定义处；改语义先改这里，再同步 §3.2。
 - 开发期把改动增量同步到测试机（`pnpm sync:*`）、以及 SSH 主机 / 密钥 / 部署目录记在哪：见 `AGENTS.md`「开发期同步到测试服务器」与 `.eadaf-sync.env`（已 gitignore）。这些**不是** API 契约，不要写进上面的正文。

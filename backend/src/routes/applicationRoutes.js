@@ -1,6 +1,7 @@
 const Router = require('koa-router');
 const ApplicationController = require('../controllers/applicationController');
 const auth = require('../middlewares/auth');
+const requireSuperAdmin = require('../middlewares/requireSuperAdmin');
 const { operationAudit } = require('../middlewares/operationAudit');
 const router = new Router({
   prefix: '/api/v1/applications'
@@ -119,6 +120,7 @@ const applicationResourceId = (ctx) => ctx.params.id;
 router.post(
   '/',
   auth,
+  requireSuperAdmin,
   operationAudit({
     domain: 'application',
     operationType: 'CREATE',
@@ -372,6 +374,7 @@ router.get('/:id', auth, ApplicationController.getById);
 router.put(
   '/:id',
   auth,
+  requireSuperAdmin,
   operationAudit({
     domain: 'application',
     operationType: 'UPDATE',
@@ -413,6 +416,7 @@ router.put(
 router.get(
   '/:id/delete-preview',
   auth,
+  requireSuperAdmin,
   ApplicationController.deletePreview,
 );
 
@@ -494,6 +498,7 @@ router.get(
 router.delete(
   '/:id',
   auth,
+  requireSuperAdmin,
   operationAudit({
     domain: 'application',
     operationType: 'DELETE',
@@ -571,6 +576,7 @@ router.delete(
 router.post(
   '/:id/generate-secret',
   auth,
+  requireSuperAdmin,
   operationAudit({
     domain: 'application',
     operationType: 'UPDATE',
@@ -664,6 +670,7 @@ router.get('/:id/top-level-skill', auth, ApplicationController.getTopLevelSkill)
 router.put(
   '/:id/top-level-skill',
   auth,
+  requireSuperAdmin,
   operationAudit({
     domain: 'application',
     operationType: 'UPDATE',

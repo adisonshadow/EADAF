@@ -45,6 +45,18 @@ class SystemController {
   static async updateFeatures(ctx) {
     try {
       const body = ctx.request.body || {};
+      // 三员开关与三员身份指派属于安全基线，仅超管（或开发者密钥）可改，
+      // 避免安全保密管理员把自己同时指派成系统管理员绕过职责分离。
+      if (
+        (body.threeMemberEnabled !== undefined || body.threeMemberAssignments !== undefined)
+        && !ctx.state.developerSecret
+        && !(await developerSecretService.isSuperAdminUser(ctx.state.user?.user_id))
+      ) {
+        throw Object.assign(
+          new Error('只有超级管理员可以修改三员开关或三员身份指派'),
+          { status: 403 },
+        );
+      }
       // 开发者密钥是提权入口：只有超管 / 三员系统管理员 / 开发者密钥本身能开关
       if (body.developerSecretEnabled !== undefined
         && !(await developerSecretService.isDeveloperSecretAdmin(ctx))) {

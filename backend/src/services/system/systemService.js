@@ -13,6 +13,7 @@ const {
 } = require('./logRotationSettings');
 const fileStorageSettings = require('../storage/fileStorageSettings');
 const authTokenSettings = require('./authTokenSettings');
+const { isPlatformDevMode } = require('../../utils/ssoRedirectUri');
 
 const execFileAsync = promisify(execFile);
 
@@ -46,6 +47,8 @@ async function readStoredFeatures() {
 /** 归一化已知字段，避免把历史/导入数据里的未知键透出去 */
 function formatStoredFeatures(value = {}) {
   return {
+    /** 导航位置：top（顶部，默认）/ side（左侧）。非法值一律回落 top */
+    navLayout: value.navLayout === 'side' ? 'side' : 'top',
     metadataEnabled: Boolean(value.metadataEnabled),
     apiServiceAllowWriteOperations: Boolean(value.apiServiceAllowWriteOperations),
     apiServiceTestAutoRollback: value.apiServiceTestAutoRollback !== false,
@@ -133,6 +136,10 @@ async function getSystemFeatures() {
   authTokenSettings.applyAuthTokenSettings(stored);
   return {
     version: readPlatformVersion(),
+    /** 是否 DEV 模式（决定菜单里是否出现「平台打包 / 应用打包」） */
+    devMode: isPlatformDevMode(),
+    /** 导航位置（顶部 / 左侧），设置页可改，全站生效 */
+    navLayout: stored.navLayout,
     metadataEnabled: stored.metadataEnabled,
     apiServiceAllowWriteOperations: stored.apiServiceAllowWriteOperations,
     apiServiceTestAutoRollback: stored.apiServiceTestAutoRollback,
@@ -216,6 +223,13 @@ async function updateSystemFeatures(payload, options = {}) {
   const next = { ...stored };
 
   if (payload.metadataEnabled !== undefined) next.metadataEnabled = Boolean(payload.metadataEnabled);
+  if (payload.navLayout !== undefined) {
+    const navLayout = String(payload.navLayout || '').trim().toLowerCase();
+    if (!['top', 'side'].includes(navLayout)) {
+      throw Object.assign(new Error('navLayout 只支持 top / side'), { status: 400 });
+    }
+    next.navLayout = navLayout;
+  }
   if (payload.apiServiceAllowWriteOperations !== undefined) {
     next.apiServiceAllowWriteOperations = Boolean(payload.apiServiceAllowWriteOperations);
   }
