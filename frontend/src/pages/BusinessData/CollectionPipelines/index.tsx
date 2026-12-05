@@ -210,7 +210,7 @@ const CollectionPipelineListPage: React.FC = () => {
                   domainPrefix ? (
                     <span>当前域：<Tag>{domainPrefix}</Tag></span>
                   ) : (
-                    '全部采集管道'
+                    '采集管道'
                   )
                 }
                 actionRef={actionRef}

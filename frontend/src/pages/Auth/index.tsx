@@ -584,10 +584,11 @@ const LoginPage: React.FC = () => {
         try {
           history.replace(decodeURIComponent(redirect));
         } catch {
-          history.replace('/member_org');
+          // 落到 `/`，由 landing 解析推荐落地页（不再写死成员管理）
+          history.replace('/');
         }
       } else {
-        history.replace('/member_org');
+        history.replace('/');
       }
     } catch (error) {
       // 同一层原因：SSO 请求失败也不能去清管理台会话（那正是"EADAF 掉登录"的现象）
@@ -640,27 +641,32 @@ const LoginPage: React.FC = () => {
         // SSO 响应里的应用信息先写入，后续 handleLoginSuccess 再 check + 跳转
         if (msg.data?.sso && appId) {
           const ssoInfo = msg.data.sso;
+          const prevSsoConfig = applicationInfo?.sso_config;
           setApplicationInfo({
             application_id: ssoInfo.application_id,
             name: ssoInfo.application_name,
             sso_enabled: true,
             sso_config: {
-              redirect_uri: ssoInfo.sso_config?.redirect_uri,
-              protocol: ssoInfo.sso_config?.protocol,
+              // 登录响应只带非敏感字段；保留 getSsoInfo 已拿到的 currentTimestamp/secret 等，
+              // 否则回调校验会因字段被覆盖而失败。
+              ...(prevSsoConfig || {}),
+              redirect_uri: ssoInfo.sso_config?.redirect_uri ?? prevSsoConfig?.redirect_uri,
+              protocol: ssoInfo.sso_config?.protocol ?? prevSsoConfig?.protocol,
               currentTimestamp:
                 ssoInfo.sso_config?.currentTimestamp != null
                   ? String(ssoInfo.sso_config.currentTimestamp)
-                  : undefined,
-              secret: ssoInfo.sso_config?.secret,
-              redirect_mode: ssoInfo.sso_config?.redirect_mode,
-              salt: ssoInfo.sso_config?.salt,
-              base_url: ssoInfo.sso_config?.base_url,
-              client_id: ssoInfo.sso_config?.client_id,
-              client_secret: ssoInfo.sso_config?.client_secret,
-              issuer: ssoInfo.sso_config?.issuer,
-              frontend_url: ssoInfo.sso_config?.frontend_url,
-              login_page: ssoInfo.sso_config?.login_page || applicationInfo?.sso_config?.login_page,
-              login_verify_enabled: ssoInfo.sso_config?.login_verify_enabled,
+                  : prevSsoConfig?.currentTimestamp,
+              secret: ssoInfo.sso_config?.secret ?? prevSsoConfig?.secret,
+              redirect_mode: ssoInfo.sso_config?.redirect_mode ?? prevSsoConfig?.redirect_mode,
+              salt: ssoInfo.sso_config?.salt ?? prevSsoConfig?.salt,
+              base_url: ssoInfo.sso_config?.base_url ?? prevSsoConfig?.base_url,
+              client_id: ssoInfo.sso_config?.client_id ?? prevSsoConfig?.client_id,
+              client_secret: ssoInfo.sso_config?.client_secret ?? prevSsoConfig?.client_secret,
+              issuer: ssoInfo.sso_config?.issuer ?? prevSsoConfig?.issuer,
+              frontend_url: ssoInfo.sso_config?.frontend_url ?? prevSsoConfig?.frontend_url,
+              login_page: ssoInfo.sso_config?.login_page || prevSsoConfig?.login_page,
+              login_verify_enabled:
+                ssoInfo.sso_config?.login_verify_enabled ?? prevSsoConfig?.login_verify_enabled,
             },
           });
         }

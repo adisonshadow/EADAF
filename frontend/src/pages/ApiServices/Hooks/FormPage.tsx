@@ -138,12 +138,12 @@ const HookFormPage: React.FC<{ mode: 'create' | 'edit' }> = ({ mode }) => {
     if (!isEdit || !id) return;
     getAutomationHook(id).then((res) => {
       if (!isApiSuccess(res)) {
-        message.error(getApiErrorMessage(res, '钩子加载失败'));
+        message.error(getApiErrorMessage(res, '事件钩子加载失败'));
         return;
       }
       const hook = getApiData<API.Hook>(res);
       if (!hook) {
-        message.error('钩子加载失败');
+        message.error('事件钩子加载失败');
         return;
       }
       const cfg = hook.actionConfig || {};
@@ -189,7 +189,7 @@ const HookFormPage: React.FC<{ mode: 'create' | 'edit' }> = ({ mode }) => {
   useAISurface({
     id: isEdit ? `apiservice.hook.edit:${id}` : 'apiservice.hook.create',
     domain: 'apiservice',
-    label: isEdit ? '编辑钩子' : '创建钩子',
+    label: isEdit ? '编辑事件钩子' : '创建事件钩子',
     read: () => ({ form: form.getFieldsValue(), catalog, apiServices: apiServices.slice(0, 50) }),
     applyMutation: (m) => {
       if (String(m.type) === 'hook.draft') {
@@ -260,7 +260,7 @@ const HookFormPage: React.FC<{ mode: 'create' | 'edit' }> = ({ mode }) => {
   const handleAiGenerate = () => {
     const values = form.getFieldsValue();
     const requirement = [
-      values.name && `钩子名称：${values.name}`,
+      values.name && `事件钩子名称：${values.name}`,
       values.eventType && `事件：${values.eventType}`,
       values.entityCodes?.length && `限定实体：${values.entityCodes.join(', ')}`,
       values.url && `外呼地址：${values.url}`,
@@ -271,8 +271,8 @@ const HookFormPage: React.FC<{ mode: 'create' | 'edit' }> = ({ mode }) => {
       .join('；');
     addReference({
       type: 'hook',
-      label: '钩子配置',
-      content: values.name || '新钩子',
+      label: '事件钩子配置',
+      content: values.name || '新事件钩子',
       unique: true,
     });
     sendMockUserMessage(buildHookGeneratePrompt({ requirement, hookId: id }));
@@ -343,7 +343,7 @@ const HookFormPage: React.FC<{ mode: 'create' | 'edit' }> = ({ mode }) => {
 
   const handleTest = async () => {
     if (!id) {
-      message.warning('请先保存钩子再测试');
+      message.warning('请先保存事件钩子再测试');
       return;
     }
     let mock: object | undefined;
@@ -390,7 +390,7 @@ const HookFormPage: React.FC<{ mode: 'create' | 'edit' }> = ({ mode }) => {
     <FixHeaderPage
       title={
         <PageContainerTitleWithBack
-          title={isEdit ? '编辑钩子' : '新建钩子'}
+          title={isEdit ? '编辑事件钩子' : '新建事件钩子'}
           backTo="/api_services/hooks"
         />
       }
@@ -690,7 +690,7 @@ const HookFormPage: React.FC<{ mode: 'create' | 'edit' }> = ({ mode }) => {
                 </Form.Item>
               </Col>
               <Col span={6}>
-                <Form.Item name="concurrency" label="单钩子并发上限" initialValue={3}>
+                <Form.Item name="concurrency" label="单事件钩子并发上限" initialValue={3}>
                   <InputNumber min={1} max={10} style={{ width: '100%' }} />
                 </Form.Item>
               </Col>
@@ -711,7 +711,7 @@ const HookFormPage: React.FC<{ mode: 'create' | 'edit' }> = ({ mode }) => {
           <h3 className="hook-form__section-title">测试</h3>
           <Card>
             {!id ? (
-              <Alert type="warning" showIcon message="请先保存钩子（草稿即可），再回到此处试跑" />
+              <Alert type="warning" showIcon message="请先保存事件钩子（草稿即可），再回到此处试跑" />
             ) : (
               <>
                 <Form.Item label="Mock 事件负载（JSON，与所选事件的 payload 结构对应）">

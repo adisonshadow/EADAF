@@ -43,7 +43,7 @@ export const UPGRADE_DATA_HINT =
   '升级包只有程序和表结构，不含用户、组织、权限、应用、Skill/Tool。要更新这些数据，请用「应用部署 → EADAF数据导出/导入」或「应用数据导出/导入」。';
 
 export const DEV_MODE_HINT =
-  '发布平台 / 发布应用 只在 DEV 模式（后端 NODE_ENV=development，即 pnpm dev / pm2dev 起的开发栈）下可用。';
+  '平台打包 / 应用打包 只在 DEV 模式（后端 NODE_ENV=development，即 pnpm dev / pm2dev 起的开发栈）下可用。';
 
 const KIND_LABEL: Record<string, string> = {
   install: '安装包',

@@ -66,6 +66,7 @@ const OperationLogsPage: React.FC = () => {
         headerTitle="操作日志"
         actionRef={actionRef}
         rowKey="logId"
+        defaultPageSize={20}
         search={search}
         scroll={{ x: 'max-content' }}
         columns={[

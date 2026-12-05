@@ -32,8 +32,8 @@ import {
 export type MemberPageMode = 'create' | 'edit';
 
 const PAGE_TITLE: Record<MemberPageMode, string> = {
-  create: '新建成员',
-  edit: '编辑成员',
+  create: '新建用户',
+  edit: '编辑用户',
 };
 
 const LIST_PATH = '/member_org/member';
@@ -139,7 +139,7 @@ const MemberFormPage: React.FC<MemberFormPageProps> = ({ mode }) => {
     try {
       const response = await getUsersUserId({ user_id: id });
       if (response.code !== 200 || !response.data) {
-        message.error('获取成员详情失败');
+        message.error('获取用户详情失败');
         navigateToList(LIST_PATH, { replace: true });
         return;
       }
@@ -153,7 +153,7 @@ const MemberFormPage: React.FC<MemberFormPageProps> = ({ mode }) => {
       setDetailData(processedData);
       applyDetailToForm(processedData);
     } catch {
-      message.error('获取成员详情失败');
+      message.error('获取用户详情失败');
       navigateToList(LIST_PATH, { replace: true });
     } finally {
       setLoading(false);
@@ -343,7 +343,7 @@ const MemberFormPage: React.FC<MemberFormPageProps> = ({ mode }) => {
     if (!id) return;
     modal.confirm({
       title: '确认删除',
-      content: '确定要删除该成员吗？',
+      content: '确定要删除该用户吗？',
       onOk: async () => {
         try {
           setDeleteLoading(true);

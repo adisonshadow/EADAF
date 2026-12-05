@@ -164,7 +164,7 @@ const MESSAGE_SCROLL_STYLE: React.CSSProperties = {
   overflowY: 'auto',
 };
 
-/** EADAF数据导出/导入 Tab(与业务应用包分开) */
+/** 平台数据导出/导入 Tab(与业务应用包分开) */
 const PlatformTransferPanel: React.FC = () => {
   const [includeFiles, setIncludeFiles] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -256,7 +256,7 @@ const PlatformTransferPanel: React.FC = () => {
     const strategyDesc =
       STRATEGY_OPTIONS.find((o) => o.value === strategy)?.label || strategy;
     modal.confirm({
-      title: '确认导入 EADAF 平台数据?',
+      title: '确认导入平台数据?',
       content: `将按「${strategyDesc}」策略覆盖或跳过目标实例的平台 Skill、AI 目录、数据标准、系统开关与权限目录。不会写入业务实体或行数据。导入不可自动撤销。`,
       okText: '开始导入',
       okButtonProps: { danger: strategy === 'overwrite' },
@@ -294,7 +294,7 @@ const PlatformTransferPanel: React.FC = () => {
     <Row gutter={[16, 16]}>
       <Col xs={24} lg={12}>
         <Card
-          title="导出 EADAF 平台"
+          title="导出平台数据"
           extra={
             <HeaderNotice
               message="导出文件包含明文密钥"
@@ -342,7 +342,7 @@ const PlatformTransferPanel: React.FC = () => {
 
       <Col xs={24} lg={12}>
         <Card
-          title="导入 EADAF 平台"
+          title="导入平台数据"
           extra={
             <Space size={4}>
               <HeaderNotice
@@ -599,11 +599,11 @@ const PlatformTransferPanel: React.FC = () => {
 };
 
 /**
- * 「应用部署 → EADAF数据导出/导入」页。
+ * 「系统运维 → 平台数据导出/导入」页。
  * 该功能已从「系统设置」迁到这里（设置里不再展示），路由 /app_deployment/platform-data。
  */
 const PlatformDataTransferPage: React.FC = () => (
-  <PageContainer title="EADAF数据导出/导入">
+  <PageContainer title="平台数据导出/导入">
     <PlatformTransferPanel />
   </PageContainer>
 );

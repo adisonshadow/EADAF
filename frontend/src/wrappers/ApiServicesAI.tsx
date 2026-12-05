@@ -39,13 +39,13 @@ export default function ApiServicesAI() {
       ? '采集管道测试助手'
       : isCollectionEdit || isCollectionCreate
         ? '采集管道配置助手'
-        : '采集数据结构化助手'
+        : '采集管道助手'
     : isHooks
       ? isHookCreate || isHookEdit
-        ? '钩子配置助手'
+        ? '事件钩子配置助手'
         : isHookRuns
-          ? '钩子运行排查助手'
-          : '钩子管理助手'
+          ? '事件钩子运行排查助手'
+          : '事件钩子助手'
       : isApiServiceCreate
         ? 'API 服务设计助手'
         : isApiServiceTest
@@ -57,7 +57,7 @@ export default function ApiServicesAI() {
   const collectionRules = [
     AI_CHAT_TOOL_VERIFICATION_RULES,
     '',
-    '你是 EADAF 采集数据结构化助手。列表路径：/api_services/collection-pipelines（不在业务数据菜单）。',
+    '你是 EADAF 采集管道助手。列表路径：/api_services/collection-pipelines（不在数据开发菜单）。',
     '【持久化】collection_pipeline_suggest_scripts 只写编辑页草稿；run_test 读库内脚本。改脚本后必须 collection_pipeline_upsert 再测。',
     '【脚本】parse(raw,ctx) / store(data,ctx)；ctx 仅有 protocolType、pipeline、entity、tableQualified、queryPg。禁止未声明变量（channel/val/idx 等）；禁止 ctx.bizdata。',
     '【成功】upsert 须 verified===true 且 listedOk；创建后 navigate list，并提示用户左侧选对应域（如 fmms）。',
@@ -66,7 +66,7 @@ export default function ApiServicesAI() {
   const hookRules = [
     AI_CHAT_TOOL_VERIFICATION_RULES,
     '',
-    '你是 EADAF 钩子管理助手。列表路径：/api_services/hooks。',
+    '你是 EADAF 事件钩子助手。列表路径：/api_services/hooks。',
     '【事件】创建/修改钩子前必须 hook_list_event_types 获取真实事件目录与 payload 结构，禁止编造事件类型或字段。',
     '【脚本】script 动作签名 handler(event, ctx)；可用 event.payload / ctx.log(...) / db(实体code)；无网络访问。保存前必须 hook_check_script 通过。',
     '【草稿与保存】表单页用 hook_suggest_config 同步草稿由用户确认；仅当用户明确要求时才 hook_create_hook / hook_update_hook 直接保存。',
@@ -86,19 +86,19 @@ export default function ApiServicesAI() {
 
   const welcome = isCollectionPipeline
     ? {
-        title: '采集数据结构化',
+        title: '采集管道',
         description: isCollectionTest
           ? '我可读取测试页样本与脚本，执行 collection_pipeline_run_test 并解读结果。'
-          : '脚本须经 upsert 落库后再测试；suggest_scripts 仅草稿。列表在 API 服务 → 采集数据结构化。',
+          : '脚本须经 upsert 落库后再测试；suggest_scripts 仅草稿。列表在 API 与集成 → 采集管道。',
       }
     : isHooks
       ? {
-          title: isHookCreate || isHookEdit ? '钩子配置' : '钩子管理',
+          title: isHookCreate || isHookEdit ? '事件钩子配置' : '事件钩子',
           description: isHookCreate || isHookEdit
             ? '直接用自然语言描述需求（如"订单金额超 1 万就通知我"），我会查询事件目录并组装完整配置。'
             : isHookRuns
               ? '我可解读运行记录与失败原因，并用原始负载重放验证修复。'
-              : '我可以帮你创建、试跑、启用钩子；说一句"当 XX 发生时做 YY"即可开始。',
+              : '我可以帮你创建、试跑、启用事件钩子；说一句"当 XX 发生时做 YY"即可开始。',
         }
       : {
           title: isApiServiceCreate ? '新建 API 服务' : isApiServiceTest ? 'API 测试' : 'API 服务',

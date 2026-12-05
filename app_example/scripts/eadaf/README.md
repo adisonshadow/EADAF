@@ -49,7 +49,7 @@ EADAF_MYSQL_CMD='docker exec -i mysql-local sh -c '"'"'mysql -uroot -p"$MYSQL_RO
 | 物化表 | `bizdata_mat.ys_member` / `ys_product` / `ys_order` / `ys_order_item` / `ys_complaint` |
 | API 服务 | 每实体 `find` / `findOne` / `findById` / `count`，全部 published |
 
-建完即可在管理台 **业务数据 → 模型设计** 看到 `YS` 域，在 **物化** 看到运行记录，
+建完即可在管理台 **数据开发 → 数据模型** 看到 `YS` 域，在 **物化执行** 看到运行记录，
 在 **API 服务** 看到 5 个服务。
 
 ## 前端调用姿势（重要）

@@ -6,11 +6,11 @@ export const RESOURCE_TYPES: Record<ResourceType, { label: string; actions: Acti
     actions: ['read'],
   },
   BUTTON: {
-    label: '按钮权限',
+    label: '操作权限',
     actions: ['read'],
   },
   API: {
-    label: '内置API权限',
+    label: '平台接口权限',
     actions: ['read', 'create', 'update', 'delete'],
   },
 };

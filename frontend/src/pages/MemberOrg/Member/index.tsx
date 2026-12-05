@@ -74,7 +74,7 @@ const Page: React.FC = () => {
                 onClick={() => {
                   modal.confirm({
                     title: '确认删除',
-                    content: '确定要删除该成员吗？',
+                    content: '确定要删除该用户吗？',
                     onOk: async () => {
                       if (!record.user_id) return;
                       try {
@@ -154,10 +154,10 @@ const Page: React.FC = () => {
         };
       }
 
-      message.error(response.message || '获取成员列表失败');
+      message.error(response.message || '获取用户列表失败');
       return { data: [], success: false, total: 0 };
     } catch {
-      message.error('获取成员列表失败');
+      message.error('获取用户列表失败');
       return { data: [], success: false, total: 0 };
     }
   }, []);
@@ -169,7 +169,7 @@ const Page: React.FC = () => {
           engine="nuqs"
           urlFilterKeys={['username', 'name', 'status']}
           defaultPageSize={PAGE_SIZE}
-          headerTitle="成员列表"
+          headerTitle="用户列表"
           actionRef={actionRef}
           rowKey="user_id"
           scroll={{ x: 'max-content' }}

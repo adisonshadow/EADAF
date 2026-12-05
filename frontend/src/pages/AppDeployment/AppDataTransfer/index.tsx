@@ -1272,7 +1272,7 @@ const AppTransferPanel: React.FC = () => {
 };
 
 /**
- * 「应用部署 → 应用数据导出/导入」页。
+ * 「系统运维 → 应用数据导出/导入」页。
  * 该功能已从「系统设置」迁到这里（设置里不再展示），路由 /app_deployment/app-data。
  */
 const AppDataTransferPage: React.FC = () => (

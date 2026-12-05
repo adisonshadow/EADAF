@@ -29,7 +29,7 @@ export default function BusinessDataDesignAI() {
       headerCaption="模型设计助手"
       systemPromptPrefix="你是 EADAF 业务数据建模助手。默认只完成逻辑建模（枚举/字段/索引/关系/校验）；物化与 API 等下游须用户明确请求或通过下一步按钮触发。建模 SOP、Tool 选用与禁止探路等规则以已加载/按需加载的 Skill（如 bizdata-model-design）及全局执行协议为准，勿依赖本页文案。"
       welcome={{
-        title: '业务数据模型设计',
+        title: '数据模型设计',
         description: '选中实体或点击 @ 添加引用后，快捷提示会随上下文更新。',
       }}
       prompts={[]}

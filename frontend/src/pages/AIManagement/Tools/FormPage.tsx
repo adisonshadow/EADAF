@@ -20,9 +20,9 @@ import { EXECUTION_TYPE_OPTIONS } from '../constants';
 export type ToolPageMode = 'create' | 'view' | 'edit';
 
 const PAGE_TITLE: Record<ToolPageMode, string> = {
-  create: '新建 Tool',
-  view: 'Tool 详情',
-  edit: '编辑 Tool',
+  create: '新建工具',
+  view: '工具详情',
+  edit: '编辑工具',
 };
 
 interface ToolFormPageProps {

@@ -236,7 +236,7 @@ export function buildAIProviderPrompts(refs: ChatReferenceItem[]): AIChatPromptI
     ];
   }
   return [
-    { key: '1', description: '列出当前所有 AI 服务商' },
+    { key: '1', description: '列出当前所有模型服务商' },
     { key: '2', description: '如何接入 DeepSeek / 火山方舟？' },
     { key: '3', description: '服务商停用后模型如何处理？' },
   ];
@@ -310,7 +310,7 @@ export function buildMetricDashboardPrompts(): AIChatPromptItem[] {
   ];
 }
 
-/** 文件浏览器 */
+/** 文件管理 */
 export function buildStorageBrowserPrompts(refs: ChatReferenceItem[]): AIChatPromptItem[] {
   const objects = refsOfType(refs, 'storage-object');
   if (objects.length === 1) {

@@ -69,7 +69,7 @@ interface AppOption {
 }
 
 /**
- * 「应用部署 → 发布应用」：等价 `pnpm pack:app`。
+ * 「系统运维 → 应用打包」：等价 `pnpm pack:app`。
  *
  * 分两步走：① 选应用 + 填项目目录（含 eadaf.app.yaml）并校验，校验通过后按「应用 → 目录」
  * 记进浏览器缓存；② 出现其余打包配置。默认版本取应用仓库 package.json。
@@ -326,7 +326,7 @@ const PublishAppPage: React.FC = () => {
   );
 
   return (
-    <PageContainer title="发布应用">
+    <PageContainer title="应用打包">
       <Row gutter={[16, 16]}>
         <Col xs={24} xl={11}>
           <Card
@@ -342,7 +342,7 @@ const PublishAppPage: React.FC = () => {
                     type="error"
                     showIcon
                     style={{ marginBottom: 16 }}
-                    message="当前不是 DEV 模式，发布应用已停用"
+                    message="当前不是 DEV 模式，应用打包已停用"
                     description={status?.devModeHint || DEV_MODE_HINT}
                   />
                 )}
@@ -679,7 +679,7 @@ const PublishAppPage: React.FC = () => {
         </Col>
         <Col xs={24} xl={13}>
           <PackConsole
-            title="发布应用控制台"
+            title="应用打包控制台"
             doneTitle="应用包打包完成"
             job={stream.job}
             lines={stream.lines}
@@ -695,7 +695,7 @@ const PublishAppPage: React.FC = () => {
             }
           />
           <PackHistory
-            title="发布应用 · 打包历史"
+            title="应用打包 · 打包历史"
             records={history.records}
             onClear={history.clear}
             onRemove={history.remove}

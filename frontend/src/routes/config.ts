@@ -10,39 +10,12 @@ import {
   EXTRA_ROUTE_META,
   type AppRouteMeta,
 } from './routeUi';
-import { menuVisibleForThreeMember, SYSTEM_ADMIN_DATABASE_CONNECTION_PATH } from '@/utils/threeMember';
-
-function pathSegmentCount(path: string) {
-  return path.split('/').filter(Boolean).length;
-}
-
-/** 判断是否为某一级菜单下的可展示子项（支持 materialization/execute 等三级路径） */
-function isMenuChildOf(rootPath: string, item: AppRouteMeta, allItems: AppRouteMeta[]) {
-  if (!item.name || item.hideInMenu) return false;
-  if (!item.path.startsWith(`${rootPath}/`)) return false;
-
-  const rootDepth = pathSegmentCount(rootPath);
-  const itemDepth = pathSegmentCount(item.path);
-  const depthDiff = itemDepth - rootDepth;
-
-  if (depthDiff === 1) return true;
-
-  if (depthDiff === 2) {
-    const parentPath = item.path.split('/').slice(0, -1).join('/');
-    const parentIsMenu = allItems.some(
-      (candidate) => candidate.path === parentPath && candidate.name && !candidate.hideInMenu,
-    );
-    return !parentIsMenu;
-  }
-
-  return false;
-}
+import { EADAF_MENU, type MenuDuty, type MenuFeature, type MenuNode } from './menuTree';
 
 /**
- * 菜单元数据派生：语义清单 + UI 补充表（不再手写全表）。
- * - redirect 条目：默认不进菜单；仅当 UI 表给了 name（分组根）才进 appRouteMeta；
- * - 页面条目：name = ui.name ?? title，合并 ROUTE_UI_BY_PATH[path]；
- * - 末尾拼接手写补充（/account/center 等非目标路由）。
+ * 路由元数据派生：语义清单 + UI 补充表。
+ * 只负责布局（hideMenu / layout / noContentPadding）与页面标题，
+ * 菜单分组/图标/顺序全部由 menuTree.ts 提供。
  */
 export function buildAppRouteMeta(
   entries: AppSemanticEntry[] = EADAF_SEMANTIC_ROUTES,
@@ -52,10 +25,8 @@ export function buildAppRouteMeta(
   for (const entry of entries) {
     const ui = uiByPath[entry.path] ?? {};
     if (isSemanticRedirect(entry)) {
-      // 分组根（如 /member_org、/permissions）：仅当 UI 表给了 name 才进菜单元数据
-      if (ui.name) {
-        meta.push({ path: entry.path, ...ui });
-      }
+      // redirect 只保留路径与布局补充；名称/图标在 menuTree
+      meta.push({ path: entry.path, ...ui });
       continue;
     }
     meta.push({
@@ -67,7 +38,7 @@ export function buildAppRouteMeta(
   return [...meta, ...EXTRA_ROUTE_META];
 }
 
-/** 应用菜单与路由元数据（由语义清单 + UI 补充表派生） */
+/** 应用路由元数据（布局用） */
 export const appRouteMeta: AppRouteMeta[] = buildAppRouteMeta();
 
 interface MenuAccessContext {
@@ -90,18 +61,26 @@ interface MenuPermissionEntry {
   three_member_duty?: string | null;
 }
 
+/** 菜单可见性依赖的功能开关 / 环境（来自 /system/features） */
+export interface MenuFeatures {
+  metadataEnabled?: boolean;
+  threeMemberEnabled?: boolean;
+  devMode?: boolean;
+}
+
 /**
- * 按 access_restriction 判断当前用户是否可访问某菜单根（对应 MENU 权限 code）。
- * - 超级管理员：始终可见
+ * 按 access_restriction 判断当前用户是否可访问某个权限码。
+ * - 超级管理员：始终可见（三员开启时仍走职责过滤）
  * - mode=none / 未配置：可见
  * - mode=role：用户角色命中允许角色
  * - mode=department：用户组织命中允许组织
  */
 function restrictionAllows(
-  permissionCode: string,
+  permissionCode: string | undefined,
   menuPermissions: MenuPermissionEntry[] | undefined,
   ctx: MenuAccessContext | undefined,
 ): boolean {
+  if (!permissionCode) return true;
   if (!menuPermissions || !menuPermissions.length) return true;
   const perm = menuPermissions.find((p) => p.code === permissionCode);
   if (!perm) return true;
@@ -118,74 +97,102 @@ function restrictionAllows(
   return true;
 }
 
-function isMenuAllowed(
-  permissionCode: string,
+function featureEnabled(feature: MenuFeature | undefined, features: MenuFeatures): boolean {
+  if (!feature) return true;
+  if (feature === 'metadataEnabled') return Boolean(features.metadataEnabled);
+  if (feature === 'threeMemberEnabled') return Boolean(features.threeMemberEnabled);
+  if (feature === 'devMode') return Boolean(features.devMode);
+  return true;
+}
+
+/**
+ * 三员职责过滤：三员关闭时不生效；开启后按节点声明的 duty 命中。
+ * duty 缺省继承父节点，根缺省 ["business"]。
+ */
+function dutyAllows(duty: MenuDuty[] | undefined, ctx: MenuAccessContext | undefined): boolean {
+  if (!ctx?.threeMemberEnabled) return true;
+  const allowed = duty ?? ['business'];
+  const role = (ctx.threeMemberRole || 'business') as MenuDuty;
+  return allowed.includes(role);
+}
+
+function nodeAllowed(
+  code: string | undefined,
+  duty: MenuDuty[] | undefined,
   menuPermissions: MenuPermissionEntry[] | undefined,
   ctx: MenuAccessContext | undefined,
 ): boolean {
-  if (!ctx?.threeMemberEnabled) {
-    if (ctx?.isSuperAdmin) return true;
-    return restrictionAllows(permissionCode, menuPermissions, ctx);
-  }
-  if (!restrictionAllows(permissionCode, menuPermissions, ctx)) return false;
-  const perm = menuPermissions?.find((item) => item.code === permissionCode);
-  return menuVisibleForThreeMember(permissionCode, ctx.threeMemberRole, perm?.three_member_duty);
+  // 与旧行为一致：三员关闭时超级管理员直接跳过访问限制；三员开启时限制照常检查
+  const skipRestriction = !ctx?.threeMemberEnabled && Boolean(ctx?.isSuperAdmin);
+  if (!skipRestriction && !restrictionAllows(code, menuPermissions, ctx)) return false;
+  return dutyAllows(duty, ctx);
 }
 
+function buildMenuLevel(
+  nodes: MenuNode[],
+  features: MenuFeatures,
+  menuPermissions: MenuPermissionEntry[] | undefined,
+  ctx: MenuAccessContext | undefined,
+  inherited: { code?: string; duty?: MenuDuty[] },
+): MenuDataItem[] {
+  const items: MenuDataItem[] = [];
+  for (const node of nodes) {
+    if (!featureEnabled(node.requiresFeature, features)) continue;
+
+    const code = node.menuCode ?? inherited.code;
+    const duty = node.duty ?? inherited.duty;
+
+    if (node.children?.length) {
+      // 分组只做两件事：功能开关 + 权限码整组限制；是否可见由子项决定
+      // （分组的 duty 不参与判断，否则「业务」默认值会把管理员子项一起挡掉）
+      const skipRestriction = !ctx?.threeMemberEnabled && Boolean(ctx?.isSuperAdmin);
+      if (!skipRestriction && !restrictionAllows(code, menuPermissions, ctx)) continue;
+
+      const children = buildMenuLevel(node.children, features, menuPermissions, ctx, { code, duty });
+      if (!children.length) continue;
+      items.push({ key: node.key, name: node.label, icon: node.icon, children });
+      continue;
+    }
+
+    if (!node.path) continue;
+    if (!nodeAllowed(code, duty, menuPermissions, ctx)) continue;
+    items.push({ key: node.key, name: node.label, icon: node.icon, path: node.path });
+  }
+  return items;
+}
+
+/**
+ * 菜单树派生：消费 menuTree.ts，按功能开关 / 访问限制 / 三员职责过滤。
+ * 分组没有任何可见子项时整组隐藏。
+ */
 export function buildMenuData(
-  features?: API.SystemFeatures,
+  features?: MenuFeatures,
   menuPermissions?: MenuPermissionEntry[],
   accessCtx?: MenuAccessContext,
 ): MenuDataItem[] {
-  const visibleRoutes = appRouteMeta.filter((item) => {
-    if (!item.requiresFeature) return true;
-    if (item.requiresFeature === 'metadataEnabled') return Boolean(features?.metadataEnabled);
-    if (item.requiresFeature === 'threeMemberEnabled') return Boolean(features?.threeMemberEnabled);
-    return true;
-  });
+  return buildMenuLevel(EADAF_MENU, features ?? {}, menuPermissions, accessCtx, {});
+}
 
-  // 菜单根 path（如 /member_org）→ MENU 权限 code（member_org:manage）
-  const rootToPermissionCode = (rootPath: string) => {
-    const seg = rootPath.replace(/^\//, '');
-    return `${seg}:manage`;
+/** 从 initialState 组装菜单访问上下文（AppLayout 与默认落点共用） */
+export function buildMenuAccessContext(
+  currentUser:
+    | {
+        role_ids?: string[];
+        role_codes?: string[];
+        department_id?: string | null;
+        three_member_role?: string | null;
+      }
+    | undefined,
+  features: MenuFeatures | undefined,
+): MenuAccessContext {
+  return {
+    roleIds: currentUser?.role_ids,
+    roleCodes: currentUser?.role_codes,
+    departmentId: currentUser?.department_id,
+    isSuperAdmin: currentUser?.role_codes?.includes('SUPER_ADMIN'),
+    threeMemberEnabled: Boolean(features?.threeMemberEnabled),
+    threeMemberRole: currentUser?.three_member_role || null,
   };
-
-  const roots = visibleRoutes.filter(
-    (item) =>
-      item.path.split('/').filter(Boolean).length === 1 &&
-      item.name &&
-      !item.hideInMenu,
-  );
-
-  return roots
-    .filter((root) => isMenuAllowed(rootToPermissionCode(root.path), menuPermissions, accessCtx))
-    .map((root) => {
-      const prefix = root.path;
-      const systemAdminDatabaseOnly =
-        Boolean(accessCtx?.threeMemberEnabled) &&
-        accessCtx?.threeMemberRole === 'system_admin' &&
-        prefix === '/business_data';
-      const children = visibleRoutes
-        .filter((item) => isMenuChildOf(prefix, item, visibleRoutes))
-        .filter((child) => {
-          if (!accessCtx?.threeMemberEnabled) return true;
-          if (child.path === '/three_member/approvals') return accessCtx.threeMemberRole === 'security_admin';
-          if (child.path === '/three_member/audit') return accessCtx.threeMemberRole === 'auditor';
-          if (systemAdminDatabaseOnly) return child.path === SYSTEM_ADMIN_DATABASE_CONNECTION_PATH;
-          return true;
-        })
-        .map((child) => ({
-          path: child.path,
-          name: child.name,
-        }));
-
-      return {
-        path: systemAdminDatabaseOnly ? SYSTEM_ADMIN_DATABASE_CONNECTION_PATH : prefix,
-        name: root.name,
-        icon: root.icon,
-        children: children.length ? children : undefined,
-      };
-    });
 }
 
 export function findRouteMeta(pathname: string): AppRouteMeta | undefined {

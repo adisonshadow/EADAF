@@ -1272,6 +1272,10 @@ declare namespace API {
   type SystemFeatures = {
     /** 当前平台版本（仓库根 package.json，只读） */
     version?: string;
+    /** 导航位置：top 顶部导航（默认）/ side 左侧导航；全站生效 */
+    navLayout?: 'top' | 'side';
+    /** 是否 DEV 模式（NODE_ENV=development）；决定菜单里是否出现「平台打包 / 应用打包」 */
+    devMode?: boolean;
     /** 文件存储上传限制（图片/文档/视频）与只读的存储后端信息 */
     fileStorage?: FileStorageFeature;
     metadataEnabled?: boolean;

@@ -182,7 +182,7 @@ const BrowserPage: React.FC = () => {
   return (
     <PageContainer pageHeaderRender={() => <></>}>
       <UrlSyncedProTable<ObjectRecord>
-        headerTitle="文件浏览器"
+        headerTitle="文件管理"
         actionRef={actionRef}
         rowKey="objectId"
         scroll={{ x: 1280 }}

@@ -50,9 +50,9 @@ function toApplicationScope(isGlobal?: boolean, isDedicated?: boolean): SkillApp
 }
 
 const PAGE_TITLE: Record<SkillPageMode, string> = {
-  create: '新建 Skill',
-  view: 'Skill 详情',
-  edit: '编辑 Skill',
+  create: '新建技能',
+  view: '技能详情',
+  edit: '编辑技能',
 };
 
 function toToolOption(item: { id: string; name: string; functionName?: string; slug?: string }) {

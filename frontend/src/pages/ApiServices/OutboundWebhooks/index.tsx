@@ -118,7 +118,7 @@ const OutboundWebhookListPage: React.FC = () => {
               disabled
             />
           ) : null}
-          <Popconfirm title="确定删除该提交外部API配置？" onConfirm={() => void handleDelete(record.id!)}>
+          <Popconfirm title="确定删除该外部推送配置？" onConfirm={() => void handleDelete(record.id!)}>
             <TableActionButton title="删除" icon={<DeleteOutlined />} danger />
           </Popconfirm>
         </TableActions>
@@ -129,7 +129,7 @@ const OutboundWebhookListPage: React.FC = () => {
   return (
     <>
       <UrlSyncedProTable<API.OutboundWebhook>
-        headerTitle="提交外部API"
+        headerTitle="外部推送"
         actionRef={actionRef}
         rowKey="id"
         scroll={{ x: 'max-content' }}

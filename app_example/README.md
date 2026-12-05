@@ -16,7 +16,7 @@
 示例应用的**数据模型、物化表、API 服务全部由 EADAF 生成**，前端只调这些服务：
 
 ```
-EADAF 管理台「业务数据」                     运行时
+EADAF 管理台「数据开发」                     运行时
 ────────────────────────────                ────────────────────────────────
 模型设计   YS:member:Member  ┐              物化表 bizdata_mat.ys_member ┐
           YS:product:Product ┤              物化表 …ys_product            │
@@ -87,7 +87,7 @@ frontend（Vite + antd 管理端） → backend（Express BFF：SSO 换票 + 实
 # 1) 装依赖（仓库根目录）
 pnpm install
 
-# 2) 导入数据包：管理台 → 应用部署 → 应用数据导出/导入 → 选择 .zip → 自动预览 → 开始导入
+# 2) 导入数据包：管理台 → 系统运维 → 应用数据导出/导入 → 选择 .zip → 自动预览 → 开始导入
 #    （预览不写库；确认无误再导入。同一实例可重复导入覆盖，重跑是安全的）
 
 # 3) 启动示例应用：BFF(http://localhost:29530) + 前端(http://localhost:29529) 一起起
@@ -101,7 +101,7 @@ pnpm --filter ./app_example dev
 > `ECONNREFUSED` —— 前端不再直连 EADAF，这两类请求都交给 BFF 转发。
 
 数据包从哪来：本机导出过就放在 `app_example/eadaf-app-export-YS-*.zip`
-（当前那份是 `eadaf-app-export-YS-20261016235555.zip`）。请打开EADAF，在 应用部署 > 应用数据导出/导入 中 将该zip文件拖入到上传区域，关闭 安全模式 可以更快应用 API，最后 提交 “按当前策略导入”。
+（当前那份是 `eadaf-app-export-YS-20261016235555.zip`）。请打开EADAF，在 系统运维 > 应用数据导出/导入 中 将该zip文件拖入到上传区域，关闭 安全模式 可以更快应用 API，最后 提交 “按当前策略导入”。
 
 
 
@@ -147,7 +147,7 @@ EADAF_MYSQL_CMD='docker exec -i mysql-local sh -c '"'"'mysql -uroot -p"$MYSQL_RO
 
 > 细节、前置条件与可调环境变量见 `[scripts/eadaf/README.md](scripts/eadaf/README.md)`。
 
-两条路建完都可以在管理台核对：**业务数据 → 模型设计** 看到 `YS` 域、**物化** 有运行记录、
+两条路建完都可以在管理台核对：**数据开发 → 数据模型** 看到 `YS` 域、**物化执行** 有运行记录、
 **API 服务** 有 5 个服务。
 
 ### 3.3 首次使用还需确认（一次性）

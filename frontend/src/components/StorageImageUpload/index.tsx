@@ -35,6 +35,7 @@ const StorageImageUpload: React.FC<StorageImageUploadProps> = ({
   hint,
 }) => {
   const [fileList, setFileList] = useState<UploadFile[]>([]);
+  const [previewBroken, setPreviewBroken] = useState(false);
   const blobUrlRef = useRef<string | undefined>(undefined);
   const storageLimits = useFileStorageLimits();
 
@@ -45,9 +46,26 @@ const StorageImageUpload: React.FC<StorageImageUploadProps> = ({
     }
   };
 
+  /**
+   * 已有值先预加载一次：
+   * 值可能是已删除对象 / 失效外链，直接塞进 Upload 会渲染出浏览器的 broken image。
+   * 加载失败时保持"空"状态（只显示上传入口），并给一行提示，不静默清空表单值。
+   */
   useEffect(() => {
     const previewUrl = resolveMediaUrl(value);
-    if (previewUrl) {
+    if (!previewUrl) {
+      setPreviewBroken(false);
+      if (!blobUrlRef.current) {
+        setFileList([]);
+      }
+      return undefined;
+    }
+
+    let cancelled = false;
+    const img = new window.Image();
+    img.onload = () => {
+      if (cancelled) return;
+      setPreviewBroken(false);
       setFileList([
         {
           uid: value || '-1',
@@ -57,9 +75,19 @@ const StorageImageUpload: React.FC<StorageImageUploadProps> = ({
         },
       ]);
       revokeBlob();
-    } else if (!blobUrlRef.current) {
+    };
+    img.onerror = () => {
+      if (cancelled) return;
+      setPreviewBroken(true);
       setFileList([]);
-    }
+    };
+    img.src = previewUrl;
+
+    return () => {
+      cancelled = true;
+      img.onload = null;
+      img.onerror = null;
+    };
   }, [value]);
 
   useEffect(() => () => revokeBlob(), []);
@@ -177,6 +205,11 @@ const StorageImageUpload: React.FC<StorageImageUploadProps> = ({
   return (
     <Space direction="vertical" style={{ width: '100%' }}>
       {uploadNode}
+      {previewBroken ? (
+        <Text type="warning" style={{ fontSize: 12 }}>
+          图片无法加载，请重新上传
+        </Text>
+      ) : null}
       {hint ? (
         <Text type="secondary" style={{ fontSize: 12 }}>
           {hint}

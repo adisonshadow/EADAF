@@ -57,7 +57,7 @@ const ProvidersPage: React.FC = () => {
         rowKey="id"
         scroll={{ x: 'max-content' }}
         search={search}
-        headerTitle="AI 服务商列表"
+        headerTitle="模型服务商"
         columns={[
           ...augmentColumnsWithChatReference(providerTableColumns, 'name', buildAIProviderReference),
           ...(allowBrowserApiKey

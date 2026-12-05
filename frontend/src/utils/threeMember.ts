@@ -88,11 +88,22 @@ export function pathAllowedWhenThreeMember(
   userRole: string | null | undefined,
 ): boolean {
   if (!enabled) return true;
-  if (pathname.startsWith('/account/') || pathname === '/' || pathname === '/welcome') return true;
+  if (
+    pathname.startsWith('/account/') ||
+    pathname === '/' ||
+    pathname === '/welcome' ||
+    pathname === '/no-access'
+  ) {
+    return true;
+  }
   if (pathname.startsWith('/system/operation-logs') || pathname.startsWith('/system/health')) {
     return userRole === 'auditor';
   }
-  if (pathname.startsWith('/system/settings')) {
+  if (
+    pathname.startsWith('/system/settings') ||
+    pathname.startsWith('/system/developer-secret') ||
+    pathname.startsWith('/system/backup')
+  ) {
     return userRole === 'system_admin' || userRole === 'security_admin';
   }
   if (pathname.startsWith('/three_member/approvals')) return userRole === 'security_admin';
