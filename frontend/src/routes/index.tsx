@@ -26,6 +26,7 @@ const ApplicationOutboundWebhooksDocs = lazy(() => import('@/pages/ServiceProvid
 const ApplicationApiSkill = lazy(() => import('@/pages/ServiceProvider/Applications/PublicApiCatalog/ApiSkillPage'));
 const AccountCenter = lazy(() => import('@/pages/account/center'));
 const AccountSessions = lazy(() => import('@/pages/account/sessions'));
+const Dashboard = lazy(() => import('@/pages/Dashboard'));
 const NoAccess = lazy(() => import('@/pages/NoAccess'));
 const Page404 = lazy(() => import('@/pages/404'));
 const Page403 = lazy(() => import('@/pages/403'));
@@ -166,6 +167,8 @@ export default function AppRoutes() {
 
         <Route element={<SecurityLayout />}>
           <Route element={<AppLayout />}>
+            {/* 登录后的默认落地页：不挂 AI，首屏不下载 AIBase */}
+            <Route path="/dashboard" element={<Dashboard />} />
             {/* 只有这一支会加载 AIBase */}
             <Route element={<AIHostLayout />}>
               {buildBusinessRoutes()}

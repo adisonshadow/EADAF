@@ -1,6 +1,6 @@
-# 外部推送（Outbound Webhook）演化路线
+# 推送外部（Outbound Webhook）演化路线
 
-> 产品入口：**API 与集成 → 外部推送**（`/api_services/outbound-webhooks`）  
+> 产品入口：**API 与集成 → 推送外部**（`/api_services/outbound-webhooks`）  
 > 方向：EADAF **主动调用外部系统**（出站），与 [外部应用接入指南](./external-app-integration-guide.md)（外部调入 EADAF）互补。
 
 ---
@@ -37,7 +37,7 @@
 
 | 论据 | 说明 |
 |------|------|
-| 已有产品位 | 「外部推送」即当前唯一出站 hook（`trigger_type = api_hook`） |
+| 已有产品位 | 「推送外部」即当前唯一出站 hook（`trigger_type = api_hook`） |
 | 触发源单一 | 仅业务 Data API **HTTP 成功路径**；无多源事件可管 |
 | 空壳风险 | 独立中心在只有一种订阅时会增加导航与概念成本，收益低 |
 | 演进路径 | **先把本模块触发明细与可靠性做实**；出现第二类触发源后再抽中心 |
@@ -91,7 +91,7 @@
 | 文档 | 方向 |
 |------|------|
 | [external-app-integration-guide.md](./external-app-integration-guide.md) | 外部系统 → EADAF（应用 Token、DataAPI、ingest、SSO） |
-| 本文档 | EADAF → 外部系统（外部推送 / 未来事件钩子中心） |
+| 本文档 | EADAF → 外部系统（推送外部 / 未来事件钩子中心） |
 
 出站一般**不依赖**外部应用的入站 JWT；密钥由管理员在出站配置中单独维护。
 

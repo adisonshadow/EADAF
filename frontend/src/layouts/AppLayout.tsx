@@ -9,6 +9,7 @@ import {
   DeploymentUnitOutlined,
   FolderOutlined,
   HeartOutlined,
+  HomeOutlined,
   PartitionOutlined,
   RobotOutlined,
   SettingOutlined,
@@ -22,18 +23,25 @@ import {
 import type { MenuDataItem } from '@ant-design/pro-components';
 import { ProLayout } from '@ant-design/pro-components';
 import { Badge, Result, theme } from 'antd';
-import { cloneElement, isValidElement, Suspense, useCallback, useMemo, type ReactElement } from 'react';
+import { cloneElement, isValidElement, Suspense, useCallback, useEffect, useMemo, type ReactElement } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import AnimatedOutlet from '@/components/AnimatedOutlet';
 import { AvatarDropdown, Footer } from '@/components';
 import defaultSettings from '../../config/defaultSettings';
-import { buildMenuAccessContext, buildMenuData, findRouteMeta } from '@/routes/config';
+import {
+  buildMenuAccessContext,
+  buildMenuData,
+  findRouteMeta,
+  menuContainsPath,
+} from '@/routes/config';
 import { useInitialState } from '@/providers/InitialStateProvider';
 import { useUiTheme } from '@/theme/uiTheme';
 import { useSystemHealth } from '@/hooks/useSystemHealth';
+import { recordRecentVisit } from '@/utils/recentVisits';
 import { pathAllowedWhenThreeMember } from '@/utils/threeMember';
 
 const iconMap: Record<string, ReactNode> = {
+  HomeOutlined: <HomeOutlined />,
   TeamOutlined: <TeamOutlined />,
   AuditOutlined: <AuditOutlined />,
   PartitionOutlined: <PartitionOutlined />,
@@ -51,12 +59,6 @@ const iconMap: Record<string, ReactNode> = {
   CloudUploadOutlined: <CloudUploadOutlined />,
   BuildOutlined: <BuildOutlined />,
 };
-
-function menuContainsPath(items: MenuDataItem[], path: string): boolean {
-  return items.some(
-    (item) => item.path === path || (item.children ? menuContainsPath(item.children, path) : false),
-  );
-}
 
 type DecoratedMenuItem = MenuDataItem & { menuLevel?: number };
 
@@ -133,8 +135,13 @@ export default function AppLayout() {
     ],
   );
 
-  // 只有能看到「系统运维 → 系统健康」的账号才轮询健康检查
-  const canSeeHealth = useMemo(() => menuContainsPath(baseMenu, '/system/health'), [baseMenu]);
+  // 只有能看到「系统运维 → 系统健康」的账号才轮询健康检查。
+  // menuPermissions 未取回前菜单按“无限制”渲染，此时若先发健康请求，
+  // 受限账号可能因 401 被误判成会话失效（等菜单定稿再决定更稳）。
+  const canSeeHealth = useMemo(
+    () => initialState?.menuPermissions !== undefined && menuContainsPath(baseMenu, '/system/health'),
+    [baseMenu, initialState?.menuPermissions],
+  );
   const { report } = useSystemHealth(Boolean(currentUser?.username) && canSeeHealth);
   const unhealthyCount = (report?.errorCount || 0) + (report?.warningCount || 0);
   const severity = report?.status === 'error' || report?.status === 'warning' ? report.status : null;
@@ -161,6 +168,13 @@ export default function AppLayout() {
     currentUser?.three_member_role,
   );
 
+  // 工作台「最近访问」的数据源：只记业务页，登录/公开文档/个人中心等由 recordRecentVisit 过滤。
+  // 被三员职责挡住的页面不记，避免用户点进 403 还留下历史。
+  useEffect(() => {
+    if (!currentUser?.user_id || threeMemberBlocked || !routeMeta?.name) return;
+    recordRecentVisit(currentUser.user_id, location.pathname, routeMeta.name);
+  }, [currentUser?.user_id, location.pathname, routeMeta?.name, threeMemberBlocked]);
+
   const menuDataRender = useCallback(() => menuData, [menuData]);
 
   const menuItemRender = useCallback(
@@ -186,12 +200,20 @@ export default function AppLayout() {
   );
 
   const actionsRender = useCallback(
-    () => (
-      <div style={{ marginRight: 16, display: 'flex', alignItems: 'center' }}>
-        <AvatarDropdown menu />
+    (props?: { collapsed?: boolean }) => (
+      <div
+        style={{
+          // 顶部导航保留右侧留白；左侧导航的用户区在 sider 底部，贴边即可
+          marginRight: navLayout === 'top' ? 16 : 0,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <AvatarDropdown menu collapsed={navLayout === 'side' && Boolean(props?.collapsed)} />
       </div>
     ),
-    [],
+    [navLayout],
   );
 
   const footerRender = useCallback(() => <Footer />, []);

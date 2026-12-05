@@ -13,6 +13,7 @@
 
 /** 菜单图标名 → AppLayout 的 iconMap（字符串便于本文件保持纯数据、可被 node 脚本引用） */
 export type MenuIconName =
+  | 'HomeOutlined'
   | 'TeamOutlined'
   | 'AuditOutlined'
   | 'PartitionOutlined'
@@ -52,10 +53,18 @@ export interface MenuNode {
 }
 
 /**
- * 一级 7 个（三员开启时 8 个）。
- * 顺序 = 工作流顺序：数据 → 接口 → 应用 → 文件 → AI → 身份 → 运维。
+ * 一级 8 个（三员开启时 9 个）。
+ * 顺序 = 工作台 → 数据 → 接口 → 应用 → 文件 → AI → 身份 → 运维。
  */
 export const EADAF_MENU: MenuNode[] = [
+  {
+    key: 'home',
+    label: '工作台',
+    icon: 'HomeOutlined',
+    path: '/dashboard',
+    // 四种身份（含三员）都可见；工作台内容按权限裁剪
+    duty: ['business', 'system_admin', 'security_admin', 'auditor'],
+  },
   {
     key: 'data',
     label: '数据开发',
@@ -95,7 +104,7 @@ export const EADAF_MENU: MenuNode[] = [
     children: [
       { key: 'api.services', label: 'API 服务', path: '/api_services/list' },
       { key: 'api.collection', label: '采集管道', path: '/api_services/collection-pipelines' },
-      { key: 'api.outbound', label: '外部推送', path: '/api_services/outbound-webhooks' },
+      { key: 'api.outbound', label: '推送外部', path: '/api_services/outbound-webhooks' },
       { key: 'api.hooks', label: '事件钩子', path: '/api_services/hooks' },
     ],
   },

@@ -34,6 +34,7 @@ const appDeploymentRoutes = require('./appDeploymentRoutes');
 const oauthRoutes = require('./oauthRoutes');
 const OAuthController = require('../controllers/oauthController');
 const automationHookRoutes = require('./automationHookRoutes');
+const dashboardRoutes = require('./dashboardRoutes');
 
 const router = new Router();
 
@@ -471,5 +472,6 @@ router.get('/.well-known/openid-configuration', OAuthController.discovery);
 
 router.use(appDeploymentRoutes.routes());
 router.use(automationHookRoutes.routes());
+router.use(dashboardRoutes.routes());
 
 module.exports = router; 

@@ -91,6 +91,7 @@ export function pathAllowedWhenThreeMember(
   if (
     pathname.startsWith('/account/') ||
     pathname === '/' ||
+    pathname === '/dashboard' ||
     pathname === '/welcome' ||
     pathname === '/no-access'
   ) {

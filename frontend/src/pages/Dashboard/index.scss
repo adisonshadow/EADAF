@@ -1,0 +1,421 @@
+/* 工作台：登录后的默认落地页。只依赖 antd 与原生 CSS，不引图表库 / AIBase。 */
+
+.dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ------------------------------- 顶部问候区 ------------------------------- */
+
+.dashboard-hero {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  overflow: hidden;
+  margin-top: 20px;
+  padding: 24px 28px;
+  border: 1px solid transparent;
+  border-radius: 16px;
+}
+
+.dashboard-hero__orb {
+  position: absolute;
+  border-radius: 50%;
+  opacity: 0.09;
+  pointer-events: none;
+}
+
+.dashboard-hero__orb--a {
+  top: -110px;
+  right: -50px;
+  width: 240px;
+  height: 240px;
+}
+
+.dashboard-hero__orb--b {
+  right: 150px;
+  bottom: -120px;
+  width: 160px;
+  height: 160px;
+  opacity: 0.06;
+}
+
+.dashboard-hero__main {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+}
+
+.dashboard-hero__eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  opacity: 0.7;
+}
+
+.dashboard-hero__version {
+  padding: 0 6px;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  font-size: 11px;
+  line-height: 16px;
+  opacity: 0.75;
+}
+
+.dashboard-hero__title {
+  margin: 8px 0 10px;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.25;
+  word-break: break-word;
+}
+
+.dashboard-hero__subtitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  opacity: 0.75;
+}
+
+.dashboard-hero__divider {
+  width: 1px;
+  height: 12px;
+  background: currentColor;
+  opacity: 0.25;
+}
+
+.dashboard-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.dashboard-hero__aside {
+  position: relative;
+  z-index: 1;
+  flex: none;
+}
+
+/* --------------------------------- 区块标题 -------------------------------- */
+
+/* -------------------------------- 概览数字卡 ------------------------------- */
+
+.dashboard-stat {
+  height: 100%;
+  border-radius: 14px;
+}
+
+.dashboard-stat .ant-card-body {
+  padding: 16px;
+}
+
+.dashboard-stat__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.dashboard-stat__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  font-size: 18px;
+}
+
+.dashboard-stat__arrow {
+  font-size: 12px;
+  opacity: 0.25;
+  transition: opacity 0.2s ease;
+}
+
+.dashboard-stat:hover .dashboard-stat__arrow,
+.dashboard-stat:focus-visible .dashboard-stat__arrow {
+  opacity: 0.9;
+}
+
+.dashboard-stat__value {
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard-stat__title {
+  margin-top: 4px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.dashboard-stat__hint {
+  margin-top: 2px;
+  font-size: 12px;
+  opacity: 0.55;
+}
+
+/* --------------------------------- 通用卡片 -------------------------------- */
+
+.dashboard-card {
+  border-radius: 14px;
+}
+
+.dashboard-card + .dashboard-card {
+  margin-top: 16px;
+}
+
+/* --------------------------------- 趋势图 --------------------------------- */
+
+.dashboard-trend {
+  width: 100%;
+}
+
+.dashboard-trend__legend {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.dashboard-trend__legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dashboard-trend__legend-item i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.dashboard-trend__legend-total {
+  margin-left: auto;
+}
+
+.dashboard-trend__chart {
+  display: block;
+  width: 100%;
+}
+
+/* -------------------------------- 最近操作 -------------------------------- */
+
+.dashboard-activity {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dashboard-activity__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 4px;
+  border-bottom: 1px solid rgba(127, 127, 127, 0.12);
+}
+
+.dashboard-activity__item:last-child {
+  border-bottom: none;
+}
+
+.dashboard-activity__dot {
+  flex: none;
+  margin-top: 2px;
+  color: #52c41a;
+  font-size: 14px;
+}
+
+.dashboard-activity__dot--failed {
+  color: #ff4d4f;
+}
+
+.dashboard-activity__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.dashboard-activity__title {
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-activity__name {
+  margin-left: 4px;
+  opacity: 0.85;
+}
+
+.dashboard-activity__meta {
+  margin-top: 2px;
+  font-size: 12px;
+  opacity: 0.55;
+}
+
+.dashboard-activity__time {
+  flex: none;
+  font-size: 12px;
+  white-space: nowrap;
+  opacity: 0.55;
+}
+
+/* 宽屏下两列排，避免“最近操作”把左栏拉得过高、右栏留下大片空白 */
+@media (min-width: 1200px) {
+  .dashboard-activity {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 28px;
+  }
+}
+
+/* -------------------------------- 待办区 --------------------------------- */
+
+.dashboard-todo {
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(127, 127, 127, 0.12);
+}
+
+.dashboard-todo__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.dashboard-todo__list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dashboard-todo__list li {
+  padding: 6px 0 6px 24px;
+}
+
+.dashboard-todo__summary {
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-todo__meta {
+  font-size: 12px;
+  opacity: 0.55;
+}
+
+.dashboard-todo-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0 14px;
+  color: #52c41a;
+  font-size: 13px;
+}
+
+.dashboard-health {
+  padding-top: 14px;
+}
+
+.dashboard-health__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.dashboard-health__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #52c41a;
+}
+
+.dashboard-health--warning .dashboard-health__dot {
+  background: #faad14;
+}
+
+.dashboard-health--error .dashboard-health__dot {
+  background: #ff4d4f;
+}
+
+.dashboard-health__hint {
+  margin-top: 4px;
+  font-size: 12px;
+  opacity: 0.55;
+}
+
+/* ------------------------------- 最近访问 -------------------------------- */
+
+.dashboard-visits {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dashboard-visits .dashboard-visits__link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 4px;
+  text-align: left;
+}
+
+.dashboard-visits__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-visits__time {
+  flex: none;
+  font-size: 12px;
+  opacity: 0.55;
+}
+
+/* --------------------------------- 响应式 --------------------------------- */
+
+@media (max-width: 768px) {
+  .dashboard-hero {
+    flex-direction: column;
+    padding: 20px;
+  }
+
+  .dashboard-hero__title {
+    font-size: 22px;
+  }
+
+  .dashboard-hero__aside {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+  }
+
+  .dashboard-activity__time {
+    display: none;
+  }
+}

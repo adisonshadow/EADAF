@@ -18,6 +18,7 @@ import {
 } from '../routes/semanticRegistry';
 import { resolveSemanticRoutePath, isAllowedNavigationTarget } from './semanticRoutes';
 import { appRouteMeta, buildMenuData } from '../routes/config';
+import { pathAllowedWhenThreeMember } from '../utils/threeMember';
 import { PAGE_ELEMENTS } from '../routes/routeElements';
 import type { SemanticRoute } from '@eadaf/ai-base';
 
@@ -176,6 +177,7 @@ const metaByPath = new Map(appRouteMeta.map((m) => [m.path, m]));
 
 // 关键 path 必须存在（对照现 index.tsx / config.ts 全量）
 const CRITICAL_PATHS = [
+  '/dashboard',
   '/member_org', '/member_org/member', '/member_org/member/:id/edit', '/member_org/organization',
   '/permissions', '/permissions/menu', '/permissions/button', '/permissions/api',
   '/service_provider', '/service_provider/:id/top-level-skill',
@@ -205,17 +207,25 @@ assert.equal(metaByPath.get('/business_data/model-design')?.noContentPadding, tr
 assert.equal(metaByPath.get('/business_data/metadata')?.noContentPadding, true);
 assert.equal(metaByPath.get('/api_services/list')?.noContentPadding, true);
 assert.equal(metaByPath.get('/api_services/:id/edit')?.noContentPadding, true);
+assert.equal(metaByPath.get('/dashboard')?.name, '工作台');
 assert.equal(metaByPath.get('/account/center')?.name, '个人中心');
 assert.equal(metaByPath.get('/account/sessions')?.name, '登录设备');
 
-// 菜单树（routes/menuTree.ts）：7 个一级，顺序固定
+// 菜单树（routes/menuTree.ts）：工作台 + 7 个一级，顺序固定
 const menu = buildMenuData();
-assert.deepEqual(menu.map((m) => m.key), ['data', 'api', 'app', 'files', 'ai', 'iam', 'ops']);
+assert.deepEqual(menu.map((m) => m.key), ['home', 'data', 'api', 'app', 'files', 'ai', 'iam', 'ops']);
 assert.deepEqual(
   menu.map((m) => m.name),
-  ['数据开发', 'API 与集成', '应用接入', '文件存储', 'AI 能力', '身份与权限', '系统运维'],
+  ['工作台', '数据开发', 'API 与集成', '应用接入', '文件存储', 'AI 能力', '身份与权限', '系统运维'],
 );
+assert.equal(menu.find((m) => m.key === 'home')?.path, '/dashboard');
 assert.equal(menu.find((m) => m.key === 'app')?.path, '/service_provider');
+
+// 三员开启后，工作台对四种身份都可进（否则登录默认落地页会撞上 403）
+assert.equal(pathAllowedWhenThreeMember('/dashboard', true, 'auditor'), true);
+assert.equal(pathAllowedWhenThreeMember('/dashboard', true, 'security_admin'), true);
+assert.equal(pathAllowedWhenThreeMember('/dashboard', true, 'system_admin'), true);
+assert.equal(pathAllowedWhenThreeMember('/member_org/member', true, 'auditor'), false);
 
 const childPaths = (key: string) =>
   (menu.find((m) => m.key === key)?.children ?? []).map((c) => c.path);
@@ -295,12 +305,12 @@ assert.deepEqual(
   ],
 );
 
-// 三员开启：审计员只看到「系统运维（日志/健康）」和「三员（审计）」，不再落到 403
+// 三员开启：审计员只看到「工作台」「系统运维（日志/健康）」和「三员（审计）」，不再落到 403
 const auditorMenu = buildMenuData({ threeMemberEnabled: true } as Parameters<typeof buildMenuData>[0], undefined, {
   threeMemberEnabled: true,
   threeMemberRole: 'auditor',
 });
-assert.deepEqual(auditorMenu.map((m) => m.key), ['ops', 'three']);
+assert.deepEqual(auditorMenu.map((m) => m.key), ['home', 'ops', 'three']);
 assert.deepEqual(
   (auditorMenu.find((m) => m.key === 'ops')?.children ?? []).map((c) => c.path),
   ['/system/operation-logs', '/system/health'],

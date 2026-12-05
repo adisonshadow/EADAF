@@ -10,6 +10,11 @@ import { getImageUrlIfValid } from '@/utils/image';
 
 export type GlobalHeaderRightProps = {
   menu?: boolean;
+  /**
+   * 侧边栏收起时只显示头像：头像 + 姓名在 64px 宽的收起侧栏里放不下，
+   * 与顶部「logo + 系统名」收起时只留 logo 的行为保持一致。
+   */
+  collapsed?: boolean;
   children?: React.ReactNode;
 };
 
@@ -24,7 +29,7 @@ export const AvatarName = () => {
  * 头像和姓名已经在 header 上，下拉里不再重复一份身份头。
  * 平台功能（系统设置 / 操作日志 / 系统健康）在「系统运维」导航里，不在这里。
  */
-export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({ menu, children }) => {
+export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({ menu, collapsed = false, children }) => {
   /**
    * 退出登录。
    *
@@ -120,13 +125,21 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({ menu, childre
     >
       <span className="anticon">
         {children || (
-          <span style={{ cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+          <span
+            style={{
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: collapsed ? 'center' : undefined,
+            }}
+            title={collapsed ? currentUser?.name || currentUser?.username : undefined}
+          >
             <Avatar
               src={getImageUrlIfValid(currentUser?.avatar)}
               icon={<UserOutlined />}
-              style={{ marginRight: token.marginXS }}
+              style={collapsed ? undefined : { marginRight: token.marginXS }}
             />
-            <span>{currentUser?.name || currentUser?.username}</span>
+            {!collapsed ? <span>{currentUser?.name || currentUser?.username}</span> : null}
           </span>
         )}
       </span>

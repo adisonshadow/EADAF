@@ -52,6 +52,7 @@ export const ROUTE_UI_BY_PATH: Record<string, Partial<AppRouteMeta>> = {
  * 走主布局，但不进主导航。
  */
 export const EXTRA_ROUTE_META: AppRouteMeta[] = [
+  { path: '/dashboard', name: '工作台' },
   { path: '/account/center', name: '个人中心' },
   { path: '/account/sessions', name: '登录设备' },
 ];

@@ -23,8 +23,11 @@ export const AUTH_PAGES = [
 // 登录页面路径
 export const LOGIN_PATH = '/auth/login';
 
+// 登录后的默认落地页（没有 redirect 历史去处时）
+export const DASHBOARD_PATH = '/dashboard';
+
 // 默认重定向路径
-export const DEFAULT_REDIRECT = '/';
+export const DEFAULT_REDIRECT = DASHBOARD_PATH;
 
 // Token 相关的 localStorage key
 export const TOKEN_KEY = 'token';

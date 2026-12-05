@@ -22,6 +22,15 @@ const path = require('node:path');
 
 const ASSETS = path.join('frontend', 'dist', 'assets');
 const NON_AI_CHUNK = /^(Auth|Logout|ResetPSWD|center|sessions|ApiSkillPage|PublicApiCatalog|ExceptionResponsesPage|OutboundWebhooksPage)-/;
+/**
+ * 按源码路径认领的「非 AI 页」chunk。
+ * 不按文件名加进 NON_AI_CHUNK：`pages/Dashboard/index.tsx`（工作台）和
+ * `pages/BusinessData/Metrics/Dashboard.tsx`（指标看板，AI 页）都会输出成 `Dashboard-*`，
+ * 按名字匹配会把 AI 页误当成非 AI 根节点，等于漏检。
+ */
+const NON_AI_SOURCE = [
+  'src/pages/Dashboard/index.tsx',
+];
 
 function fail(message) {
   process.stderr.write(`[ERR] ${message}\n`);
@@ -55,7 +64,10 @@ if (aiChunks.length === 0) {
   process.exit();
 }
 
-const nonAiChunks = chunks.filter((f) => NON_AI_CHUNK.test(f));
+const nonAiChunks = chunks.filter((f) => {
+  if (NON_AI_CHUNK.test(f)) return true;
+  return sourcesOf(f).some((source) => NON_AI_SOURCE.some((needle) => source.endsWith(needle)));
+});
 const roots = [entry, ...nonAiChunks].filter(Boolean);
 
 function staticDeps(file) {

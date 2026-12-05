@@ -173,6 +173,14 @@ export function buildMenuData(
   return buildMenuLevel(EADAF_MENU, features ?? {}, menuPermissions, accessCtx, {});
 }
 
+/** 菜单树里是否包含某个路径（工作台的卡片 / 快捷入口按它裁剪可见性） */
+export function menuContainsPath(items: MenuDataItem[], path: string): boolean {
+  return items.some(
+    (item) =>
+      item.path === path || (item.children ? menuContainsPath(item.children, path) : false),
+  );
+}
+
 /** 从 initialState 组装菜单访问上下文（AppLayout 与默认落点共用） */
 export function buildMenuAccessContext(
   currentUser:
