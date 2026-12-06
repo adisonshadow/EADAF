@@ -363,7 +363,7 @@ router.get('/:id/test-profile', authWithBuiltinApiGuard, OutboundWebhookControll
  *   post:
  *     tags:
  *       - Admin-OutboundWebhooks
- *     summary: 发起测试（只构造请求，不发网络） [需要认证]
+ *     summary: 构造请求测试（只构造请求，不发网络） [需要认证]
  *     description: |
  *       跑处置脚本 + 拼鉴权头（含绑定的集成密钥），返回**即将发出的请求**：
  *       method / url / headers（凭据脱敏）/ query / body。
@@ -398,9 +398,9 @@ router.post('/:id/preview', authWithBuiltinApiGuard, OutboundWebhookController.p
  *   post:
  *     tags:
  *       - Admin-OutboundWebhooks
- *     summary: 推送测试（真实外呼，拿到任何 HTTP 状态即成功） [需要认证]
+ *     summary: 外呼测试（真实外呼，拿到任何 HTTP 状态即成功） [需要认证]
  *     description: |
- *       在「发起测试」确认请求正确后调用。只判断**请求有没有发出去**；
+ *       在「构造请求测试」确认请求正确后调用。只判断**请求有没有发出去**；
  *       对方响应是否符合契约由 responseMatched 单独回传，不影响测试成败。
  *     security:
  *       - bearerAuth: []

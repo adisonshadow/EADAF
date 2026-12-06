@@ -77,7 +77,7 @@ const OutboundWebhookTestPage: React.FC = () => {
     void loadProfile();
   }, [id]);
 
-  /** 第一步：发起测试——只构造请求（跑处置脚本 + 拼鉴权头），不发网络 */
+  /** 第一步：构造请求测试——只构造请求（跑处置脚本 + 拼鉴权头），不发网络 */
   const handlePreview = async () => {
     if (!id) return;
     setPreviewing(true);
@@ -90,16 +90,16 @@ const OutboundWebhookTestPage: React.FC = () => {
         if (data?.ok) message.success('请求构造通过');
         else message.warning(data?.errorMessage || '请求构造未通过');
       } else {
-        message.error(res.message || '发起测试失败');
+        message.error(res.message || '构造请求测试失败');
       }
     } catch {
-      message.error('发起测试失败');
+      message.error('构造请求测试失败');
     } finally {
       setPreviewing(false);
     }
   };
 
-  /** 第二步：推送测试——真实外呼，只要请求发出即算通过 */
+  /** 第二步：外呼测试——真实外呼，只要请求发出即算通过 */
   const handleRunTest = async () => {
     if (!id) return;
     setRunning(true);
@@ -112,10 +112,10 @@ const OutboundWebhookTestPage: React.FC = () => {
         if (data?.delivered) message.success('推送已完成');
         else message.error(data?.errorMessage || '推送失败');
       } else {
-        message.error(res.message || '推送测试失败');
+        message.error(res.message || '外呼测试失败');
       }
     } catch {
-      message.error('推送测试失败');
+      message.error('外呼测试失败');
     } finally {
       setRunning(false);
     }
@@ -146,10 +146,10 @@ const OutboundWebhookTestPage: React.FC = () => {
             AI 自动测试
           </Button>
           <Button icon={<ExperimentOutlined />} loading={previewing} onClick={() => void handlePreview()}>
-            发起测试
+            构造请求测试
           </Button>
           <Button type="primary" icon={<SendOutlined />} loading={running} onClick={() => void handleRunTest()}>
-            推送测试
+            外呼测试
           </Button>
         </Space>
       }
@@ -169,15 +169,15 @@ const OutboundWebhookTestPage: React.FC = () => {
           <Alert
             type="info"
             showIcon
-            message="两步验证：先「发起测试」，再「推送测试」"
+            message="两步验证：先「构造请求测试」，再「外呼测试」"
             description={(
               <div>
                 <div>
-                  <b>① 发起测试</b>：用 Mock Data 运行处置脚本并拼出完整请求（含鉴权头），
+                  <b>① 构造请求测试</b>：用 Mock Data 运行处置脚本并拼出完整请求（含鉴权头），
                   <b>不发网络</b>。能看到即将发出的 method / URL / headers / body，通过即说明推送能被正确触发与组装。
                 </div>
                 <div style={{ marginTop: 6 }}>
-                  <b>② 推送测试</b>：真实调用外部 API。<b>只要请求发出（拿到任意 HTTP 状态）即算通过</b>；
+                  <b>② 外呼测试</b>：真实调用外部 API。<b>只要请求发出（拿到任意 HTTP 状态）即算通过</b>；
                   对方响应是否符合契约单独展示，不影响本次测试成败。
                 </div>
               </div>
@@ -282,10 +282,10 @@ const OutboundWebhookTestPage: React.FC = () => {
 
           <Space wrap style={{ marginTop: 16, marginBottom: 24 }}>
             <Button icon={<ExperimentOutlined />} loading={previewing} onClick={() => void handlePreview()}>
-              发起测试
+              构造请求测试
             </Button>
             <Button type="primary" icon={<SendOutlined />} loading={running} onClick={() => void handleRunTest()}>
-              推送测试
+              外呼测试
             </Button>
             <Button className="ai-btn" icon={<RobotOutlined />} onClick={handleAiTest}>
               AI 自动测试
@@ -298,7 +298,7 @@ const OutboundWebhookTestPage: React.FC = () => {
                 type={preview.ok ? 'success' : 'error'}
                 showIcon
                 message={preview.ok
-                  ? `请求构造通过（耗时 ${preview.durationMs}ms）—— 可进入推送测试`
+                  ? `请求构造通过（耗时 ${preview.durationMs}ms）—— 可进入外呼测试`
                   : `请求构造未通过（耗时 ${preview.durationMs}ms）`}
                 description={preview.errorMessage || undefined}
                 style={{ marginBottom: 12 }}
@@ -350,7 +350,7 @@ const OutboundWebhookTestPage: React.FC = () => {
                 items={[
                   {
                     key: 'result',
-                    label: `推送结果（${result.delivered ? '已发出' : '未发出'}，耗时 ${result.durationMs}ms）`,
+                    label: `外呼结果（${result.delivered ? '已发出' : '未发出'}，耗时 ${result.durationMs}ms）`,
                     children: (
                       <Descriptions bordered size="small" column={1}>
                         <Descriptions.Item label="推送状态">

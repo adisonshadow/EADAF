@@ -12688,7 +12688,7 @@
         "tags": [
           "Admin-OutboundWebhooks"
         ],
-        "summary": "发起测试（只构造请求，不发网络） [需要认证]",
+        "summary": "构造请求测试（只构造请求，不发网络） [需要认证]",
         "description": "跑处置脚本 + 拼鉴权头（含绑定的集成密钥），返回**即将发出的请求**：\nmethod / url / headers（凭据脱敏）/ query / body。\n通过标准：脚本可执行、body 非空、目标地址与密钥可用。\n",
         "security": [
           {
@@ -12733,8 +12733,8 @@
         "tags": [
           "Admin-OutboundWebhooks"
         ],
-        "summary": "推送测试（真实外呼，拿到任何 HTTP 状态即成功） [需要认证]",
-        "description": "在「发起测试」确认请求正确后调用。只判断**请求有没有发出去**；\n对方响应是否符合契约由 responseMatched 单独回传，不影响测试成败。\n",
+        "summary": "外呼测试（真实外呼，拿到任何 HTTP 状态即成功） [需要认证]",
+        "description": "在「构造请求测试」确认请求正确后调用。只判断**请求有没有发出去**；\n对方响应是否符合契约由 responseMatched 单独回传，不影响测试成败。\n",
         "security": [
           {
             "bearerAuth": []
