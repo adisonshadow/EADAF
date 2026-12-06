@@ -1,7 +1,7 @@
 import Editor from '@monaco-editor/react';
 import { ProForm, ProFormCheckbox, ProFormRadio, ProFormSelect, ProFormText, ProFormTextArea } from '@ant-design/pro-components';
 import { QuestionCircleOutlined } from '@ant-design/icons';
-import { Alert, Button, Card, Col, Form, Popover, Row, Segmented, Select, Spin, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Button, Card, Checkbox, Col, Form, Popover, Row, Segmented, Select, Spin, Tag, Tooltip, Typography } from 'antd';
 import type { FormInstance } from 'antd';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import TitleWithHelp from '@/components/TitleWithHelp';
@@ -191,7 +191,8 @@ export function buildDefaultRequestExample(interfaceText?: string) {
   return result;
 }
 
-export type ApiServiceAccessRestrictionMode = 'none' | 'role' | 'department' | 'application';
+/** 内部访问策略（与「外部应用访问」是独立维度，不是四选一） */
+export type ApiServiceAccessRestrictionMode = 'none' | 'role' | 'department';
 
 export type ApiServiceFormValues = {
   primaryOperation?: string;
@@ -204,7 +205,9 @@ export type ApiServiceFormValues = {
   accessRestrictionMode?: ApiServiceAccessRestrictionMode;
   roleIds?: string[];
   departmentIds?: string[];
-  /** mode=application：允许访问的外部应用（只显示应用名） */
+  /** 独立开关：允许外部应用持集成密钥访问 */
+  externalAccess?: boolean;
+  /** externalAccess=true 时生效：允许的外部应用（只显示应用名） */
   applicationIds?: string[];
   scriptMode?: 'sql' | 'typescript';
   /** 主实体（驱动连接 / Schema 推断） */
@@ -268,6 +271,7 @@ const ApiServiceForm: React.FC<ApiServiceFormProps> = ({
   const formEntityCode = Form.useWatch('entityCode', form);
   const formEntityLabel = Form.useWatch('entityLabel', form);
   const accessRestrictionMode = Form.useWatch('accessRestrictionMode', form);
+  const externalAccess = Form.useWatch('externalAccess', form);
   const scriptMode = Form.useWatch('scriptMode', form) || 'sql';
   const transportProtocols = Form.useWatch('transportProtocols', form) as ApiServiceTransportProtocol[] | undefined;
   const primaryOperation = Form.useWatch('primaryOperation', form);
@@ -839,13 +843,13 @@ const ApiServiceForm: React.FC<ApiServiceFormProps> = ({
         <Card title="API 访问限制" style={{ marginBottom: 16 }}>
           <ProFormRadio.Group
             name="accessRestrictionMode"
-            label="访问策略"
+            label="内部访问策略"
             options={[
               { label: '无限制', value: 'none' },
               { label: '限制用户角色', value: 'role' },
               { label: '限制用户组织', value: 'department' },
-              { label: '外部应用访问', value: 'application' },
             ]}
+            extra="只作用于登录用户；业务系统的应用 Token 在「限制角色 / 组织」下会被拒。"
           />
           {accessRestrictionMode === 'role' && (
             <ProFormSelect
@@ -869,18 +873,25 @@ const ApiServiceForm: React.FC<ApiServiceFormProps> = ({
               <DepartmentLookup />
             </Form.Item>
           )}
-          {accessRestrictionMode === 'application' && (
+          <Form.Item
+            name="externalAccess"
+            valuePropName="checked"
+            style={{ marginBottom: 8 }}
+          >
+            <Checkbox>允许外部应用访问（使用第三方集成密钥）</Checkbox>
+          </Form.Item>
+          {externalAccess ? (
             <>
               <Alert
-                type="warning"
+                type="info"
                 showIcon
                 style={{ marginBottom: 16 }}
-                message="切换后该服务将不再接受应用 Token 调用（含本应用自己的 BFF）"
-                description="外部调用方必须携带第三方集成密钥；若内部也要用同一能力，请另建「*ForVendor」对外专用服务，不要直接改现有内部服务。"
+                message="外部应用必须携带第三方集成密钥才能调用"
+                description="与上面的内部策略相互独立：即使内部是「无限制」，也要在这里勾选并配置应用，外部应用才调得动；不勾选即完全不对外开放。"
               />
               <Form.Item
                 name="applicationIds"
-                label="允许的应用"
+                label="允许的外部应用"
                 rules={[
                   {
                     validator: (_, value) => (Array.isArray(value) && value.length
@@ -895,7 +906,7 @@ const ApiServiceForm: React.FC<ApiServiceFormProps> = ({
                   showSearch
                   allowClear
                   loading={applicationOptionsLoading}
-                  placeholder="选择允许访问该 API 的应用"
+                  placeholder="选择允许访问该 API 的外部应用"
                   options={applicationOptions}
                   filterOption={(input, option) => String(option?.label ?? '')
                     .toLowerCase()
@@ -903,7 +914,7 @@ const ApiServiceForm: React.FC<ApiServiceFormProps> = ({
                 />
               </Form.Item>
             </>
-          )}
+          ) : null}
           <Text type="secondary">测试页发送测试请求时默认绕过访问限制</Text>
         </Card>
 
@@ -1132,20 +1143,13 @@ export default ApiServiceForm;
 
 export function buildAccessRestrictionPayload(values: ApiServiceFormValues): API.ApiServiceAccessRestriction {
   const mode = values.accessRestrictionMode || 'none';
+  // 外部应用访问是独立维度：内部策略是什么都保留它；未勾选则不提交任何应用授权
+  const applicationIds = values.externalAccess ? (values.applicationIds || []) : [];
   if (mode === 'role') {
-    return { mode: 'role', roleIds: values.roleIds || [], departmentIds: [], applicationIds: [] };
+    return { mode: 'role', roleIds: values.roleIds || [], departmentIds: [], applicationIds };
   }
   if (mode === 'department') {
-    return { mode: 'department', roleIds: [], departmentIds: values.departmentIds || [], applicationIds: [] };
+    return { mode: 'department', roleIds: [], departmentIds: values.departmentIds || [], applicationIds };
   }
-  if (mode === 'application') {
-    // 外部应用访问：只认第三方集成密钥，应用 Token 会被后端拒（API_KEY_REQUIRED）
-    return {
-      mode: 'application',
-      roleIds: [],
-      departmentIds: [],
-      applicationIds: values.applicationIds || [],
-    };
-  }
-  return { mode: 'none', roleIds: [], departmentIds: [], applicationIds: [] };
+  return { mode: 'none', roleIds: [], departmentIds: [], applicationIds };
 }

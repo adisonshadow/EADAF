@@ -283,9 +283,18 @@ export function registerApiServiceTools() {
         accessRestriction: {
           type: 'object',
           properties: {
-            mode: { type: 'string', enum: ['none', 'role', 'department'] },
+            mode: {
+              type: 'string',
+              enum: ['none', 'role', 'department'],
+              description: '内部访问策略（只作用于登录用户）',
+            },
             roleIds: { type: 'array', items: { type: 'string' } },
             departmentIds: { type: 'array', items: { type: 'string' } },
+            applicationIds: {
+              type: 'array',
+              items: { type: 'string' },
+              description: '独立维度：允许持第三方集成密钥访问的外部应用；空数组表示不对外开放',
+            },
           },
         },
         enabledOperations: {
@@ -691,9 +700,18 @@ export function registerApiServiceTools() {
         accessRestriction: {
           type: 'object',
           properties: {
-            mode: { type: 'string', enum: ['none', 'role', 'department'] },
+            mode: {
+              type: 'string',
+              enum: ['none', 'role', 'department'],
+              description: '内部访问策略（只作用于登录用户）',
+            },
             roleIds: { type: 'array', items: { type: 'string' } },
             departmentIds: { type: 'array', items: { type: 'string' } },
+            applicationIds: {
+              type: 'array',
+              items: { type: 'string' },
+              description: '独立维度：允许持第三方集成密钥访问的外部应用；空数组表示不对外开放',
+            },
           },
         },
         enabledOperations: { type: 'array', items: { type: 'string' } },

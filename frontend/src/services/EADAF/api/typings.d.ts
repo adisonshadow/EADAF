@@ -1773,12 +1773,14 @@ declare namespace API {
   };
 
   type ApiServiceAccessRestriction = {
-    /** application：外部应用访问，只认集成密钥（应用 Token 会被拒） */
-    mode?: 'none' | 'role' | 'department' | 'application';
+    /** 内部访问策略（三选一）：只作用于登录用户；应用 Token 在 role/department 下会被拒 */
+    mode?: 'none' | 'role' | 'department';
     roleIds?: string[];
     departmentIds?: string[];
-    /** mode=application 时允许访问的应用 */
+    /** 独立维度：允许持第三方集成密钥访问的外部应用（空数组 = 不对外开放） */
     applicationIds?: string[];
+    /** 后端派生：是否对外开放（等价于 applicationIds 非空） */
+    externalAccess?: boolean;
   };
 
   type ApiServiceResolvedConnection = {

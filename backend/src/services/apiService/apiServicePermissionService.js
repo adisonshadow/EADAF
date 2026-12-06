@@ -1,46 +1,17 @@
 const { BizdataApiServicePermission } = require('../../models');
 
 /**
- * 访问限制四档：
- * - none        无限制（默认）：应用 Token / 用户令牌 / 集成密钥均可调用；
- * - role        限制角色：仅命中角色的用户令牌；
- * - department  限制组织：仅命中组织的用户令牌；
- * - application 外部应用访问：**只认集成密钥**，且密钥所属应用须在允许列表内。
- *               应用 Token 在该模式下会被拒（第三方必须持 API Key），
- *               内部 BFF 若也要用同一能力，应另建 `*ForVendor` 对外专用服务。
+ * 访问限制是两个**独立维度**，不是四选一：
+ *
+ * 1. 内部访问策略（互斥三选一）：none 无限制 / role 限制角色 / department 限制组织
+ *    —— 只作用于「用户令牌」；应用令牌在 role/department 下会被拒（它没有用户身份）。
+ * 2. 外部应用访问（独立开关）：applicationIds 非空表示「允许这些外部应用持集成密钥调用」。
+ *    —— 与内部策略正交：一个服务可以「限制用户角色」同时「开放给外部应用」。
+ *    —— 未开放（applicationIds 为空）时，集成密钥一律不能调，即使内部策略是「无限制」。
+ *
+ * 落库仍复用 BizdataApiServicePermission：role/department/application 三种 grant_type 可共存。
  */
-function permissionsToAccessRestriction(permissions = []) {
-  if (!permissions.length) {
-    return { mode: 'none', roleIds: [], departmentIds: [], applicationIds: [] };
-  }
-  const applicationIds = permissions
-    .filter((p) => p.grantType === 'application' || p.grant_type === 'application')
-    .map((p) => p.grantId || p.grant_id)
-    .filter((value) => value !== null && value !== undefined && value !== '')
-    .map(String);
-  const roleIds = permissions
-    .filter((p) => p.grantType === 'role' || p.grant_type === 'role')
-    .map((p) => p.grantId || p.grant_id)
-    .filter((value) => value !== null && value !== undefined && value !== '')
-    .map(String);
-  const departmentIds = permissions
-    .filter((p) => p.grantType === 'department' || p.grant_type === 'department')
-    .map((p) => p.grantId || p.grant_id)
-    .filter((value) => value !== null && value !== undefined && value !== '')
-    .map(String);
-  if (applicationIds.length) {
-    return { mode: 'application', applicationIds, roleIds: [], departmentIds: [] };
-  }
-  if (roleIds.length) {
-    return { mode: 'role', roleIds, departmentIds: [], applicationIds: [] };
-  }
-  if (departmentIds.length) {
-    return { mode: 'department', roleIds: [], departmentIds, applicationIds: [] };
-  }
-  return { mode: 'none', roleIds: [], departmentIds: [], applicationIds: [] };
-}
 
-/** 归一化 ID 列表：丢掉 null/undefined/空串，避免 String(null) === 'null' 混进白名单 */
 function toIdList(input) {
   if (!Array.isArray(input)) return [];
   return input
@@ -49,20 +20,49 @@ function toIdList(input) {
     .filter(Boolean);
 }
 
+function pickGrantIds(permissions, grantType) {
+  return permissions
+    .filter((p) => p.grantType === grantType || p.grant_type === grantType)
+    .map((p) => p.grantId || p.grant_id)
+    .filter((value) => value !== null && value !== undefined && value !== '')
+    .map(String);
+}
+
+function permissionsToAccessRestriction(permissions = []) {
+  const roleIds = pickGrantIds(permissions, 'role');
+  const departmentIds = pickGrantIds(permissions, 'department');
+  const applicationIds = pickGrantIds(permissions, 'application');
+
+  let mode = 'none';
+  if (roleIds.length) mode = 'role';
+  else if (departmentIds.length) mode = 'department';
+
+  return {
+    mode,
+    roleIds: mode === 'role' ? roleIds : [],
+    departmentIds: mode === 'department' ? departmentIds : [],
+    applicationIds,
+    /** 派生：是否对外开放（等价于 applicationIds 非空） */
+    externalAccess: applicationIds.length > 0,
+  };
+}
+
 function normalizeAccessRestriction(input) {
   if (!input || typeof input !== 'object') {
     return { mode: 'none', roleIds: [], departmentIds: [], applicationIds: [] };
   }
-  const mode = ['role', 'department', 'application'].includes(input.mode) ? input.mode : 'none';
+  const mode = ['role', 'department'].includes(input.mode) ? input.mode : 'none';
   const roleIds = toIdList(input.roleIds);
   const departmentIds = toIdList(input.departmentIds);
+  // 外部应用访问与内部策略正交：无论 mode 是什么都保留
   const applicationIds = toIdList(input.applicationIds);
-  if (mode === 'application') {
-    return { mode, applicationIds, roleIds: [], departmentIds: [] };
+  if (mode === 'role') {
+    return { mode, roleIds, departmentIds: [], applicationIds };
   }
-  if (mode === 'role') return { mode, roleIds, departmentIds: [], applicationIds: [] };
-  if (mode === 'department') return { mode, roleIds: [], departmentIds, applicationIds: [] };
-  return { mode: 'none', roleIds: [], departmentIds: [], applicationIds: [] };
+  if (mode === 'department') {
+    return { mode, roleIds: [], departmentIds, applicationIds };
+  }
+  return { mode: 'none', roleIds: [], departmentIds: [], applicationIds };
 }
 
 async function syncPermissions(apiServiceId, accessRestriction, transaction) {
@@ -91,16 +91,16 @@ async function syncPermissions(apiServiceId, accessRestriction, transaction) {
         actions: ['invoke'],
       });
     });
-  } else if (normalized.mode === 'application') {
-    normalized.applicationIds.forEach((grantId) => {
-      rows.push({
-        api_service_id: apiServiceId,
-        grant_type: 'application',
-        grant_id: grantId,
-        actions: ['invoke'],
-      });
-    });
   }
+  // 外部应用访问是独立维度：与内部策略同时写，互不覆盖
+  normalized.applicationIds.forEach((grantId) => {
+    rows.push({
+      api_service_id: apiServiceId,
+      grant_type: 'application',
+      grant_id: grantId,
+      actions: ['invoke'],
+    });
+  });
 
   if (rows.length) {
     await BizdataApiServicePermission.bulkCreate(rows, { transaction });
@@ -116,18 +116,12 @@ function assertAccessAllowed(service, authContext, { bypass = false } = {}) {
   const permissions = service?.permissions || [];
   const restriction = permissionsToAccessRestriction(permissions);
 
-  // 外部应用访问：只认集成密钥，且密钥所属应用必须在允许列表内。
-  // 应用 Token 在这里被显式拒绝——外部厂商必须持我方签发的 API Key。
-  if (restriction.mode === 'application') {
-    if (authContext?.kind !== 'integration_key') {
-      throw Object.assign(new Error('该 API 仅允许外部应用持 API Key 调用'), {
-        status: 403,
-        error_code: 'API_KEY_REQUIRED',
-      });
-    }
+  // 集成密钥只看「外部应用访问」这一个独立维度：未开放或应用不在列表 → 拒。
+  // 内部策略（无限制/角色/组织）对它没有意义——外部厂商不是平台用户。
+  if (authContext?.kind === 'integration_key') {
     const applicationId = String(authContext.applicationId || '');
     if (!restriction.applicationIds.includes(applicationId)) {
-      throw Object.assign(new Error('该应用未被允许访问此 API'), {
+      throw Object.assign(new Error('该 API 未开放给外部应用，或该应用不在允许列表'), {
         status: 403,
         error_code: 'APP_NOT_ALLOWED',
       });
