@@ -240,6 +240,7 @@ module.exports = async (ctx, next) => {
         url: ctx.url,
         key_id: result.key.key_id,
       });
+      reachedDownstream = true;
       await next();
       return;
     }
