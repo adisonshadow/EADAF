@@ -187,21 +187,28 @@ async function resolveTriggerApplicationIds(serviceCode) {
   }
 }
 
-async function dispatchOutbound(row, transformedBody) {
+/**
+ * 构造即将发出的 HTTP 请求（不发网络）。
+ * 「发起测试」与真实推送共用这一段，保证测试看到的请求就是会发出去的请求。
+ * 绑定应用但取不到密钥时不抛错，而是带 keyMissing 标记返回，便于测试页展示"缺哪一步"。
+ * @returns {{method,url,headers,query,keyApplicationId,keyApplied,keyMissing,skippedReason}}
+ */
+async function buildOutboundRequest(row, transformedBody) {
   const { headers, query } = buildAuthOptions(row);
   const keyResolution = await resolveDispatchIntegrationKey(row);
 
-  // 绑了应用却没有可用密钥：不发出请求，让失败可见，避免「静默发了个没有凭据的请求」
   if (keyResolution?.missing) {
-    const message = '绑定应用无可用集成密钥，已跳过发送';
-    logger.warn(message, { webhookCode: row.code, bound: keyResolution.ordered });
     return {
-      resp: { ok: false, status: 0, body: null, error: message },
-      status: 'failed',
-      errorMessage: message,
+      method: normalizeHttpMethod(row.http_method),
+      url: row.target_url,
+      headers,
+      query,
+      body: transformedBody,
       keyApplicationId: null,
       keyApplied: false,
-      evaluation: { ok: false, matchedRules: [], httpFailed: true, errorMessage: message },
+      keyMissing: true,
+      keySkippedReason: 'no_integration_key',
+      orderedApplications: keyResolution.ordered,
     };
   }
 
@@ -221,10 +228,39 @@ async function dispatchOutbound(row, transformedBody) {
     });
   }
 
-  const resp = await requestJson(row.target_url, transformedBody, {
+  return {
     method: normalizeHttpMethod(row.http_method),
+    url: row.target_url,
     headers: authApplied.headers,
     query,
+    body: transformedBody,
+    keyApplicationId: keyResolution?.applicationId || null,
+    keyApplied: Boolean(authApplied.applied),
+    keyMissing: false,
+    keySkippedReason: authApplied.skippedReason || null,
+  };
+}
+
+async function dispatchOutbound(row, transformedBody) {
+  const request = await buildOutboundRequest(row, transformedBody);
+
+  if (request.keyMissing) {
+    const message = '绑定应用无可用集成密钥，已跳过发送';
+    logger.warn(message, { webhookCode: row.code, ordered: request.orderedApplications });
+    return {
+      resp: { ok: false, status: 0, body: null, error: message },
+      status: 'failed',
+      errorMessage: message,
+      keyApplicationId: null,
+      keyApplied: false,
+      evaluation: { ok: false, matchedRules: [], httpFailed: true, errorMessage: message },
+    };
+  }
+
+  const resp = await requestJson(request.url, request.body, {
+    method: request.method,
+    headers: request.headers,
+    query: request.query,
   });
 
   const evaluation = evaluateResponse({
@@ -239,8 +275,8 @@ async function dispatchOutbound(row, transformedBody) {
       resp,
       status: 'failed',
       errorMessage: resp.error,
-      keyApplicationId: keyResolution?.applicationId || null,
-      keyApplied: authApplied.applied,
+      keyApplicationId: request.keyApplicationId,
+      keyApplied: request.keyApplied,
       evaluation: {
         ok: false,
         matchedRules: [],
@@ -254,8 +290,8 @@ async function dispatchOutbound(row, transformedBody) {
     resp,
     status: evaluation.ok ? 'success' : 'failed',
     errorMessage: evaluation.ok ? null : (evaluation.errorMessage || resp.error || null),
-    keyApplicationId: keyResolution?.applicationId || null,
-    keyApplied: authApplied.applied,
+    keyApplicationId: request.keyApplicationId,
+    keyApplied: request.keyApplied,
     evaluation,
   };
 }
@@ -441,7 +477,117 @@ async function getTestProfile(id) {
   const w = formatWebhook(row);
   return {
     ...w,
-    hint: '测试将用 Mock Data 运行处置脚本，然后真实调用目标 URL。请确保目标可达。',
+    hint: '两步验证：①「发起测试」只构造请求（跑处置脚本 + 拼鉴权头），确认请求正确；②「推送测试」真实外呼，只要请求发出即算成功，对方响应另行展示。',
+  };
+}
+
+const SENSITIVE_KEY_PATTERN = /authorization|api[-_]?key|token|secret|cookie/i;
+
+/** 预览时脱敏：请求头/query 里像是凭据的值只留头尾 */
+function maskSensitiveMap(map = {}) {
+  const out = {};
+  for (const [key, value] of Object.entries(map || {})) {
+    out[key] = SENSITIVE_KEY_PATTERN.test(key) && value ? maskSecretText(String(value)) : value;
+  }
+  return out;
+}
+
+function maskSecretText(text) {
+  if (!text) return text;
+  if (text.length <= 8) return '******';
+  return `${text.slice(0, 6)}…${text.slice(-4)}`;
+}
+
+function resolveMockInput(row, mockData) {
+  const rawMock = mockData || row.mock_data || '{}';
+  try {
+    return typeof rawMock === 'string' ? JSON.parse(rawMock) : rawMock;
+  } catch {
+    return rawMock;
+  }
+}
+
+/**
+ * 发起测试（只构造请求，不发网络）。
+ *
+ * 用途：先确认「触发 → 处置脚本 → 请求」这一段是否正确，再决定要不要真打外部接口。
+ * 通过标准：脚本能跑通、产出非空 body、目标地址可用、密钥能取到（绑了应用时）。
+ */
+async function previewWebhookRequest(id, { mockData } = {}) {
+  const row = await getWebhookById(id);
+  if (!row) throw Object.assign(new Error('Webhook 不存在'), { status: 404 });
+
+  const start = Date.now();
+  let status = 'success';
+  let errorMessage = null;
+  let transformedBody = null;
+  let request = null;
+  const warnings = [];
+
+  try {
+    const inputData = resolveMockInput(row, mockData);
+
+    if (row.transform_script) {
+      const ctx = buildWebhookScriptContext({ webhook: row });
+      transformedBody = await executeTransformScript(row.transform_script, inputData, ctx);
+    } else {
+      transformedBody = inputData;
+      warnings.push('未配置处置脚本，将原样发送触发数据');
+    }
+
+    if (transformedBody === null || transformedBody === undefined) {
+      throw Object.assign(new Error('处置脚本没有返回内容，无法构造请求'), { status: 400 });
+    }
+
+    const built = await buildOutboundRequest(row, transformedBody);
+    request = {
+      method: built.method,
+      url: built.url,
+      headers: maskSensitiveMap(built.headers),
+      query: maskSensitiveMap(built.query),
+      body: built.body,
+      keyApplied: built.keyApplied,
+      keyApplicationId: built.keyApplicationId,
+    };
+    if (built.keyMissing) {
+      // 请求本身能拼出来，但缺凭据 → 推送一定会被跳过，测试判失败并明确指出
+      status = 'failed';
+      errorMessage = '绑定应用无可用集成密钥：请先为该应用签发集成密钥，或解除绑定应用';
+      warnings.push(errorMessage);
+    } else if (built.keySkippedReason) {
+      warnings.push(`集成密钥未写入请求头（${built.keySkippedReason}）`);
+    }
+    if (!built.url) {
+      throw Object.assign(new Error('未配置目标地址'), { status: 400 });
+    }
+  } catch (error) {
+    status = 'failed';
+    errorMessage = error.message;
+  }
+
+  const durationMs = Date.now() - start;
+  const run = await OutboundWebhookRun.create({
+    webhook_id: id,
+    run_type: 'preview',
+    trigger_data: resolveMockInput(row, mockData),
+    transformed_body: transformedBody,
+    status,
+    error_message: errorMessage,
+    duration_ms: durationMs,
+    insecure: isInsecureUrl(row.target_url),
+  });
+
+  return {
+    runId: run.id,
+    webhookId: id,
+    runType: 'preview',
+    ok: status === 'success',
+    status,
+    errorMessage,
+    durationMs,
+    request,
+    transformedBody,
+    warnings,
   };
 }
 
@@ -458,6 +604,7 @@ async function testWebhook(id, { mockData } = {}) {
   let respStatus = null;
   let respBody = null;
   let evaluation = null;
+  let responseMatched = null;
 
   try {
     const rawMock = mockData || row.mock_data || '{}';
@@ -478,9 +625,14 @@ async function testWebhook(id, { mockData } = {}) {
     const dispatched = await dispatchOutbound(row, transformedBody);
     respStatus = dispatched.resp.status;
     respBody = dispatched.resp.body;
-    status = dispatched.status;
-    errorMessage = dispatched.errorMessage;
     evaluation = dispatched.evaluation;
+
+    // 推送测试只看「请求有没有发出去」：拿到任何 HTTP 状态即视为推送成功。
+    // 对方的响应是否合规属于第二步（responseMatched 单独回传，不参与测试成败）。
+    const delivered = Number(respStatus) > 0;
+    status = delivered ? 'success' : 'failed';
+    errorMessage = delivered ? null : (dispatched.errorMessage || dispatched.resp?.error || '请求未发出');
+    responseMatched = Boolean(evaluation?.ok);
   } catch (err) {
     status = 'failed';
     errorMessage = err.message;
@@ -510,6 +662,10 @@ async function testWebhook(id, { mockData } = {}) {
     transformedBody,
     responseStatus: respStatus,
     responseBody: respBody,
+    /** 推送是否成功：拿到任何 HTTP 状态即 true（不看响应内容） */
+    delivered: status === 'success',
+    /** 响应是否符合契约（第二步的事，不影响测试成败） */
+    responseMatched,
     status,
     errorMessage,
     durationMs,
@@ -625,6 +781,7 @@ module.exports = {
   setWebhookStatus,
   deleteWebhook,
   getTestProfile,
+  previewWebhookRequest,
   testWebhook,
   triggerByApiService,
   listRuns,

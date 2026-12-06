@@ -104,7 +104,23 @@ class OutboundWebhookController {
       const result = await service.testWebhook(ctx.params.id, {
         mockData: mockData ?? mock_data,
       });
-      ctx.body = { code: 200, message: '测试完成', data: result };
+      ctx.body = { code: 200, message: '推送测试完成', data: result };
+    } catch (error) {
+      sendError(ctx, error);
+    }
+  }
+
+  /**
+   * 发起测试：只构造请求（跑处置脚本 + 拼鉴权头），不发网络。
+   * 用于先确认「触发 → 请求」是否正确，再决定要不要真实推送。
+   */
+  static async preview(ctx) {
+    try {
+      const { mockData, mock_data } = ctx.request.body || {};
+      const result = await service.previewWebhookRequest(ctx.params.id, {
+        mockData: mockData ?? mock_data,
+      });
+      ctx.body = { code: 200, message: '请求构造完成', data: result };
     } catch (error) {
       sendError(ctx, error);
     }

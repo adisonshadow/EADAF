@@ -2017,6 +2017,28 @@ declare namespace API {
     errorMessage: string | null;
   };
 
+  /** 「发起测试」结果：只构造请求，不发网络 */
+  type OutboundWebhookPreviewResult = {
+    runId: string;
+    webhookId: string;
+    runType: 'preview';
+    ok: boolean;
+    status: 'success' | 'failed';
+    errorMessage: string | null;
+    durationMs: number;
+    transformedBody: Record<string, unknown> | null;
+    warnings: string[];
+    request: {
+      method: string;
+      url: string;
+      headers: Record<string, string>;
+      query: Record<string, unknown>;
+      body: Record<string, unknown> | null;
+      keyApplied: boolean;
+      keyApplicationId: string | null;
+    } | null;
+  };
+
   type OutboundWebhookTestResult = {
     runId: string;
     webhookId: string;
@@ -2024,6 +2046,10 @@ declare namespace API {
     transformedBody: Record<string, unknown> | null;
     responseStatus: number;
     responseBody: string | null;
+    /** 推送是否成功：拿到任何 HTTP 状态即 true（不看响应内容） */
+    delivered?: boolean;
+    /** 响应是否符合契约（不影响测试成败） */
+    responseMatched?: boolean | null;
     status: 'success' | 'failed';
     errorMessage: string | null;
     durationMs: number;

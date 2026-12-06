@@ -359,11 +359,49 @@ router.get('/:id/test-profile', authWithBuiltinApiGuard, OutboundWebhookControll
 
 /**
  * @swagger
+ * /api/v1/admin/outbound-webhooks/{id}/preview:
+ *   post:
+ *     tags:
+ *       - Admin-OutboundWebhooks
+ *     summary: 发起测试（只构造请求，不发网络） [需要认证]
+ *     description: |
+ *       跑处置脚本 + 拼鉴权头（含绑定的集成密钥），返回**即将发出的请求**：
+ *       method / url / headers（凭据脱敏）/ query / body。
+ *       通过标准：脚本可执行、body 非空、目标地址与密钥可用。
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               mockData:
+ *                 type: string
+ *                 description: 模拟业务 API 返回的 JSON 文本；缺省用 webhook 上保存的 Mock Data
+ *     responses:
+ *       200:
+ *         description: 返回构造结果（ok / request / warnings），不触发外呼
+ */
+router.post('/:id/preview', authWithBuiltinApiGuard, OutboundWebhookController.preview);
+
+/**
+ * @swagger
  * /api/v1/admin/outbound-webhooks/{id}/test:
  *   post:
  *     tags:
  *       - Admin-OutboundWebhooks
- *     summary: 运行真实外呼测试 [需要认证]
+ *     summary: 推送测试（真实外呼，拿到任何 HTTP 状态即成功） [需要认证]
+ *     description: |
+ *       在「发起测试」确认请求正确后调用。只判断**请求有没有发出去**；
+ *       对方响应是否符合契约由 responseMatched 单独回传，不影响测试成败。
  *     security:
  *       - bearerAuth: []
  *     parameters:
@@ -384,7 +422,7 @@ router.get('/:id/test-profile', authWithBuiltinApiGuard, OutboundWebhookControll
  *                 description: 模拟业务 API 返回的 JSON 文本
  *     responses:
  *       200:
- *         description: 测试完成（含 evaluation 规则判定）
+ *         description: 推送结果（delivered / responseMatched / responseStatus / responseBody）
  */
 router.post('/:id/test', authWithBuiltinApiGuard, OutboundWebhookController.test);
 

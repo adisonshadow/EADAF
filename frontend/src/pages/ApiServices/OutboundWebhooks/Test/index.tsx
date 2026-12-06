@@ -1,4 +1,4 @@
-import { PlayCircleOutlined, RobotOutlined } from '@ant-design/icons';
+import { ExperimentOutlined, RobotOutlined, SendOutlined } from '@ant-design/icons';
 import { Alert, Button, Collapse, Descriptions, Space, Spin, Tag, Typography } from 'antd';
 import { message } from '@/utils/antdAppApis';
 import Editor from '@monaco-editor/react';
@@ -9,6 +9,7 @@ import PageContainerTitleWithBack from '@/components/PageContainerTitleWithBack'
 import FixHeaderPage, { useFixHeaderPageScroll } from '@/components/FixHeaderPage';
 import {
   getOutboundWebhookTestProfile,
+  postOutboundWebhookPreview,
   postOutboundWebhookTest,
 } from '@/services/EADAF/api/outboundWebhooks';
 import { isApiSuccess, getApiData } from '@/utils/apiResponse';
@@ -38,9 +39,11 @@ const OutboundWebhookTestPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
   const [profile, setProfile] = useState<API.OutboundWebhookTestProfile>();
   const [mockData, setMockData] = useState('{}');
   const [result, setResult] = useState<API.OutboundWebhookTestResult | null>(null);
+  const [preview, setPreview] = useState<API.OutboundWebhookPreviewResult | null>(null);
   const mockDataRef = useRef(mockData);
   mockDataRef.current = mockData;
 
@@ -74,6 +77,29 @@ const OutboundWebhookTestPage: React.FC = () => {
     void loadProfile();
   }, [id]);
 
+  /** 第一步：发起测试——只构造请求（跑处置脚本 + 拼鉴权头），不发网络 */
+  const handlePreview = async () => {
+    if (!id) return;
+    setPreviewing(true);
+    setPreview(null);
+    try {
+      const res = await postOutboundWebhookPreview(id, { mockData });
+      if (isApiSuccess(res)) {
+        const data = getApiData<API.OutboundWebhookPreviewResult>(res) || null;
+        setPreview(data);
+        if (data?.ok) message.success('请求构造通过');
+        else message.warning(data?.errorMessage || '请求构造未通过');
+      } else {
+        message.error(res.message || '发起测试失败');
+      }
+    } catch {
+      message.error('发起测试失败');
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
+  /** 第二步：推送测试——真实外呼，只要请求发出即算通过 */
   const handleRunTest = async () => {
     if (!id) return;
     setRunning(true);
@@ -81,13 +107,15 @@ const OutboundWebhookTestPage: React.FC = () => {
     try {
       const res = await postOutboundWebhookTest(id, { mockData });
       if (isApiSuccess(res)) {
-        setResult(getApiData<API.OutboundWebhookTestResult>(res) || null);
-        message.success('测试完成');
+        const data = getApiData<API.OutboundWebhookTestResult>(res) || null;
+        setResult(data);
+        if (data?.delivered) message.success('推送已完成');
+        else message.error(data?.errorMessage || '推送失败');
       } else {
-        message.error(res.message || '测试失败');
+        message.error(res.message || '推送测试失败');
       }
     } catch {
-      message.error('测试失败');
+      message.error('推送测试失败');
     } finally {
       setRunning(false);
     }
@@ -117,8 +145,11 @@ const OutboundWebhookTestPage: React.FC = () => {
           <Button className="ai-btn" icon={<RobotOutlined />} onClick={handleAiTest}>
             AI 自动测试
           </Button>
-          <Button type="primary" icon={<PlayCircleOutlined />} loading={running} onClick={() => void handleRunTest()}>
-            运行测试
+          <Button icon={<ExperimentOutlined />} loading={previewing} onClick={() => void handlePreview()}>
+            发起测试
+          </Button>
+          <Button type="primary" icon={<SendOutlined />} loading={running} onClick={() => void handleRunTest()}>
+            推送测试
           </Button>
         </Space>
       }
@@ -136,10 +167,21 @@ const OutboundWebhookTestPage: React.FC = () => {
       {!loading && profile ? (
         <div className="outbound-webhook-test">
           <Alert
-            type="warning"
+            type="info"
             showIcon
-            message="测试将真实调用外部 API"
-            description={`系统会用 Mock Data 运行处置脚本，然后以 ${profile.httpMethod || 'POST'} 调用目标 URL。请确保目标可达且可承受测试请求。`}
+            message="两步验证：先「发起测试」，再「推送测试」"
+            description={(
+              <div>
+                <div>
+                  <b>① 发起测试</b>：用 Mock Data 运行处置脚本并拼出完整请求（含鉴权头），
+                  <b>不发网络</b>。能看到即将发出的 method / URL / headers / body，通过即说明推送能被正确触发与组装。
+                </div>
+                <div style={{ marginTop: 6 }}>
+                  <b>② 推送测试</b>：真实调用外部 API。<b>只要请求发出（拿到任意 HTTP 状态）即算通过</b>；
+                  对方响应是否符合契约单独展示，不影响本次测试成败。
+                </div>
+              </div>
+            )}
             style={{ marginBottom: 16 }}
           />
 
@@ -239,13 +281,67 @@ const OutboundWebhookTestPage: React.FC = () => {
           />
 
           <Space wrap style={{ marginTop: 16, marginBottom: 24 }}>
-            <Button type="primary" icon={<PlayCircleOutlined />} loading={running} onClick={() => void handleRunTest()}>
-              运行测试
+            <Button icon={<ExperimentOutlined />} loading={previewing} onClick={() => void handlePreview()}>
+              发起测试
+            </Button>
+            <Button type="primary" icon={<SendOutlined />} loading={running} onClick={() => void handleRunTest()}>
+              推送测试
             </Button>
             <Button className="ai-btn" icon={<RobotOutlined />} onClick={handleAiTest}>
               AI 自动测试
             </Button>
           </Space>
+
+          {preview ? (
+            <div style={{ marginBottom: 16 }}>
+              <Alert
+                type={preview.ok ? 'success' : 'error'}
+                showIcon
+                message={preview.ok
+                  ? `请求构造通过（耗时 ${preview.durationMs}ms）—— 可进入推送测试`
+                  : `请求构造未通过（耗时 ${preview.durationMs}ms）`}
+                description={preview.errorMessage || undefined}
+                style={{ marginBottom: 12 }}
+              />
+              {preview.warnings?.length ? (
+                <Space wrap style={{ marginBottom: 12 }}>
+                  {preview.warnings.map((w) => (
+                    <Tag key={w} color="orange">{w}</Tag>
+                  ))}
+                </Space>
+              ) : null}
+              <Descriptions bordered size="small" column={1}>
+                <Descriptions.Item label="将发出的请求">
+                  <Space wrap>
+                    <Tag color="blue">{preview.request?.method || '-'}</Tag>
+                    <Text copyable>{preview.request?.url || '-'}</Text>
+                  </Space>
+                </Descriptions.Item>
+                <Descriptions.Item label="请求头（凭据已脱敏）">
+                  <pre style={{ margin: 0, maxHeight: 140, overflow: 'auto', fontSize: 12 }}>
+                    {JSON.stringify(preview.request?.headers || {}, null, 2)}
+                  </pre>
+                </Descriptions.Item>
+                <Descriptions.Item label="Query">
+                  <pre style={{ margin: 0, maxHeight: 100, overflow: 'auto', fontSize: 12 }}>
+                    {JSON.stringify(preview.request?.query || {}, null, 2)}
+                  </pre>
+                </Descriptions.Item>
+                <Descriptions.Item label="请求体（处置脚本输出）">
+                  <pre style={{ margin: 0, maxHeight: 220, overflow: 'auto', fontSize: 12 }}>
+                    {JSON.stringify(preview.request?.body ?? preview.transformedBody, null, 2)}
+                  </pre>
+                </Descriptions.Item>
+                <Descriptions.Item label="集成密钥">
+                  {preview.request?.keyApplied ? (
+                    <Tag color="green">已注入</Tag>
+                  ) : (
+                    <Tag color="orange">未注入</Tag>
+                  )}
+                </Descriptions.Item>
+              </Descriptions>
+            </div>
+          ) : null}
 
           {result ? (
             <div className="outbound-webhook-test__result">
@@ -254,9 +350,25 @@ const OutboundWebhookTestPage: React.FC = () => {
                 items={[
                   {
                     key: 'result',
-                    label: `测试结果（${result.status === 'success' ? '成功' : '失败'}，耗时 ${result.durationMs}ms）`,
+                    label: `推送结果（${result.delivered ? '已发出' : '未发出'}，耗时 ${result.durationMs}ms）`,
                     children: (
                       <Descriptions bordered size="small" column={1}>
+                        <Descriptions.Item label="推送状态">
+                          {result.delivered ? (
+                            <Tag color="success">已发出（测试通过）</Tag>
+                          ) : (
+                            <Tag color="error">未发出（测试失败）</Tag>
+                          )}
+                        </Descriptions.Item>
+                        <Descriptions.Item label="响应是否符合契约（不影响测试成败）">
+                          {result.responseMatched === true ? (
+                            <Tag color="success">符合</Tag>
+                          ) : result.responseMatched === false ? (
+                            <Tag color="orange">不符合</Tag>
+                          ) : (
+                            <Text type="secondary">无法判定</Text>
+                          )}
+                        </Descriptions.Item>
                         <Descriptions.Item label="处置脚本输出（发往外部的 body）">
                           <pre style={{ margin: 0, maxHeight: 200, overflow: 'auto', fontSize: 12 }}>
                             {JSON.stringify(result.transformedBody, null, 2)}
@@ -284,7 +396,7 @@ const OutboundWebhookTestPage: React.FC = () => {
                   },
                   {
                     key: 'evaluation',
-                    label: '规则判定',
+                    label: '响应契约判定（仅参考，不影响测试成败）',
                     children: (
                       <Descriptions bordered size="small" column={1}>
                         <Descriptions.Item label="判定结果">
