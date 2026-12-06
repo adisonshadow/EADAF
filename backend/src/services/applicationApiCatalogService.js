@@ -178,9 +178,11 @@ function buildBuiltinApiTree(apis) {
 
 function isCollectionPipelineAllowedForApp(pipeline, applicationId) {
   if (!pipeline.restrictSources) return true;
-  const allowed = pipeline.applicationIds || [];
-  if (!allowed.length) return true;
-  return allowed.includes(applicationId);
+  const allowed = (pipeline.applicationIds || []).map(String);
+  // 与运行时 audit 保持一致：配了来源限制但白名单为空 → 谁都提交不了，
+  // 文档里也就不该再列出来（旧实现这里直接放行，等于"限制了却没生效"）。
+  if (!allowed.length) return false;
+  return allowed.includes(String(applicationId || ''));
 }
 
 function formatCollectionPipelineForCatalog(row) {
@@ -526,4 +528,5 @@ module.exports = {
   findApplicationByKey,
   matchesApiDataScope,
   parseApiDataScope,
+  isCollectionPipelineAllowedForApp,
 };
