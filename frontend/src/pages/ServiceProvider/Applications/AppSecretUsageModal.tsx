@@ -50,7 +50,7 @@ Content-Type: application/json
         <Title level={5}>使用流程</Title>
         <Paragraph>
           <ol style={{ paddingLeft: 20, margin: 0 }}>
-            <li>在「密钥管理」中生成或复制 <Text code>app_secret</Text>（与 SSO 共用同一密钥）。</li>
+            <li>在「密钥管理」中生成或复制 <Text code>app_secret</Text>（完整密钥仅在生成后显示一次，之后只显示头尾掩码；与 SSO 共用同一密钥）。</li>
             <li>
               贵司<strong>服务端</strong>调用下方接口，提交 <Text code>application_id</Text> 与{' '}
               <Text code>app_secret</Text>，EADAF 校验通过后<strong>签发 JWT Token</strong>（无需在本地自行加密签名）。

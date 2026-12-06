@@ -1,11 +1,34 @@
 const { v4: uuidv4 } = require('uuid');
 const { Provider } = require('../models');
-const { encryptApiKey } = require('../utils/encryption');
+const { encryptApiKey, decryptApiKey } = require('../utils/encryption');
+const { maskSecret, isMaskedSecret } = require('../utils/secretMask');
 const { isValidSlug, resolveUniqueSlug } = require('../constants/aiCapabilities');
 const logger = require('../utils/logger');
 
 function storageOf(value) {
   return value === 'browser' ? 'browser' : 'database';
+}
+
+/**
+ * 回显用的掩码。解密失败（例如 ENCRYPTION_KEY 轮换过）时降级为 null，
+ * 管理端仍可用 apiKeySet 判断「已配置」；此时编辑页不回显掩码，
+ * 保存时不提交该字段即可保留原密钥。
+ */
+function maskStoredApiKey(encrypted) {
+  if (!encrypted) return null;
+  try {
+    return maskSecret(decryptApiKey(encrypted));
+  } catch (error) {
+    logger.warn('解密服务商 API Key 失败，跳过掩码回显', { error: error.message });
+    return null;
+  }
+}
+
+/** 前端把掩码原样提交回来时视为「未修改」 */
+function normalizeApiKeyInput(apiKey) {
+  if (apiKey === undefined) return undefined;
+  if (isMaskedSecret(apiKey)) return undefined;
+  return apiKey;
 }
 
 function formatProvider(provider) {
@@ -17,6 +40,8 @@ function formatProvider(provider) {
     slug: data.slug,
     baseUrl: data.base_url,
     apiKeySet: apiKeyStorage === 'browser' ? false : Boolean(data.api_key_encrypted),
+    // 掩码头尾（例如 sk-d62b3*****eb59）；完整密钥永不回显
+    apiKeyMasked: apiKeyStorage === 'browser' ? null : maskStoredApiKey(data.api_key_encrypted),
     apiKeyStorage,
     adapterType: data.adapter_type,
     isActive: data.is_active,
@@ -77,7 +102,8 @@ class ProviderController {
   }
 
   static async create(ctx) {
-    const { name, slug, baseUrl, apiKey, adapterType = 'openai_compatible' } = ctx.request.body;
+    const { name, slug, baseUrl, adapterType = 'openai_compatible' } = ctx.request.body;
+    const apiKey = normalizeApiKeyInput(ctx.request.body.apiKey);
     const apiKeyStorage = parseApiKeyStorage(ctx.request.body.apiKeyStorage);
 
     if (!name || !baseUrl) {
@@ -165,7 +191,8 @@ class ProviderController {
   }
 
   static async update(ctx) {
-    const { name, slug, baseUrl, apiKey, adapterType, isActive } = ctx.request.body;
+    const { name, slug, baseUrl, adapterType, isActive } = ctx.request.body;
+    const apiKey = normalizeApiKeyInput(ctx.request.body.apiKey);
     const apiKeyStorage = parseApiKeyStorage(ctx.request.body.apiKeyStorage);
 
     try {

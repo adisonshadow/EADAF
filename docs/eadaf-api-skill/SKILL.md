@@ -342,7 +342,7 @@ POST {base_url}/api/v1/admin/api-services
 
 ### 11.2 开发中的版本号怎么升（给 AI）
 
-版本号三段：`主.次.修`。业务应用看应用仓库的 `package.json`，同时有 `eadaf.app.yaml` 的保持两处同号（`pnpm pack:app` 打出的包名与包内版本取自它）；EADAF 平台自身看仓库根 `package.json`。
+版本号三段：`主.次.修`。业务应用看应用仓库的 `package.json`；`eadaf.app.yaml` 里**不需要写 `version`（默认不要写，避免两处漂移）**，只有 `package.json` 没有 `version` 的旧项目才作为可选回退。`pnpm pack:app` 打出的包名与包内版本取自 `package.json`；EADAF 平台自身看仓库根 `package.json`。
 
 | 改动性质 | 升哪一段 | 谁决定 |
 |---|---|---|

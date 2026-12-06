@@ -120,8 +120,10 @@ const router = new Router();
  *           example: "your-client-id"
  *         client_secret:
  *           type: string
- *           description: 应用统一密钥（与 api_connect_config.app_secret 同步，用于SSO JWT签名）
- *           example: "your-client-secret"
+ *           description: |
+ *             应用统一密钥（与 api_connect_config.app_secret 同步，用于SSO JWT签名）。
+ *             响应中只回显掩码（头 8 位 + ***** + 尾 4 位）；提交掩码视为不修改。
+ *           example: "sk-d62b3*****eb59"
  *         issuer:
  *           type: string
  *           format: uri
@@ -181,8 +183,10 @@ const router = new Router();
  *       properties:
  *         app_secret:
  *           type: string
- *           description: 应用统一密钥（密钥管理生成；用于换取应用Token，并作为SSO JWT签名密钥）
- *           example: "a1b2c3d4e5f6..."
+ *           description: |
+ *             应用统一密钥（密钥管理生成；用于换取应用Token，并作为SSO JWT签名密钥）。
+ *             响应中只回显掩码（头 8 位 + ***** + 尾 4 位）；提交掩码视为不修改。
+ *           example: "sk-d62b3*****eb59"
  *         salt:
  *           type: string
  *           description: 历史字段（可选，已不再作为签发依据）
@@ -238,6 +242,10 @@ const router = new Router();
  *           $ref: '#/components/schemas/APIConnectConfig'
  *         api_data_scope:
  *           $ref: '#/components/schemas/APIDataScope'
+ *         secret_configured:
+ *           type: boolean
+ *           description: 是否已生成应用统一密钥（密钥本身只回显掩码）
+ *           example: true
  *         description:
  *           type: string
  *           description: 应用描述

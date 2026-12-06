@@ -39,7 +39,7 @@ class AppDeploymentController {
     }
   }
 
-  /** POST /app/inspect：校验应用目录并回读 eadaf.app.yaml + 应用 package.json 版本 */
+  /** POST /app/inspect：校验应用目录并回读 eadaf.app.yaml + 应用 package.json 版本（yaml.version 可选回退） */
   static async inspectApp(ctx) {
     try {
       const data = await appDeploymentService.inspectAppDir(ctx.request.body?.appDir);

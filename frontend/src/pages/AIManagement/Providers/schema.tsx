@@ -1,6 +1,9 @@
 import type { ProColumns } from '@ant-design/pro-components';
-import { Tag } from 'antd';
+import { Tag, Typography } from 'antd';
 import { readBrowserProviderApiKey } from '@eadaf/ai-base';
+import { maskSecret } from '@/utils/secretMask';
+
+const { Text } = Typography;
 
 export const providerTableColumns: ProColumns<API.AdminProvider>[] = [
   {
@@ -28,11 +31,16 @@ export const providerTableColumns: ProColumns<API.AdminProvider>[] = [
   {
     title: 'API Key',
     dataIndex: 'apiKeySet',
-    width: 100,
+    width: 160,
     render: (_, record) => {
       if (record.apiKeyStorage === 'browser') {
-        const saved = Boolean(readBrowserProviderApiKey(record.id));
-        return <Tag color={saved ? 'processing' : 'warning'}>{saved ? '仅浏览器' : '浏览器未保存'}</Tag>;
+        const masked = maskSecret(readBrowserProviderApiKey(record.id));
+        return masked
+          ? <Text code>{masked}</Text>
+          : <Tag color="warning">浏览器未保存</Tag>;
+      }
+      if (record.apiKeyMasked) {
+        return <Text code>{record.apiKeyMasked}</Text>;
       }
       return (
         <Tag color={record.apiKeySet ? 'success' : 'default'}>

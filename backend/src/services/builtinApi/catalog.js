@@ -1228,7 +1228,7 @@ const BUILTIN_API_CATALOG = [
     routePath: '/api/v1/admin/app-deployment/app/inspect',
     httpMethods: ['POST'],
     actions: ['read'],
-    description: '校验应用目录并回读 eadaf.app.yaml 与应用 package.json 版本',
+    description: '校验应用目录并回读 eadaf.app.yaml 与应用 package.json 版本（版本默认取 package.json，yaml.version 可选）',
   },
   {
     code: 'system:app_deployment:platform_pack',

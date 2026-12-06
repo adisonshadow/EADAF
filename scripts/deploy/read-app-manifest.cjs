@@ -2,6 +2,9 @@
 /**
  * 读取受限的 eadaf.app.yaml，向 stdout 打印一行 JSON。
  * 支持标量、以及 services 下的对象列表。不支持嵌套列表以外的复杂结构。
+ *
+ * `version` 是可选字段：默认不要写，打包版本取应用仓库 package.json 的 version；
+ * 仅当 package.json 没有 version 时，才回退到这里。
  */
 'use strict';
 

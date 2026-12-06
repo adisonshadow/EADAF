@@ -36,9 +36,11 @@
 | 目标 | 默认版本来源 | 回退顺序 |
 |------|--------------|----------|
 | 平台包（`pnpm pack:eadaf`） | 仓库根 `package.json` 的 `version` | `--version` 显式指定 → 根 `package.json` → `0.0.0` |
-| 应用包（`pnpm pack:app`） | **应用仓库** `package.json` 的 `version` | `--version` 显式指定 → 应用 `package.json` → `eadaf.app.yaml` 的 `version` → `0.0.0` |
+| 应用包（`pnpm pack:app`） | **应用仓库** `package.json` 的 `version` | `--version` 显式指定 → 应用 `package.json` → `eadaf.app.yaml` 的 `version`（可选回退，默认不要写）→ `0.0.0` |
 
-摘要区会打印 `版本: x.y.z（来源: package.json（仓库根）/ package.json（应用仓库根）/ eadaf.app.yaml（回退）/ 命令行 --version）`，便于核对包名里的版本。
+摘要区会打印 `版本: x.y.z（来源: package.json（仓库根）/ package.json（应用仓库根）/ eadaf.app.yaml（可选回退）/ 命令行 --version）`，便于核对包名里的版本。
+
+**`eadaf.app.yaml` 的 `version` 是可选项，默认不要写。** 应用版本统一以应用仓库 `package.json` 的 `version` 为准，两处都写只会增加漂移风险；只有没有 `package.json`、或 `package.json` 里没有 `version` 的旧项目才需要它作为回退。旧应用里已经写的 `version` 可以直接删掉，不影响打包。
 
 ### 0.2 Windows 开发机能否打 Linux 包
 
@@ -112,7 +114,7 @@ pnpm offline:patch all                           # web + api
 
 ## 3. 导出应用包
 
-在本仓库根目录执行，源码指向应用仓库。交互顺序：应用目录 → CPU 架构（与 EADAF 包一致）→ 安装 / 升级 / 补丁 →（仅安装包）应用前后端端口 → 版本 → 输出目录。
+在本仓库根目录执行，源码指向应用仓库。交互顺序：应用目录 → CPU 架构（与 EADAF 包一致）→ 安装 / 升级 / 补丁 →（仅安装包）应用前后端端口 → 版本（默认取应用仓库 `package.json`）→ 输出目录。
 
 对应管理端「系统运维 → 应用打包」（仅 DEV 模式，见第 0 节）：页面上填应用目录、点「校验」读回 `eadaf.app.yaml` 与应用 `package.json` 版本后再打包。
 
@@ -121,6 +123,8 @@ pnpm pack:app
 ```
 
 应用仓库根目录需要 `eadaf.app.yaml`。FPCU2 使用 `preset: fpcu2`，示例见 `scripts/deploy/app-presets/fpcu2/eadaf.app.yaml.example`。
+
+`eadaf.app.yaml` 必填 `name`；`applicationCode`、`preset` / `services` 按应用情况填写；`webPort` / `apiPort` 可选。**`version` 可选且默认不要写**：版本号取应用仓库 `package.json` 的 `version`，详见 §0.1。
 
 FPCU2 的应用密钥不再有固定默认值：打包时若未显式提供 `FPCU2_APP_SECRET`，包内 `.env` 只写空占位并附注释，由应用安装流程 / 管理端「应用接入 → 密钥管理」生成后回填，保证平台侧记录与应用服务端一致。已有现场的非空密钥不会被覆盖。
 

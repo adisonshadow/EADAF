@@ -552,7 +552,7 @@ router.delete(
  *                   properties:
  *                     app_secret:
  *                       type: string
- *                       description: 应用密钥
+ *                       description: 完整应用密钥（仅生成时返回一次；之后列表/详情只回显头尾掩码）
  *                       example: "a1b2c3d4e5f6g7h8i9j0..."
  *       400:
  *         description: 请求参数错误

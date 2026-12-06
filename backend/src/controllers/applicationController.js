@@ -18,6 +18,7 @@ const { getPublicApiCatalog } = require('../services/applicationApiCatalogServic
 const { getPublicApiOpenApi } = require('../services/applicationApiOpenApiService');
 const { existsBuiltinApiCode } = require('../services/builtinApi/catalog');
 const { redactFields } = require('../utils/redactFields');
+const { maskSecret, stripUnchangedSecretFields } = require('../utils/secretMask');
 
 const SYSTEM_APPLICATION_CODE = 'EADAF';
 const APP_SECRET_REDACT_PATHS = [
@@ -32,7 +33,7 @@ function redactApplicationSnapshot(appLike) {
   if (!appLike) return appLike;
   const raw = typeof appLike.toJSON === 'function' ? appLike.toJSON() : { ...appLike };
   const out = redactFields(raw, ['app_secret', 'client_secret'], APP_SECRET_REDACT_PATHS);
-  // 密钥本身不回显，但要告诉管理端「是否已配置」，否则无法区分未生成/已生成
+  // 完整密钥不回显（对外响应只给掩码），但要告诉管理端「是否已配置」
   out.secret_configured = Boolean(
     raw.api_connect_config?.app_secret
     || raw.sso_config?.client_secret
@@ -41,23 +42,30 @@ function redactApplicationSnapshot(appLike) {
   return out;
 }
 /**
- * 对外响应用的应用序列化：在审计快照脱敏的基础上，把密钥字段直接移除。
- * 审计日志里保留 `[REDACTED]` 便于确认“确实有值”，但 API 响应不应回显占位符，
- * 否则前端会把 `[REDACTED]` 当成真实密钥展示。
+ * 对外响应用的应用序列化：在审计快照脱敏的基础上，把密钥字段改成「头 + ***** + 尾」的掩码。
+ *
+ * 完整密钥只在生成接口返回一次；管理端再次打开时只能靠掩码辨认存的是哪一把。
+ * 写回接口会识别 `*****` 掩码并忽略，避免把展示值当成新密钥覆盖。
  */
 function toPublicApplication(appLike) {
-  const out = redactApplicationSnapshot(appLike);
+  const raw = typeof appLike?.toJSON === 'function' ? appLike.toJSON() : (appLike || {});
+  const out = redactApplicationSnapshot(raw);
   if (out?.sso_config && typeof out.sso_config === 'object') {
     delete out.sso_config.client_secret;
     delete out.sso_config.salt;
     delete out.sso_config.secret;
+    const maskedClientSecret = maskSecret(raw.sso_config?.client_secret);
+    if (maskedClientSecret) out.sso_config.client_secret = maskedClientSecret;
   }
   if (out?.api_connect_config && typeof out.api_connect_config === 'object') {
     delete out.api_connect_config.app_secret;
     delete out.api_connect_config.salt;
+    const maskedAppSecret = maskSecret(raw.api_connect_config?.app_secret);
+    if (maskedAppSecret) out.api_connect_config.app_secret = maskedAppSecret;
   }
   return out;
 }
+
 function normalizeBizdataScopeCodes(value) {
   if (value === undefined) return undefined;
   if (!Array.isArray(value)) {
@@ -567,16 +575,40 @@ class ApplicationController {
         return;
       }
 
-      const mergedSsoConfig = sso_config !== undefined
+      const incomingSsoConfig = stripUnchangedSecretFields(sso_config, ['client_secret']);
+      let mergedSsoConfig = sso_config !== undefined
         ? {
             ...(application.sso_config || {}),
-            ...sso_config,
+            ...incomingSsoConfig,
             login_page: mergeSsoLoginPage(
               application.sso_config?.login_page,
               sso_config.login_page,
             ),
           }
         : application.sso_config;
+
+      const incomingApiConnectConfig = stripUnchangedSecretFields(
+        api_connect_config,
+        ['app_secret'],
+      );
+      const mergedApiConnectConfig = api_connect_config !== undefined
+        ? {
+            ...(application.api_connect_config || {}),
+            ...incomingApiConnectConfig,
+          }
+        : application.api_connect_config;
+
+      // 密钥管理生成的是「应用统一密钥」：改 app_secret 时同步 SSO client_secret，
+      // 避免两个字段各存一把导致换 Token 能过、OAuth 又 401。
+      const nextAppSecret = incomingApiConnectConfig && typeof incomingApiConnectConfig === 'object'
+        ? incomingApiConnectConfig.app_secret
+        : undefined;
+      if (typeof nextAppSecret === 'string' && nextAppSecret) {
+        mergedSsoConfig = {
+          ...(mergedSsoConfig || {}),
+          client_secret: nextAppSecret,
+        };
+      }
 
       if (sso_enabled && mergedSsoConfig) {
         if (!mergedSsoConfig.protocol || mergedSsoConfig.protocol !== 'OIDC') {
@@ -681,7 +713,7 @@ class ApplicationController {
         sso_enabled,
         sso_config: mergedSsoConfig,
         api_enabled,
-        api_connect_config,
+        api_connect_config: mergedApiConnectConfig,
         api_data_scope,
         builtin_api_scope: builtinApiScopeUpdate,
         outbound_webhook_scope: outboundWebhookScopeUpdate,

@@ -181,6 +181,22 @@ function readPackageVersion(dir) {
   }
 }
 
+/**
+ * 解析应用包版本：应用仓库 package.json 优先；
+ * eadaf.app.yaml 的 version 是可选回退（默认不要写），只在 package.json 没有 version 时使用。
+ */
+function resolveAppVersion(appPackageVersion, manifestVersion) {
+  const packageVersion = typeof appPackageVersion === 'string' ? appPackageVersion.trim() : '';
+  const yamlVersion = typeof manifestVersion === 'string' ? manifestVersion.trim() : '';
+  if (packageVersion) {
+    return { version: packageVersion, source: 'package.json（应用仓库根）' };
+  }
+  if (yamlVersion) {
+    return { version: yamlVersion, source: 'eadaf.app.yaml（可选回退，package.json 无 version）' };
+  }
+  return { version: '0.0.0', source: '默认 0.0.0' };
+}
+
 module.exports = {
   REPO_ROOT,
   IS_WINDOWS,
@@ -195,4 +211,5 @@ module.exports = {
   toBashPath,
   fromBashPath,
   readPackageVersion,
+  resolveAppVersion,
 };

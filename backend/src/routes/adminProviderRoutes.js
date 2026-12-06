@@ -31,6 +31,11 @@ const router = new Router({
  *           type: boolean
  *           example: true
  *           description: 数据库中是否已配置 API Key（browser 模式恒为 false）
+ *         apiKeyMasked:
+ *           type: string
+ *           nullable: true
+ *           example: sk-d62b3*****eb59
+ *           description: 已保存 API Key 的掩码回显（头 8 位 + ***** + 尾 4 位）；完整密钥永不回显
  *         apiKeyStorage:
  *           type: string
  *           enum: [database, browser]
@@ -101,7 +106,7 @@ const router = new Router({
  *                 type: string
  *               apiKey:
  *                 type: string
- *                 description: apiKeyStorage=browser 时忽略，不会入库
+ *                 description: apiKeyStorage=browser 时忽略，不会入库；需传完整密钥，不要传回显掩码
  *               apiKeyStorage:
  *                 type: string
  *                 enum: [database, browser]
@@ -176,7 +181,9 @@ router.post('/', authWithBuiltinApiGuard, operationAudit({
  *                 type: string
  *               apiKey:
  *                 type: string
- *                 description: apiKeyStorage=browser 时忽略，不会入库
+ *                 description: |
+ *                   传完整密钥时覆盖原密钥；传原样回显的掩码（含 *****）视为不修改；
+ *                   apiKeyStorage=browser 时忽略，不会入库
  *               apiKeyStorage:
  *                 type: string
  *                 enum: [database, browser]

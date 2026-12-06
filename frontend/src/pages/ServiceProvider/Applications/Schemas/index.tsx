@@ -8,6 +8,7 @@ import { QuestionCircleOutlined } from "@ant-design/icons";
 import { useState, useMemo } from "react";
 import { Form } from 'antd';
 import { postApplicationsIdGenerateSecret } from "@/services/EADAF/api/applications";
+import { isMaskedSecret } from '@/utils/secretMask';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -270,6 +271,14 @@ const Page: React.FC = () => {
   const [form] = Form.useForm();
   const [helpModalVisible, setHelpModalVisible] = useState(false);
 
+  /** 帮助示例里不放掩码，避免被误当成真实密钥复制 */
+  const getSecretForDocs = () => {
+    const value = form.getFieldValue(['api_connect_config', 'app_secret']);
+    return typeof value === 'string' && value && !isMaskedSecret(value)
+      ? value
+      : '<您的应用私钥>';
+  };
+
   const fieldDefinitions = useMemo(() => {
     return [
       ...baseFields,
@@ -331,7 +340,7 @@ const Page: React.FC = () => {
                       title: "客户端密钥",
                       dataIndex: ["sso_config", "client_secret"],
                       valueType: 'text',
-                      tooltip: "OIDC客户端密钥"
+                      tooltip: "OIDC客户端密钥（与应用统一密钥同步）。以掩码显示；保持原样保存不会修改"
                     },
                     {
                       title: "发行者URL",
@@ -419,6 +428,7 @@ const Page: React.FC = () => {
                           dataIndex: ["api_connect_config", "app_secret"],
                           valueType: 'text',
                           readonly: true,
+                          tooltip: "密钥以「头 + ***** + 尾」的掩码显示；保持原样保存不会修改，需要更换请重新生成",
                           colProps: {
                             span: 12,
                           },
@@ -473,7 +483,7 @@ const Page: React.FC = () => {
                                             <p>1. 在请求头中添加以下字段：</p>
                                             <pre>
                                               {`X-API-Key: ${form.getFieldValue(['api_connect_config', 'app_key'])}
-X-API-Sign: ${form.getFieldValue(['api_connect_config', 'app_secret'])}`}
+X-API-Sign: ${getSecretForDocs()}`}
                                             </pre>
                                             <p>2. 签名生成规则：</p>
                                             <pre>
@@ -522,7 +532,7 @@ timestamp = 当前时间戳（毫秒）`}
           <p>1. 在请求头中添加以下字段：</p>
           <pre>
             {`X-API-Key: ${form.getFieldValue(['api_connect_config', 'app_key'])}
-X-API-Sign: ${form.getFieldValue(['api_connect_config', 'app_secret'])}`}
+X-API-Sign: ${getSecretForDocs()}`}
           </pre>
           <p>2. 签名生成规则：</p>
           <pre>

@@ -28,7 +28,7 @@ usage() {
   --patch web,api               补丁种类（数据补丁 bizdata 已暂时停用）
   --web-port N                  仅安装包
   --api-port N                  仅安装包
-  --version VER
+  --version VER                 覆盖默认版本（默认取应用 package.json 的 version）
   --out DIR                     默认 <仓库>/deploy-artifacts/APP
   --non-interactive --yes
   --ignore-diagnostics          前端跳过 tsc，类型错误和警告不中断打包
@@ -108,12 +108,12 @@ if [[ ! -f "$MANIFEST_FILE" ]]; then
 请在应用根目录添加 eadaf.app.yaml。FPCU2 可写成:
 
 name: fpcu2
-version: 1.0.0
 preset: fpcu2
 applicationCode: FPCU
 webPort: 13308
 apiPort: 13303
 
+版本号不用写在这里：默认取应用仓库 package.json 的 version。
 示例文件: scripts/deploy/app-presets/fpcu2/eadaf.app.yaml.example
 EOF
   exit 1
@@ -128,7 +128,8 @@ APP_NAME="$(meta_get name)"
 PRESET="$(meta_get preset)"
 APP_CODE="$(meta_get applicationCode)"
 # 默认版本以应用仓库的 package.json 为准（历史实现只读 eadaf.app.yaml，容易与 package.json 漂移）；
-# yaml 的 version 仅作为回退。来源标注在交互问答之后再定，避免用户改了版本却仍标着旧来源。
+# eadaf.app.yaml 的 version 是可选项、默认不要写，仅在 package.json 无 version 时回退。
+# 来源标注在交互问答之后再定，避免用户改了版本却仍标着旧来源。
 EXPLICIT_VERSION="$VERSION"
 APP_PACKAGE_VERSION="$(package_version_at "$APP_DIR")"
 MANIFEST_VERSION="$(meta_get version)"
@@ -171,7 +172,7 @@ if [[ -n "$EXPLICIT_VERSION" ]]; then
   if [[ -n "$APP_PACKAGE_VERSION" && "$VERSION" == "$APP_PACKAGE_VERSION" ]]; then
     VERSION_SOURCE="package.json（应用仓库根）"
   elif [[ -n "$MANIFEST_VERSION" && "$VERSION" == "$MANIFEST_VERSION" ]]; then
-    VERSION_SOURCE="eadaf.app.yaml（回退，package.json 无 version）"
+    VERSION_SOURCE="eadaf.app.yaml（可选回退，package.json 无 version）"
   else
     VERSION_SOURCE="命令行 --version"
   fi
@@ -182,9 +183,9 @@ elif [[ -n "$MANIFEST_VERSION" && "$VERSION" == "$MANIFEST_VERSION" ]]; then
 elif [[ -n "$APP_PACKAGE_VERSION" ]]; then
   VERSION_SOURCE="手动输入（默认来自 package.json $APP_PACKAGE_VERSION）"
 elif [[ -n "$MANIFEST_VERSION" ]]; then
-  VERSION_SOURCE="手动输入（默认来自 eadaf.app.yaml $MANIFEST_VERSION）"
+  VERSION_SOURCE="手动输入（默认来自 eadaf.app.yaml $MANIFEST_VERSION；建议改用 package.json）"
 else
-  VERSION_SOURCE="手动输入（package.json 与 eadaf.app.yaml 都没有 version）"
+  VERSION_SOURCE="手动输入（package.json 无 version，eadaf.app.yaml 也未写 version）"
 fi
 
 NEED_WEB=0; NEED_API=0; NEED_BIZ=0; PATCH_SLUG=""

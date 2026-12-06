@@ -173,7 +173,7 @@ export async function getAppDeploymentStatus() {
   );
 }
 
-/** 校验应用目录（eadaf.app.yaml + 应用 package.json 版本） */
+/** 校验应用目录（eadaf.app.yaml + 应用 package.json 版本；yaml.version 可选，版本默认取 package.json） */
 export async function postAppDirInspect(appDir: string) {
   return request<{ code: number; message: string; data: AppDirInspection }>(
     `${BASE}/app/inspect`,

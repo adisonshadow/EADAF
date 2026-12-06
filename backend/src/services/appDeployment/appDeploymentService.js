@@ -4,6 +4,7 @@
  * 应用部署（导航「应用部署」）后端能力：
  * - 状态探测：DEV 模式、平台/应用默认版本（各自 package.json）、bash / pnpm 可用性、脚本与输出目录；
  * - 应用目录校验：读 eadaf.app.yaml + 应用 package.json，给「发布应用」页预填参数；
+ *   eadaf.app.yaml 的 version 可选（默认不要写），打包版本以应用 package.json 为准，仅作回退；
  * - 触发打包：拼装 pack-eadaf.sh / pack-app.sh 参数后交给 packJobService 执行。
  *
  * 前置条件：仅 DEV 模式（后端 NODE_ENV=development）可用，服务端强制校验。
@@ -19,6 +20,7 @@ const {
   resolveBash,
   resolvePnpm,
   readPackageVersion,
+  resolveAppVersion,
   fileExists,
   dirExists,
 } = require('./packRuntime');
@@ -162,7 +164,7 @@ function getStatus() {
   };
 }
 
-/** 校验应用目录并读取 eadaf.app.yaml + 应用 package.json（版本以 package.json 为准）。 */
+/** 校验应用目录并读取 eadaf.app.yaml + 应用 package.json（版本以 package.json 为准；yaml.version 可选回退）。 */
 async function inspectAppDir(rawDir) {
   const appDir = normalizeDir(rawDir, '应用目录', null);
   if (!dirExists(appDir)) throw bad(`应用目录不存在或不是目录：${appDir}`);
@@ -186,12 +188,9 @@ async function inspectAppDir(rawDir) {
 
   const appPackageVersion = readPackageVersion(appDir);
   const manifestVersion = manifest.version ? String(manifest.version).trim() : null;
-  const appVersion = appPackageVersion || manifestVersion || '0.0.0';
-  const versionSource = appPackageVersion
-    ? 'package.json（应用仓库根）'
-    : manifestVersion
-      ? 'eadaf.app.yaml（回退）'
-      : '默认 0.0.0';
+  const resolvedVersion = resolveAppVersion(appPackageVersion, manifestVersion);
+  const appVersion = resolvedVersion.version;
+  const versionSource = resolvedVersion.source;
 
   return {
     appDir,

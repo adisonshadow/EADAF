@@ -54,6 +54,7 @@ import {
 import { buildApplicationApiDocsUrl } from '@/utils/applicationApiDocsUrl';
 import { getApplications, putApplicationsId, postApplicationsIdGenerateSecret } from '@/services/EADAF/api/applications';
 import { isApiSuccess, parseApiListResponse, getApiData } from '@/utils/apiResponse';
+import { isMaskedSecret } from '@/utils/secretMask';
 import { DEFAULT_PRO_TABLE_OPTIONS } from '@/constants/proTable';
 import { useProTableSearchCollapse } from '@/hooks/useProTableSearchCollapse';
 import { TableActionButton, TableActions, TABLE_ACTION_COLUMN_BASE } from '@/components/TableActions';
@@ -70,7 +71,7 @@ interface ApplicationRecord extends API.Application {
   builtin_api_scope?: API.BuiltinApiScope;
   outbound_webhook_scope?: API.OutboundWebhookScope;
   bizdata_scope_codes?: string[];
-  /** 后端脱敏后仍告知「是否已生成统一密钥」，密钥本身不回显 */
+  /** 后端脱敏后仍告知「是否已生成统一密钥」；已生成的密钥只回显掩码 */
   secret_configured?: boolean;
 }
 
@@ -420,6 +421,10 @@ const Page: React.FC = () => {
     () => (currentApplication?.code ? buildApplicationApiDocsUrl(currentApplication.code) : ''),
     [currentApplication?.code],
   );
+  // 生成成功后本页持有完整密钥；再次打开时后端只回显「头 + ***** + 尾」的掩码
+  const displayedAppSecret = currentApplication?.api_connect_config?.app_secret
+    || currentApplication?.sso_config?.client_secret;
+  const displayedAppSecretMasked = isMaskedSecret(displayedAppSecret);
 
   const [state, setState] = useSetState<any>({
     tableColumns: augmentColumnsWithChatReference<ApplicationRecord>(
@@ -680,6 +685,7 @@ const Page: React.FC = () => {
             ...currentApplication,
             secret_configured: true,
             api_connect_config: {
+              ...currentApplication.api_connect_config,
               app_secret: secret,
             },
             sso_config: {
@@ -710,20 +716,22 @@ const Page: React.FC = () => {
       
       const values = await ssoConfigForm.validateFields();
       
-      // 构建SSO配置，包含自动生成的字段
+      // 密钥（client_secret）只由「密钥管理」生成/轮换；这里不要回传，
+      // 否则会把回显的掩码写回库，或把未变更的密钥置空。后端会与旧配置合并。
+      const ssoValues: API.SSOConfig = { ...(values.sso_config || {}) };
+      delete ssoValues.client_secret;
       const ssoConfig = {
         ...currentApplication.sso_config,
-        ...values.sso_config,
-        protocol: 'OIDC',
+        ...ssoValues,
+        protocol: 'OIDC' as const,
         base_url: window.location.origin,
         client_id: currentApplication.code,
         issuer: window.location.origin,
-        client_secret: currentApplication.sso_config?.client_secret
-          || currentApplication.api_connect_config?.app_secret,
         redirect_uri_use_system_host: !!values.sso_config?.redirect_uri_use_system_host,
         redirect_uri_dev_enabled: !!values.sso_config?.redirect_uri_dev_enabled,
         redirect_uri_dev_use_system_host: !!values.sso_config?.redirect_uri_dev_use_system_host,
       };
+      delete ssoConfig.client_secret;
       
       const response = await putApplicationsId(
         { id: currentApplication.application_id || '' },
@@ -1056,23 +1064,26 @@ const Page: React.FC = () => {
         <div style={{ padding: '20px 0' }}>
           
           <div style={{ marginBottom: 20 }}>
-            {(currentApplication?.api_connect_config?.app_secret
-              || currentApplication?.sso_config?.client_secret) ? (
+            {displayedAppSecret ? (
               <>
-                <h5><FileDoneOutlined /> 已经生成的密钥</h5>
+                <h5><FileDoneOutlined /> 已生成的密钥{displayedAppSecretMasked ? '（掩码）' : ''}</h5>
                 <Text
-                  copyable
+                  copyable={displayedAppSecretMasked ? false : { text: displayedAppSecret }}
                   style={{ fontSize: 14 }}
                 >
-                  {currentApplication?.api_connect_config?.app_secret
-                    || currentApplication?.sso_config?.client_secret}
+                  {displayedAppSecret}
                 </Text>
+                <div style={{ marginTop: 8, fontSize: 12, color: '#666' }}>
+                  {displayedAppSecretMasked
+                    ? '仅显示头尾用于辨认；完整密钥只在生成时显示一次，遗失请重新生成（旧密钥立即失效）。'
+                    : '请立即复制保存；关闭后再次打开只显示掩码。'}
+                </div>
               </>
             ) : currentApplication?.secret_configured ? (
               <>
                 <h5><FileDoneOutlined /> 已生成统一密钥</h5>
                 <Text type="secondary">
-                  出于安全考虑，密钥不会再次回显；如已遗失请重新生成（旧密钥立即失效）。
+                  当前密钥是旧版数据，无法回显掩码；如已遗失请重新生成（旧密钥立即失效）。
                 </Text>
               </>
             ) : null}

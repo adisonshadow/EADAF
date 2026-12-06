@@ -25,6 +25,8 @@ declare namespace API {
     slug?: string;
     baseUrl?: string;
     apiKeySet?: boolean;
+    /** 已保存 API Key 的掩码回显（头 + ***** + 尾）；完整密钥不回显 */
+    apiKeyMasked?: string;
     /** database=密钥在数据库；browser=只存在浏览器 */
     apiKeyStorage?: 'database' | 'browser';
     adapterType?: string;
@@ -36,7 +38,7 @@ declare namespace API {
   };
 
   type APIConnectConfig = {
-    /** 应用API私钥（由服务端生成） */
+    /** 应用API私钥（由服务端生成）；读接口只回显掩码，生成接口返回完整值 */
     app_secret?: string;
     /** 签名盐值（旧版兼容，新版统一密钥不再依赖） */
     salt?: string;
@@ -84,6 +86,8 @@ declare namespace API {
     outbound_webhook_scope?: OutboundWebhookScope;
     /** 业务数据 Scope 编码列表 */
     bizdata_scope_codes?: string[];
+    /** 是否已生成应用统一密钥（密钥本身只回显掩码） */
+    secret_configured?: boolean;
     /** 应用描述 */
     description?: string;
     /** 创建时间 */
@@ -641,7 +645,7 @@ declare namespace API {
     base_url?: string;
     /** OIDC客户端ID */
     client_id?: string;
-    /** OIDC客户端密钥 */
+    /** OIDC客户端密钥；读接口只回显掩码（与应用统一密钥同步） */
     client_secret?: string;
     /** OIDC发行者URL */
     issuer?: string;

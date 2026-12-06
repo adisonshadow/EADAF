@@ -439,7 +439,7 @@ const PublishAppPage: React.FC = () => {
                         />
                       </Form.Item>
 
-                      {cachedHint && (
+                      {/* {cachedHint && (
                         <Alert
                           type="info"
                           showIcon
@@ -449,7 +449,7 @@ const PublishAppPage: React.FC = () => {
                           description={cachedHint}
                           onClose={() => setCachedHint(null)}
                         />
-                      )}
+                      )} */}
 
                       {inspection && (
                         <Descriptions
@@ -620,7 +620,7 @@ const PublishAppPage: React.FC = () => {
                                 message: '只能包含字母、数字与 . _ + -',
                               },
                             ]}
-                            extra="默认取应用仓库 package.json 的 version（eadaf.app.yaml 的 version 仅作回退）"
+                            extra="默认取应用仓库 package.json 的 version；eadaf.app.yaml 的 version 可省略（默认不要写），仅在 package.json 无 version 时回退"
                           >
                             <Input placeholder="1.0.0" />
                           </Form.Item>

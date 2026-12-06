@@ -49,7 +49,7 @@ router.get('/guide', authWithBuiltinApiGuard, AppDeploymentController.getGuide);
  * /api/v1/admin/app-deployment/app/inspect:
  *   post:
  *     tags: [System]
- *     summary: 校验业务应用目录（eadaf.app.yaml + 应用 package.json 版本） [需要认证]
+ *     summary: 校验业务应用目录（eadaf.app.yaml + 应用 package.json 版本；yaml.version 可选） [需要认证]
  *     security: [{ bearerAuth: [] }]
  *     requestBody:
  *       content:
@@ -61,7 +61,7 @@ router.get('/guide', authWithBuiltinApiGuard, AppDeploymentController.getGuide);
  *               appDir: { type: string, description: '应用仓库根目录（含 eadaf.app.yaml）' }
  *     responses:
  *       200:
- *         description: 校验通过，返回应用名/编码/preset/版本（默认取应用 package.json，回退 eadaf.app.yaml）
+ *         description: 校验通过，返回应用名/编码/preset/版本（默认取应用 package.json；eadaf.app.yaml 的 version 可选，默认不要写，仅作回退）
  */
 router.post('/app/inspect', authWithBuiltinApiGuard, AppDeploymentController.inspectApp);
 
@@ -135,7 +135,7 @@ router.post(
  *               patch: { type: array, items: { type: string, enum: [web, api] } }
  *               webPort: { type: integer }
  *               apiPort: { type: integer }
- *               version: { type: string, description: '默认取应用 package.json version' }
+ *               version: { type: string, description: '默认取应用 package.json version；eadaf.app.yaml 的 version 可选，默认不要写' }
  *               outDir: { type: string, description: '默认 <仓库>/deploy-artifacts/APP' }
  *               ignoreDiagnostics: { type: boolean, default: true, description: '是否忽略语法错误/警告。默认 true：前端镜像构建跳过 tsc，只执行 vite build。false 时按应用原构建命令，tsc 失败则打包失败' }
  *     responses:

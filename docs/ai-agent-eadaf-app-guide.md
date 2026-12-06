@@ -20,7 +20,7 @@ Agent 不能猜这些。缺一项就先停下来问，不要写死一个看起�
 | 本应用端口 | 浏览器只访问这一处 | 开发和部署都是 `9006` |
 | 公开目录地址 | 用代号解析 `application_id`，不要把 UUID 写死 | `GET /api/v1/applications-public/NCDP/api-catalog`（应用创建并启用 API 后才有内容） |
 | 集成文档和示例位置 | 对照平台约定，而不是照抄旧示例里已经过时的写法 | `D:\DEV\EADAF\docs\external-app-integration-guide.md`、`D:\DEV\EADAF\docs\eadaf-api-skill\SKILL.md`、`D:\DEV\EADAF\app_example` |
-| `eadaf.app.yaml` 样例 | 打包描述。样例短，是因为平台里有对应 preset | `D:\DEV\Asset-Management-Hub803\FPCU2\eadaf.app.yaml` 只有 `preset: fpcu2`。没有 `ncdp` preset 时必须自己写 `services` |
+| `eadaf.app.yaml` 样例 | 打包描述。样例短，是因为平台里有对应 preset；包版本取应用仓库 `package.json`，`eadaf.app.yaml` 的 `version` 默认不要写 | `D:\DEV\Asset-Management-Hub803\FPCU2\eadaf.app.yaml` 只有 `preset: fpcu2`。没有 `ncdp` preset 时必须自己写 `services` |
 
 人还要说清楚：这是内部演示还是要公开。密钥进不进仓库，由人明确说。默认做法是密钥只留在服务端环境变量里。
 

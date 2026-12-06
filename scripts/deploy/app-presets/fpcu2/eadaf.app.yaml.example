@@ -1,6 +1,6 @@
 # 放到应用仓库根目录，文件名 eadaf.app.yaml
+# version 可选：默认不要写，打包版本取应用仓库 package.json 的 version
 name: fpcu2
-version: 1.0.0
 preset: fpcu2
 applicationCode: FPCU
 webPort: 13308

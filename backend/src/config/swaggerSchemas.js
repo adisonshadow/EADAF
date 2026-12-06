@@ -78,6 +78,12 @@ const schemas = {
       slug: str('唯一标识', 'deepseek'),
       baseUrl: str('API 根地址', 'https://api.deepseek.com'),
       apiKeySet: bool('数据库中是否已配置 API Key（浏览器模式恒为 false）'),
+      apiKeyMasked: {
+        type: 'string',
+        nullable: true,
+        description: '已保存 API Key 的掩码回显（头 8 位 + ***** + 尾 4 位）；完整密钥永不回显',
+        example: 'sk-d62b3*****eb59',
+      },
       apiKeyStorage: { type: 'string', enum: ['database', 'browser'], description: 'API Key 存放位置。browser 时密钥不入库' },
       adapterType: str('适配器类型', 'openai_compatible'),
       isActive: bool('是否启用'),

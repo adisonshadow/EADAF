@@ -74,7 +74,7 @@ export function registerProviderModelTools() {
 
   registerFunctionCall({
     name: 'aibase_get_provider',
-    description: '获取 AI 服务商详情（不含 apiKey 明文，仅 apiKeySet）',
+    description: '获取 AI 服务商详情（不含 apiKey 明文，仅 apiKeySet 与 apiKeyMasked 掩码）',
     parameters: {
       type: 'object',
       properties: { providerId: { type: 'string' } },

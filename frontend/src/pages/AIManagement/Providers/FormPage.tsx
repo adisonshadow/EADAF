@@ -23,6 +23,7 @@ import {
   postAdminProviders,
 } from '@/services/EADAF/api/adminProviders';
 import { getApiData, isApiSuccess } from '@/utils/apiResponse';
+import { isMaskedSecret, maskSecret } from '@/utils/secretMask';
 import { ADAPTER_TYPE_OPTIONS, SLUG_PATTERN } from '../constants';
 import { useInitialState } from '@/providers/InitialStateProvider';
 
@@ -45,6 +46,9 @@ const ProviderFormPage: React.FC<ProviderFormPageProps> = ({ mode }) => {
   const [loading, setLoading] = useState(mode !== 'create');
   const [saving, setSaving] = useState(false);
   const [storedInBrowser, setStoredInBrowser] = useState(false);
+  const [apiKeyConfigured, setApiKeyConfigured] = useState(false);
+  /** 表单里预填的掩码；提交时值仍是它（或任意掩码）就不改密钥 */
+  const [maskedApiKey, setMaskedApiKey] = useState<string | undefined>();
   const { initialState } = useInitialState();
   const allowBrowserApiKey = Boolean(initialState?.systemFeatures?.allowBrowserApiKey);
   const apiKeyBrowserOnly = Form.useWatch('apiKeyBrowserOnly', form);
@@ -71,10 +75,16 @@ const ProviderFormPage: React.FC<ProviderFormPageProps> = ({ mode }) => {
         return;
       }
       const browserOnly = data.apiKeyStorage === 'browser';
+      const browserApiKey = browserOnly ? readBrowserProviderApiKey(data.id) : undefined;
+      // 数据库里的密钥只回显掩码；浏览器模式的密钥可读，也统一按掩码展示，
+      // 避免再次打开就明文摊在页面上。提交时掩码原样带回表示不修改。
+      const nextMaskedApiKey = data.apiKeyMasked || maskSecret(browserApiKey);
       setStoredInBrowser(browserOnly);
+      setApiKeyConfigured(browserOnly ? Boolean(browserApiKey) : Boolean(data.apiKeySet));
+      setMaskedApiKey(nextMaskedApiKey);
       form.setFieldsValue({
         ...data,
-        apiKey: browserOnly ? (readBrowserProviderApiKey(data.id) || undefined) : undefined,
+        apiKey: nextMaskedApiKey,
         apiKeyBrowserOnly: browserOnly,
       });
     } catch {
@@ -97,6 +107,8 @@ const ProviderFormPage: React.FC<ProviderFormPageProps> = ({ mode }) => {
       form.resetFields();
       form.setFieldsValue({ adapterType: 'openai_compatible', isActive: true, apiKeyBrowserOnly: false });
       setStoredInBrowser(false);
+      setApiKeyConfigured(false);
+      setMaskedApiKey(undefined);
       setLoading(false);
       return;
     }
@@ -114,13 +126,18 @@ const ProviderFormPage: React.FC<ProviderFormPageProps> = ({ mode }) => {
       const values = await form.validateFields();
       setSaving(true);
       const browserOnly = Boolean(values.apiKeyBrowserOnly);
+      const rawApiKey = typeof values.apiKey === 'string' ? values.apiKey.trim() : '';
+      // 预填的掩码原样提交（或用户手打的任意掩码）都视为「不修改」
+      const apiKeyChanged = Boolean(rawApiKey)
+        && rawApiKey !== maskedApiKey
+        && !isMaskedSecret(rawApiKey);
 
       if (mode === 'create') {
         const response = await postAdminProviders({
           name: values.name,
           slug: values.slug?.trim() || undefined,
           baseUrl: values.baseUrl,
-          apiKey: browserOnly ? undefined : values.apiKey,
+          apiKey: browserOnly ? undefined : (rawApiKey || undefined),
           apiKeyStorage: browserOnly ? 'browser' : 'database',
           adapterType: values.adapterType,
         });
@@ -129,8 +146,8 @@ const ProviderFormPage: React.FC<ProviderFormPageProps> = ({ mode }) => {
           return;
         }
         const created = getApiData<API.AdminProvider>(response);
-        if (browserOnly && created?.id && values.apiKey) {
-          writeBrowserProviderApiKey(created.id, values.apiKey);
+        if (browserOnly && created?.id && rawApiKey) {
+          writeBrowserProviderApiKey(created.id, rawApiKey);
         }
         message.success(browserOnly ? '创建成功，API Key 只保存在本浏览器' : '创建成功');
       } else if (id) {
@@ -142,8 +159,8 @@ const ProviderFormPage: React.FC<ProviderFormPageProps> = ({ mode }) => {
           isActive: values.isActive,
           apiKeyStorage: browserOnly ? 'browser' : 'database',
         };
-        if (!browserOnly && values.apiKey) {
-          payload.apiKey = values.apiKey;
+        if (!browserOnly && apiKeyChanged) {
+          payload.apiKey = rawApiKey;
         }
         const response = await patchAdminProvidersId({ id }, payload);
         if (!isApiSuccess(response)) {
@@ -151,7 +168,7 @@ const ProviderFormPage: React.FC<ProviderFormPageProps> = ({ mode }) => {
           return;
         }
         if (browserOnly) {
-          if (values.apiKey) writeBrowserProviderApiKey(id, values.apiKey);
+          if (apiKeyChanged) writeBrowserProviderApiKey(id, rawApiKey);
         } else {
           clearBrowserProviderApiKey(id);
         }
@@ -228,13 +245,20 @@ const ProviderFormPage: React.FC<ProviderFormPageProps> = ({ mode }) => {
               {
                 validator: (_, value) => {
                   const browserOnly = Boolean(form.getFieldValue('apiKeyBrowserOnly'));
-                  if (mode === 'create' && !value) {
+                  const nextValue = typeof value === 'string' ? value.trim() : '';
+                  const hasNewValue = Boolean(nextValue) && !isMaskedSecret(nextValue);
+                  if (mode === 'create' && !nextValue) {
                     return Promise.reject(new Error('请输入 API Key'));
                   }
-                  if (mode === 'edit' && browserOnly && !storedInBrowser && !value) {
+                  if (mode === 'edit' && maskedApiKey && !nextValue) {
+                    return Promise.reject(
+                      new Error('API Key 不能为空；保持掩码不变表示不修改'),
+                    );
+                  }
+                  if (mode === 'edit' && browserOnly && !storedInBrowser && !hasNewValue) {
                     return Promise.reject(new Error('改为只存在浏览器时需要重新输入 API Key'));
                   }
-                  if (mode === 'edit' && !browserOnly && storedInBrowser && !value) {
+                  if (mode === 'edit' && !browserOnly && storedInBrowser && !hasNewValue) {
                     return Promise.reject(new Error('改为保存到数据库时需要输入 API Key'));
                   }
                   return Promise.resolve();
@@ -243,13 +267,17 @@ const ProviderFormPage: React.FC<ProviderFormPageProps> = ({ mode }) => {
             ]}
             fieldProps={{ visibilityToggle: !readOnly }}
             extra={
-              apiKeyBrowserOnly
-                ? (mode === 'edit'
-                  ? '留空表示不修改本机保存的密钥；不会写入数据库'
-                  : '不会提交到服务器，只写入本浏览器')
-                : mode === 'edit'
-                  ? '留空表示不修改'
-                  : undefined
+              mode === 'create'
+                ? (apiKeyBrowserOnly ? '不会提交到服务器，只写入本浏览器' : undefined)
+                : apiKeyBrowserOnly
+                  ? (storedInBrowser
+                      ? '密钥只保存在本浏览器，显示为掩码；保持掩码不变表示不修改，输入新密钥会覆盖本机保存的值'
+                      : '改为只存在浏览器时需要重新输入 API Key；保存后不会写入数据库')
+                  : apiKeyConfigured
+                    ? (maskedApiKey
+                        ? '已保存的密钥以掩码显示（头尾可见），保持掩码不变表示不修改；输入新密钥会覆盖原密钥'
+                        : '已保存的 API Key 无法回显；直接输入新密钥会覆盖原密钥')
+                    : '尚未配置 API Key；输入后保存'
             }
           />
           <ProFormSelect
