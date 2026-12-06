@@ -6,6 +6,7 @@ const fs = require('fs');
 const SystemController = require('../controllers/systemController');
 const authWithBuiltinApiGuard = require('../middlewares/withBuiltinApiGuard');
 const requireDeveloperSecretAdmin = require('../middlewares/requireDeveloperSecretAdmin');
+const requireIntegrationKeyAdmin = require('../middlewares/requireIntegrationKeyAdmin');
 const requireDutyOrSuperAdmin = require('../middlewares/requireDutyOrSuperAdmin');
 const requireBackupAdmin = requireDutyOrSuperAdmin(['system_admin', 'security_admin']);
 
@@ -217,10 +218,11 @@ router.delete(
 
 /* ===== 第三方集成密钥（外部厂商凭据） ===== */
 
-// 管理面：超管或三员中的系统管理员
-const integrationKeyAdmin = requireDutyOrSuperAdmin(['system_admin']);
-// 查看明文：仅超级管理员（空职责数组 = 只有 SUPER_ADMIN 能过）
-const integrationKeyRevealAdmin = requireDutyOrSuperAdmin([]);
+// 管理面：先认证，再要求超管或三员中的系统管理员。
+// 注意：这两个守卫内部已跑 auth，不要再在外面拼 authWithBuiltinApiGuard（会重复认证）。
+const integrationKeyAdmin = requireIntegrationKeyAdmin();
+// 查看明文：仅超级管理员
+const integrationKeyRevealAdmin = requireIntegrationKeyAdmin({ reveal: true });
 
 /**
  * @swagger
