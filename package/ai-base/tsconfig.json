@@ -16,5 +16,6 @@
     "resolveJsonModule": true,
     "ignoreDeprecations": "6.0"
   },
-  "include": ["src"]
+  "include": ["src", "types"],
+  "exclude": ["src/**/*.verify.ts"]
 }

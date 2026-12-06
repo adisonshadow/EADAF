@@ -1,10 +1,13 @@
+/*
+ * 页面过渡容器。
+ *
+ * 不要在这里加 `will-change: transform` / `transform` / `filter` / `contain`：
+ * 会让本元素成为 `position: fixed` 后代的包含块，页面里的固定层
+ * （如 AIBase 的 .aibase-chat-panel）就会按内容区而不是视口来定位和算高，
+ * 表现为「AI 面板高度 == <main> 高度」。
+ *
+ * 过渡动画已改为直接渲染 Outlet（见 index.tsx 注释），这里只需要撑满内容区。
+ */
 .eadaf-page-transition {
   min-height: 100%;
-  will-change: opacity, transform;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .eadaf-page-transition {
-    will-change: opacity;
-  }
 }

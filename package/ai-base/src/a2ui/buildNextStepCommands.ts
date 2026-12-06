@@ -2,11 +2,17 @@ import type { XAgentCommand_v0_9 } from '@ant-design/x-card';
 import { NEXT_STEP_CATALOG_ID, NEXT_STEP_SURFACE_ID } from './nextStepCatalog';
 import type { NextStepItem } from './parseA2uiCommands';
 
+/** 包没有直接导出 BaseComponent_v0_9，从 updateComponents 命令里取元素类型 */
+type NextStepComponent = Extract<
+  XAgentCommand_v0_9,
+  { updateComponents: { components: unknown } }
+>['updateComponents']['components'][number];
+
 export function buildNextStepCommands(steps: NextStepItem[]): XAgentCommand_v0_9[] {
   if (!steps.length) return [];
 
   const buttonIds = steps.map((_, index) => `btn-${index}`);
-  const components: Array<Record<string, unknown>> = [
+  const components: NextStepComponent[] = [
     {
       id: 'root',
       component: 'Column',

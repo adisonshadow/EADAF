@@ -37,7 +37,7 @@ export function resolveConfig(config: AIChatConfig = {}): ResolvedAIChatConfig {
     welcome: config.welcome || DEFAULT_WELCOME,
     prompts: config.prompts || DEFAULT_PROMPTS,
     panelWidth: config.panelWidth ?? 420,
-    headerOffset: config.headerOffset ?? 64,
+    headerOffset: config.headerOffset ?? 0,
     headerCaption: config.headerCaption ?? 'AI 助手',
     defaultOpen: config.defaultOpen ?? true,
     hiddenPaths: config.hiddenPaths ?? [],
