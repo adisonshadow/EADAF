@@ -1565,7 +1565,7 @@ class UserController {
 
       // 标记重置记录为已使用
       await resetRecord.update({ status: 'USED' });
-      invalidateUserSecurityCache(user_id);
+      invalidateUserSecurityCache(user.user_id);
 
       ctx.status = 200;
       ctx.body = {
