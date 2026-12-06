@@ -15,6 +15,7 @@ import {
 } from '@/services/EADAF/api/applicationsPublic';
 import OperationParameterPanel, { isQueryOnlyMethod } from '@/components/OperationParameterPanel';
 import { ResponseExampleViewer } from '@/components/ResponseDocumentPanel/ResponseSchemaViewer';
+import { OutboundWebhooksDocsContent } from './OutboundWebhooksPage';
 import {
   buildApplicationApiDocsPath,
   buildExceptionResponsesDocsPath,
@@ -98,13 +99,19 @@ function collectApiCodes(nodes: ApplicationApiCatalogTreeNode[]): string[] {
   return codes;
 }
 
-function toTreeNodes(items: ApplicationApiCatalogTreeNode[]): DataNode[] {
+function toTreeNodes(items: ApplicationApiCatalogTreeNode[], externalCodes?: Set<string>): DataNode[] {
   return items.map((item) => ({
     key: item.code,
     title: item.isApiNode ? (
       <span>
         <ApiOutlined style={{ marginRight: 6, color: '#1677ff' }} />
         {item.name}
+        {/* 入站接口若已开放外部应用访问，在业务 API 里打「对外」标识（不另开分类） */}
+        {externalCodes?.has(item.code) ? (
+          <Tag color="gold" style={{ marginLeft: 6 }}>
+            对外
+          </Tag>
+        ) : null}
       </span>
     ) : (
       <span>
@@ -119,7 +126,7 @@ function toTreeNodes(items: ApplicationApiCatalogTreeNode[]): DataNode[] {
     ),
     selectable: !!item.isApiNode,
     isLeaf: !!item.isApiNode,
-    children: item.children?.length ? toTreeNodes(item.children) : undefined,
+    children: item.children?.length ? toTreeNodes(item.children, externalCodes) : undefined,
   }));
 }
 
@@ -509,12 +516,22 @@ function ServiceDetail({
             </Tag>
           ) : null}
           {service.version != null ? <Tag style={{ marginLeft: 8 }}>v{service.version}</Tag> : null}
+          {service.externalAccess ? (
+            <Tag color="gold" style={{ marginLeft: 8 }}>
+              对外
+            </Tag>
+          ) : null}
           {normalizeTransportProtocols(service.transportProtocols).map((p) => (
             <Tag key={p} style={{ marginLeft: 4 }}>
               {getTransportProtocolLabel(p)}
             </Tag>
           ))}
         </div>
+        {service.externalAccess ? (
+          <Text type="secondary" style={{ display: 'block', marginTop: 8 }}>
+            已开放外部应用访问（{(service.externalApplicationIds || []).length} 个应用，可用第三方集成密钥调用）
+          </Text>
+        ) : null}
         {service.description ? <Paragraph style={{ marginTop: 8 }}>{service.description}</Paragraph> : null}
         {service.status === 'draft' ? (
           <Alert
@@ -596,7 +613,7 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<ApplicationApiCatalogResult | undefined>(undefined);
   const [selectedServiceCode, setSelectedServiceCode] = useState<string>();
-  const [tab, setTab] = useState<'business' | 'builtin' | 'ingest'>('business');
+  const [tab, setTab] = useState<'business' | 'builtin' | 'ingest' | 'external'>('business');
   const [selectedBuiltinCode, setSelectedBuiltinCode] = useState<string>();
   const [selectedCollectionCode, setSelectedCollectionCode] = useState<string>();
 
@@ -635,14 +652,17 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
         }
         const data = getApiData<ApplicationApiCatalogResult>(res);
         setCatalog(data);
-        // 默认 Tab：业务 → 内置 → 采集，取第一个非空
+        // 默认 Tab：业务 → 内置 → 采集 → 外部，取第一个非空
         const businessEmpty = !data?.tree?.length;
         const builtinHas = !!data?.builtinApiTree?.length;
         const collectionHas = !!data?.collectionApiTree?.length;
+        const externalHas = !!data?.outboundWebhooks?.length;
         if (businessEmpty && builtinHas) {
           setTab('builtin');
         } else if (businessEmpty && !builtinHas && collectionHas) {
           setTab('ingest');
+        } else if (businessEmpty && !builtinHas && !collectionHas && externalHas) {
+          setTab('external');
         }
       } catch (err) {
         if (!cancelled) setError(getApiErrorMessage(err, '加载 API 目录失败'));
@@ -670,7 +690,14 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
     return () => window.removeEventListener('popstate', onPopState);
   }, [catalog, code, syncSelectionFromUrl]);
 
-  const treeNodes = useMemo(() => (catalog?.tree ? toTreeNodes(catalog.tree) : []), [catalog?.tree]);
+  const externalServiceCodes = useMemo(
+    () => new Set((catalog?.services || []).filter((item) => item.externalAccess).map((item) => item.code)),
+    [catalog?.services],
+  );
+  const treeNodes = useMemo(
+    () => (catalog?.tree ? toTreeNodes(catalog.tree, externalServiceCodes) : []),
+    [catalog?.tree, externalServiceCodes],
+  );
   const builtinTreeNodes = useMemo(
     () => (catalog?.builtinApiTree ? toBuiltinTreeNodes(catalog.builtinApiTree) : []),
     [catalog?.builtinApiTree],
@@ -695,6 +722,8 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
   const hasBusinessApis = treeNodes.length > 0;
   const hasBuiltinApis = builtinTreeNodes.length > 0;
   const hasCollectionApis = collectionTreeNodes.length > 0;
+  const hasExternalApis = !!catalog?.outboundWebhooks?.length;
+  const hasAnyTab = hasBusinessApis || hasBuiltinApis || hasCollectionApis || hasExternalApis;
 
   const handleSelectService = useCallback(
     (serviceCode: string) => {
@@ -806,21 +835,27 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
         </div>
       </header>
 
+      {hasAnyTab ? (
+        <Segmented
+          block
+          value={tab}
+          onChange={(val) => setTab(val as 'business' | 'builtin' | 'ingest' | 'external')}
+          options={[
+            { label: '业务 API', value: 'business' },
+            { label: '内置 API', value: 'builtin' },
+            { label: '采集 API', value: 'ingest' },
+            { label: '外部接口', value: 'external' },
+          ]}
+          style={{ margin: '0 16px 12px', flexShrink: 0 }}
+        />
+      ) : null}
+
+      {tab === 'external' ? (
+        // 外部接口 = 出站：复用「提交外部 API」文档（自带左侧树 + 右侧明细）
+        <OutboundWebhooksDocsContent code={code!} embedded />
+      ) : (
       <div className="application-api-catalog__body">
         <aside className="application-api-catalog__sidebar application-api-catalog__tree">
-          {hasBusinessApis || hasBuiltinApis || hasCollectionApis ? (
-            <Segmented
-              block
-              value={tab}
-              onChange={(val) => setTab(val as 'business' | 'builtin' | 'ingest')}
-              options={[
-                { label: '业务 API', value: 'business' },
-                { label: '内置 API', value: 'builtin' },
-                { label: '采集 API', value: 'ingest' },
-              ]}
-              style={{ marginBottom: 12 }}
-            />
-          ) : null}
           {tab === 'business' ? (
             treeNodes.length ? (
               <Tree
@@ -902,6 +937,7 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
           )}
         </main>
       </div>
+      )}
     </div>
   );
 };

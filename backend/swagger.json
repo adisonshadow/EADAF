@@ -6084,6 +6084,26 @@
           },
           "responseConfig": {
             "type": "object"
+          },
+          "boundApplicationIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "出站携带我方集成密钥的绑定应用（多选）；为空表示不携带"
+          },
+          "keyHeaderName": {
+            "type": "string",
+            "description": "集成密钥放在哪个请求头，默认 X-API-Key"
+          },
+          "keyAuthMode": {
+            "type": "string",
+            "enum": [
+              "header",
+              "bearer"
+            ],
+            "description": "header=自定义头；bearer=Authorization Bearer"
           }
         }
       },
@@ -9281,6 +9301,308 @@
         }
       }
     },
+    "/api/v1/system/integration-keys": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "获取第三方集成密钥列表 [需要超级管理员]",
+        "description": "返回总开关与密钥列表（掩码）。完整明文请调用 `GET /integration-keys/{id}/secret`，\n该接口仅超级管理员可调且会写操作日志。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "applicationId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "DISABLED"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "获取成功"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "签发第三方集成密钥 [需要超级管理员]",
+        "description": "为某个应用签发一把可直接作为 Bearer 使用的集成密钥。\n密钥只能调用访问限制为「外部应用访问」且允许该应用的服务。\n明文在本次响应中返回，之后仍可由超管随时查看。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "applicationId",
+                  "name"
+                ],
+                "properties": {
+                  "applicationId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "归属应用（授权枢轴）"
+                  },
+                  "name": {
+                    "type": "string",
+                    "example": "生产物流-顺丰"
+                  },
+                  "code": {
+                    "type": "string",
+                    "description": "稳定标识；缺省自动生成"
+                  },
+                  "expiresAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "rateLimitPerMin": {
+                    "type": "integer",
+                    "default": 600
+                  },
+                  "isDefault": {
+                    "type": "boolean",
+                    "description": "设为该应用默认密钥（出站推送取这把）"
+                  },
+                  "remark": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "创建成功，data.secret 为明文密钥"
+          }
+        }
+      }
+    },
+    "/api/v1/system/integration-keys/{id}": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "集成密钥详情 [需要超级管理员]",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "返回掩码详情与该应用当前可调用的服务（派生）"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "System"
+        ],
+        "summary": "编辑集成密钥 [需要超级管理员]",
+        "description": "只改名称/备注/过期时间/限流/默认标记，不涉及授权（授权在服务侧）。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "更新成功"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "System"
+        ],
+        "summary": "删除集成密钥 [需要超级管理员]",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "删除成功"
+          }
+        }
+      }
+    },
+    "/api/v1/system/integration-keys/{id}/secret": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "查看集成密钥完整明文 [仅超级管理员]",
+        "description": "解密返回完整密钥（不是头尾掩码），用于发给第三方或核对。\n每次调用都会写操作日志并刷新 last_revealed_at / last_revealed_by；\n响应带 `Cache-Control: no-store`。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "返回明文 data.secret"
+          },
+          "403": {
+            "description": "非超级管理员"
+          },
+          "500": {
+            "description": "KEY_DECRYPT_FAILED：主密钥变更或密文损坏"
+          }
+        }
+      }
+    },
+    "/api/v1/system/integration-keys/{id}/status": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "启用/禁用集成密钥 [需要超级管理员]",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "ACTIVE",
+                      "DISABLED"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "状态已更新，立即生效"
+          }
+        }
+      }
+    },
+    "/api/v1/system/integration-keys/{id}/rotate": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "轮换集成密钥 [需要超级管理员]",
+        "description": "新建一把同配置密钥并设为默认，旧密钥保留 7 天宽限期后过期。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "返回新密钥明文与新记录"
+          }
+        }
+      }
+    },
     "/api/v1/system/backups": {
       "get": {
         "tags": [
@@ -12361,12 +12683,58 @@
         }
       }
     },
+    "/api/v1/admin/outbound-webhooks/{id}/preview": {
+      "post": {
+        "tags": [
+          "Admin-OutboundWebhooks"
+        ],
+        "summary": "构造请求测试（只构造请求，不发网络） [需要认证]",
+        "description": "跑处置脚本 + 拼鉴权头（含绑定的集成密钥），返回**即将发出的请求**：\nmethod / url / headers（凭据脱敏）/ query / body。\n通过标准：脚本可执行、body 非空、目标地址与密钥可用。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mockData": {
+                    "type": "string",
+                    "description": "模拟业务 API 返回的 JSON 文本；缺省用 webhook 上保存的 Mock Data"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "返回构造结果（ok / request / warnings），不触发外呼"
+          }
+        }
+      }
+    },
     "/api/v1/admin/outbound-webhooks/{id}/test": {
       "post": {
         "tags": [
           "Admin-OutboundWebhooks"
         ],
-        "summary": "运行真实外呼测试 [需要认证]",
+        "summary": "外呼测试（真实外呼，拿到任何 HTTP 状态即成功） [需要认证]",
+        "description": "在「构造请求测试」确认请求正确后调用。只判断**请求有没有发出去**；\n对方响应是否符合契约由 responseMatched 单独回传，不影响测试成败。\n",
         "security": [
           {
             "bearerAuth": []
@@ -12400,7 +12768,7 @@
         },
         "responses": {
           "200": {
-            "description": "测试完成（含 evaluation 规则判定）"
+            "description": "推送结果（delivered / responseMatched / responseStatus / responseBody）"
           }
         }
       }
@@ -13572,6 +13940,234 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/dashboard/overview": {
+      "get": {
+        "tags": [
+          "Dashboard"
+        ],
+        "summary": "工作台概览 [需要认证]",
+        "description": "登录后的默认落地页数据，一次请求返回：\n平台计数、近 14 天新增趋势、当前用户最近操作；\n三员开启且调用者是安全保密管理员时，额外返回待审批数量与预览。\n纯只读聚合，不写操作日志。\n",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "获取成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "example": 200
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "generatedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "platform": {
+                          "type": "object",
+                          "properties": {
+                            "version": {
+                              "type": "string",
+                              "example": "2.0.0"
+                            },
+                            "threeMemberEnabled": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
+                        "stats": {
+                          "type": "object",
+                          "properties": {
+                            "entities": {
+                              "type": "integer"
+                            },
+                            "apiServices": {
+                              "type": "object",
+                              "properties": {
+                                "total": {
+                                  "type": "integer"
+                                },
+                                "published": {
+                                  "type": "integer"
+                                }
+                              }
+                            },
+                            "applications": {
+                              "type": "object",
+                              "properties": {
+                                "total": {
+                                  "type": "integer"
+                                },
+                                "active": {
+                                  "type": "integer"
+                                }
+                              }
+                            },
+                            "storageBuckets": {
+                              "type": "object",
+                              "properties": {
+                                "total": {
+                                  "type": "integer"
+                                },
+                                "active": {
+                                  "type": "integer"
+                                }
+                              }
+                            },
+                            "aiModels": {
+                              "type": "object",
+                              "properties": {
+                                "total": {
+                                  "type": "integer"
+                                },
+                                "active": {
+                                  "type": "integer"
+                                }
+                              }
+                            },
+                            "metrics": {
+                              "type": "integer"
+                            },
+                            "collectionPipelines": {
+                              "type": "integer"
+                            },
+                            "users": {
+                              "type": "integer"
+                            },
+                            "departments": {
+                              "type": "integer"
+                            },
+                            "databaseConnections": {
+                              "type": "integer"
+                            }
+                          }
+                        },
+                        "trend": {
+                          "type": "object",
+                          "properties": {
+                            "days": {
+                              "type": "integer",
+                              "example": 14
+                            },
+                            "points": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "date": {
+                                    "type": "string",
+                                    "example": "2026-12-06"
+                                  },
+                                  "entities": {
+                                    "type": "integer"
+                                  },
+                                  "apiServices": {
+                                    "type": "integer"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "recentActivity": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "operationType": {
+                                "type": "string"
+                              },
+                              "resourceType": {
+                                "type": "string"
+                              },
+                              "resourceId": {
+                                "type": "string"
+                              },
+                              "resourceName": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "SUCCESS",
+                                  "FAILED",
+                                  "PENDING"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            }
+                          }
+                        },
+                        "approvals": {
+                          "type": "object",
+                          "nullable": true,
+                          "description": "非安全保密管理员或未开启三员时为 null",
+                          "properties": {
+                            "pending": {
+                              "type": "integer"
+                            },
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "format": "uuid"
+                                  },
+                                  "actionType": {
+                                    "type": "string"
+                                  },
+                                  "summary": {
+                                    "type": "string"
+                                  },
+                                  "requesterName": {
+                                    "type": "string"
+                                  },
+                                  "createdAt": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录"
+          },
+          "500": {
+            "description": "获取失败"
           }
         }
       }
@@ -17931,7 +18527,7 @@
         "tags": [
           "Admin-BuiltinApi"
         ],
-        "summary": "配置内置 API 访问限制（角色或组织，无\"无限制\"） [需要认证]",
+        "summary": "配置内置 API 访问限制（角色/组织/三员职责，未配置默认拒绝） [需要认证]",
         "security": [
           {
             "bearerAuth": []
@@ -17966,8 +18562,10 @@
                       "mode": {
                         "type": "string",
                         "enum": [
+                          "none",
                           "role",
-                          "department"
+                          "department",
+                          "duty"
                         ]
                       },
                       "roleIds": {
@@ -17982,6 +18580,17 @@
                         "items": {
                           "type": "string",
                           "format": "uuid"
+                        }
+                      },
+                      "duties": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "system_admin",
+                            "security_admin",
+                            "auditor"
+                          ]
                         }
                       }
                     }

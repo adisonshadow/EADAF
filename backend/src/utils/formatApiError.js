@@ -85,12 +85,17 @@ function formatApiError(error, options = {}) {
     extra.errorType = error.name;
   }
 
-  return {
+  const payload = {
     status,
     code: status,
     message: error?.message || '请求失败',
     data: Object.keys(extra).length ? extra : null,
   };
+  // 机器可读的业务错误码（如 API_KEY_REQUIRED / APP_NOT_ALLOWED）。
+  // 新增字段，不影响现有只读 code/message 的调用方。
+  if (error?.error_code) payload.error_code = error.error_code;
+
+  return payload;
 }
 
 module.exports = { formatApiError };

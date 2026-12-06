@@ -164,8 +164,17 @@ function OutboundWebhookDetail({ item }: { item: OutboundWebhookCatalogItem }) {
   );
 }
 
-const OutboundWebhooksDocsPage: React.FC = () => {
-  const { code } = useParams<{ code: string }>();
+/**
+ * 提交外部 API（出站）文档正文。
+ *
+ * 既可独立成页（路由 `/public/applications/:code/api-docs/outbound-webhooks`），
+ * 也可嵌进应用 API 文档的「外部接口」分段——embedded=true 时省略自带的页头，
+ * 只渲染左侧树 + 右侧明细。
+ */
+export const OutboundWebhooksDocsContent: React.FC<{ code: string; embedded?: boolean }> = ({
+  code,
+  embedded = false,
+}) => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -229,6 +238,39 @@ const OutboundWebhooksDocsPage: React.FC = () => {
     );
   }
 
+  const bodyContent = (
+    <div className="application-api-catalog__body">
+      <aside className="application-api-catalog__sidebar application-api-catalog__tree">
+        {treeNodes.length ? (
+          <Tree
+            showLine
+            defaultExpandAll
+            motion={false}
+            selectedKeys={selectedCode ? [selectedCode] : []}
+            treeData={treeNodes}
+            onSelect={(keys) => {
+              const key = keys[0] as string | undefined;
+              if (key) setSelectedCode(key);
+            }}
+          />
+        ) : (
+          <Text type="secondary">
+            该应用还没有配置提交外部 API；在「API 服务 → 提交外部 API」里创建并发布后，会自动出现在这里
+          </Text>
+        )}
+      </aside>
+      <main className="application-api-catalog__content">
+        {selected ? (
+          <OutboundWebhookDetail item={selected} />
+        ) : (
+          <Text type="secondary">请从左侧选择一项提交外部 API</Text>
+        )}
+      </main>
+    </div>
+  );
+
+  if (embedded) return bodyContent;
+
   return (
     <div className="application-api-catalog">
       <header className="application-api-catalog__header">
@@ -253,36 +295,15 @@ const OutboundWebhooksDocsPage: React.FC = () => {
         </div>
       </header>
 
-      <div className="application-api-catalog__body">
-        <aside className="application-api-catalog__sidebar application-api-catalog__tree">
-          {treeNodes.length ? (
-            <Tree
-              showLine
-              defaultExpandAll
-              motion={false}
-              selectedKeys={selectedCode ? [selectedCode] : []}
-              treeData={treeNodes}
-              onSelect={(keys) => {
-                const key = keys[0] as string | undefined;
-                if (key) setSelectedCode(key);
-              }}
-            />
-          ) : (
-            <Text type="secondary">
-              暂无关联的提交外部 API，请在应用「API 配置 → 提交外部API配置」中勾选
-            </Text>
-          )}
-        </aside>
-        <main className="application-api-catalog__content">
-          {selected ? (
-            <OutboundWebhookDetail item={selected} />
-          ) : (
-            <Text type="secondary">请从左侧选择一项提交外部 API</Text>
-          )}
-        </main>
-      </div>
+      {bodyContent}
     </div>
   );
+};
+
+const OutboundWebhooksDocsPage: React.FC = () => {
+  const { code } = useParams<{ code: string }>();
+  if (!code) return null;
+  return <OutboundWebhooksDocsContent code={code} />;
 };
 
 export default OutboundWebhooksDocsPage;

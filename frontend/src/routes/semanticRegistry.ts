@@ -993,6 +993,17 @@ export const EADAF_SEMANTIC_ROUTES: AppSemanticEntry[] = [
     keywords: ['开发者密钥', 'developer secret', 'eadaf_dev'],
   },
   {
+    path: '/system/integration-key',
+    mode: 'settings',
+    pageKey: 'integrationKey',
+    title: '第三方密钥',
+    description: '外部厂商凭据：签发 / 禁用 / 轮换集成密钥，按应用授权调用我方 API',
+    domain: 'system',
+    scopeGroup: 'system',
+    actions: ['settings'],
+    keywords: ['第三方密钥', '集成密钥', 'integration key', 'eadaf_pk', 'API Key'],
+  },
+  {
     path: '/system/backup',
     mode: 'settings',
     pageKey: 'dataBackup',

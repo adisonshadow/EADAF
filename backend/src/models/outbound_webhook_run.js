@@ -47,6 +47,12 @@ const OutboundWebhookRun = sequelize.define('OutboundWebhookRun', {
     type: DataTypes.INTEGER,
     allowNull: true,
   },
+  /** 目标地址是否为非 HTTPS（只标记不拦截，便于事后排查） */
+  insecure: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+  },
 }, {
   tableName: 'outbound_webhook_runs',
   schema: 'bizdata',

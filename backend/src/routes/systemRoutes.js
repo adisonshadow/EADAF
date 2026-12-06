@@ -6,6 +6,7 @@ const fs = require('fs');
 const SystemController = require('../controllers/systemController');
 const authWithBuiltinApiGuard = require('../middlewares/withBuiltinApiGuard');
 const requireDeveloperSecretAdmin = require('../middlewares/requireDeveloperSecretAdmin');
+const requireIntegrationKeyAdmin = require('../middlewares/requireIntegrationKeyAdmin');
 const requireDutyOrSuperAdmin = require('../middlewares/requireDutyOrSuperAdmin');
 const requireBackupAdmin = requireDutyOrSuperAdmin(['system_admin', 'security_admin']);
 
@@ -213,6 +214,232 @@ router.delete(
     resourceId: (ctx) => ctx.params.id,
   }),
   SystemController.deleteDeveloperSecret,
+);
+
+/* ===== 第三方集成密钥（外部厂商凭据） ===== */
+
+// 管理面：先认证，再要求超管或三员中的系统管理员。
+// 注意：这两个守卫内部已跑 auth，不要再在外面拼 authWithBuiltinApiGuard（会重复认证）。
+const integrationKeyAdmin = requireIntegrationKeyAdmin();
+// 查看明文：仅超级管理员
+const integrationKeyRevealAdmin = requireIntegrationKeyAdmin({ reveal: true });
+
+/**
+ * @swagger
+ * /api/v1/system/integration-keys:
+ *   get:
+ *     tags: [System]
+ *     summary: 获取第三方集成密钥列表 [需要超级管理员]
+ *     description: |
+ *       返回总开关与密钥列表（掩码）。完整明文请调用 `GET /integration-keys/{id}/secret`，
+ *       该接口仅超级管理员可调且会写操作日志。
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: query
+ *         name: applicationId
+ *         schema: { type: string, format: uuid }
+ *       - in: query
+ *         name: status
+ *         schema: { type: string, enum: [ACTIVE, DISABLED] }
+ *     responses:
+ *       200: { description: 获取成功 }
+ *   post:
+ *     tags: [System]
+ *     summary: 签发第三方集成密钥 [需要超级管理员]
+ *     description: |
+ *       为某个应用签发一把可直接作为 Bearer 使用的集成密钥。
+ *       密钥只能调用访问限制为「外部应用访问」且允许该应用的服务。
+ *       明文在本次响应中返回，之后仍可由超管随时查看。
+ *     security: [{ bearerAuth: [] }]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [applicationId, name]
+ *             properties:
+ *               applicationId: { type: string, format: uuid, description: '归属应用（授权枢轴）' }
+ *               name: { type: string, example: '生产物流-顺丰' }
+ *               code: { type: string, description: '稳定标识；缺省自动生成' }
+ *               expiresAt: { type: string, format: date-time }
+ *               rateLimitPerMin: { type: integer, default: 600 }
+ *               isDefault: { type: boolean, description: '设为该应用默认密钥（出站推送取这把）' }
+ *               remark: { type: string }
+ *     responses:
+ *       200: { description: 创建成功，data.secret 为明文密钥 }
+ */
+router.get('/integration-keys', integrationKeyAdmin, SystemController.listIntegrationKeys);
+router.post(
+  '/integration-keys',
+  integrationKeyAdmin,
+  operationAudit({
+    domain: 'system',
+    operationType: 'CREATE',
+    resourceType: 'integration_key',
+    resourceId: (ctx) => ctx.body?.data?.id,
+    summaryKeys: ['name', 'code'],
+  }),
+  SystemController.createIntegrationKey,
+);
+
+/**
+ * @swagger
+ * /api/v1/system/integration-keys/{id}:
+ *   get:
+ *     tags: [System]
+ *     summary: 集成密钥详情 [需要超级管理员]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: 返回掩码详情与该应用当前可调用的服务（派生） }
+ *   put:
+ *     tags: [System]
+ *     summary: 编辑集成密钥 [需要超级管理员]
+ *     description: 只改名称/备注/过期时间/限流/默认标记，不涉及授权（授权在服务侧）。
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: 更新成功 }
+ *   delete:
+ *     tags: [System]
+ *     summary: 删除集成密钥 [需要超级管理员]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: 删除成功 }
+ */
+router.get('/integration-keys/:id', integrationKeyAdmin, SystemController.getIntegrationKey);
+router.put(
+  '/integration-keys/:id',
+  integrationKeyAdmin,
+  operationAudit({
+    domain: 'system',
+    operationType: 'UPDATE',
+    resourceType: 'integration_key',
+    resourceId: (ctx) => ctx.params.id,
+  }),
+  SystemController.updateIntegrationKey,
+);
+router.delete(
+  '/integration-keys/:id',
+  integrationKeyAdmin,
+  operationAudit({
+    domain: 'system',
+    operationType: 'DELETE',
+    resourceType: 'integration_key',
+    resourceId: (ctx) => ctx.params.id,
+  }),
+  SystemController.deleteIntegrationKey,
+);
+
+/**
+ * @swagger
+ * /api/v1/system/integration-keys/{id}/secret:
+ *   get:
+ *     tags: [System]
+ *     summary: 查看集成密钥完整明文 [仅超级管理员]
+ *     description: |
+ *       解密返回完整密钥（不是头尾掩码），用于发给第三方或核对。
+ *       每次调用都会写操作日志并刷新 last_revealed_at / last_revealed_by；
+ *       响应带 `Cache-Control: no-store`。
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: 返回明文 data.secret }
+ *       403: { description: 非超级管理员 }
+ *       500: { description: 'KEY_DECRYPT_FAILED：主密钥变更或密文损坏' }
+ */
+router.get(
+  '/integration-keys/:id/secret',
+  integrationKeyRevealAdmin,
+  operationAudit({
+    domain: 'system',
+    operationType: 'REVEAL',
+    resourceType: 'integration_key',
+    resourceId: (ctx) => ctx.params.id,
+  }),
+  SystemController.revealIntegrationKeySecret,
+);
+
+/**
+ * @swagger
+ * /api/v1/system/integration-keys/{id}/status:
+ *   post:
+ *     tags: [System]
+ *     summary: 启用/禁用集成密钥 [需要超级管理员]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [status]
+ *             properties:
+ *               status: { type: string, enum: [ACTIVE, DISABLED] }
+ *     responses:
+ *       200: { description: 状态已更新，立即生效 }
+ */
+router.post(
+  '/integration-keys/:id/status',
+  integrationKeyAdmin,
+  operationAudit({
+    domain: 'system',
+    operationType: 'UPDATE',
+    resourceType: 'integration_key',
+    resourceId: (ctx) => ctx.params.id,
+  }),
+  SystemController.updateIntegrationKeyStatus,
+);
+
+/**
+ * @swagger
+ * /api/v1/system/integration-keys/{id}/rotate:
+ *   post:
+ *     tags: [System]
+ *     summary: 轮换集成密钥 [需要超级管理员]
+ *     description: 新建一把同配置密钥并设为默认，旧密钥保留 7 天宽限期后过期。
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: 返回新密钥明文与新记录 }
+ */
+router.post(
+  '/integration-keys/:id/rotate',
+  integrationKeyAdmin,
+  operationAudit({
+    domain: 'system',
+    operationType: 'CREATE',
+    resourceType: 'integration_key',
+    resourceId: (ctx) => ctx.body?.data?.id,
+  }),
+  SystemController.rotateIntegrationKey,
 );
 
 /**

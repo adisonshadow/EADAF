@@ -367,6 +367,11 @@ async function getPublicApiOpenApi(applicationKey) {
           '亦兼容 POST 到服务 basePath（无 path 后缀），在 JSON body 中传 path 参数（如 id）',
         ].filter(Boolean).join(' · ');
       }
+      // 入站接口若已开放给外部应用（集成密钥可调），打标但不改变鉴权方式
+      if (service.externalAccess) {
+        opObject['x-eadaf-external-access'] = true;
+        opObject['x-eadaf-external-application-count'] = (service.externalApplicationIds || []).length;
+      }
       registerOperation(fullPath, methodRaw, opObject);
     }
   }
@@ -497,6 +502,16 @@ async function getPublicApiOpenApi(applicationKey) {
       version: '1.0.0',
     },
     tags: tagNames.map((name) => ({ name })),
+    // 外部厂商可用「第三方集成密钥」直接调已开放的业务 API（Bearer）
+    components: {
+      securitySchemes: {
+        integrationKey: {
+          type: 'http',
+          scheme: 'bearer',
+          description: '第三方集成密钥 eadaf_pk_…（平台「系统运维 → 第三方密钥」签发）；仅对已开放外部应用访问的服务有效',
+        },
+      },
+    },
     paths,
     // 全局共享的异常响应模板（所有 API 通用），每个 operation 仅提示参见此处
     exceptionResponses,

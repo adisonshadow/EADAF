@@ -151,6 +151,8 @@ const ApiServiceEditPage: React.FC = () => {
         accessRestrictionMode: restriction.mode || 'none',
         roleIds: restriction.roleIds,
         departmentIds: restriction.departmentIds,
+        externalAccess: Boolean(restriction.applicationIds?.length),
+        applicationIds: restriction.applicationIds,
         scriptMode: data.scriptMode || 'sql',
         transportProtocols: data.transportProtocols?.length ? data.transportProtocols : ['http'],
         entityId: data.entityId,

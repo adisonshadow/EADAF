@@ -59,6 +59,14 @@ export async function getOutboundWebhookTestProfile(id: string, options?: { [key
   );
 }
 
+export async function postOutboundWebhookPreview(
+  id: string, body: { mockData?: string }, options?: { [key: string]: any },
+) {
+  return request<{ code: number; message: string; data: API.OutboundWebhookPreviewResult }>(
+    `${BASE}/${id}/preview`, { method: 'POST', data: body, ...(options || {}) },
+  );
+}
+
 export async function postOutboundWebhookTest(
   id: string, body: { mockData?: string }, options?: { [key: string]: any },
 ) {

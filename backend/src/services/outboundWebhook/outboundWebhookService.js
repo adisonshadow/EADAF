@@ -3,6 +3,14 @@ const { OutboundWebhook, OutboundWebhookRun } = require('../../models');
 const { executeTransformScript, buildWebhookScriptContext } = require('./outboundScriptRuntime');
 const { requestJson, ALLOWED_METHODS } = require('./outboundHttpClient');
 const { evaluateResponse } = require('./outboundResponseRules');
+const {
+  normalizeKeyAuthMode,
+  normalizeKeyHeaderName,
+  normalizeBoundApplicationIds,
+  isInsecureUrl,
+  orderBoundApplications,
+  applyIntegrationKeyAuth,
+} = require('./outboundIntegrationKeyAuth');
 const { encryptApiKey, decryptApiKey } = require('../../utils/encryption');
 const logger = require('../../utils/logger');
 
@@ -77,6 +85,12 @@ function formatWebhook(row) {
     transformScript: data.transform_script,
     mockData: data.mock_data,
     responseConfig: data.response_config || null,
+    // 出站携带我方集成密钥：绑定的应用决定用哪把密钥
+    boundApplicationIds: normalizeBoundApplicationIds(data.bound_application_ids),
+    keyHeaderName: data.key_header_name || 'X-API-Key',
+    keyAuthMode: normalizeKeyAuthMode(data.key_auth_mode),
+    // 非 HTTPS 只警告不拦截：仅用于前端提示与运行记录标记
+    insecureUrl: isInsecureUrl(data.target_url),
     version: data.version,
     publishedAt: data.published_at,
     createdAt: data.created_at,
@@ -123,12 +137,130 @@ function buildAuthOptions(row) {
   return { headers, query };
 }
 
-async function dispatchOutbound(row, transformedBody) {
+/**
+ * 绑定应用决定「用哪把集成密钥」。多选时 header 只能带一个值，先定序：
+ * 触发来源应用优先（按 api_data_scope 反查），其余按绑定顺序。
+ * @returns {{applicationId: string, secret: string, key: object}|{missing: true, ordered: string[]}|null}
+ */
+async function resolveDispatchIntegrationKey(row) {
+  const bound = normalizeBoundApplicationIds(row.bound_application_ids);
+  if (!bound.length) return null;
+
+  const triggerApplicationIds = await resolveTriggerApplicationIds(row.trigger_api_service_code);
+  const ordered = orderBoundApplications(bound, triggerApplicationIds);
+
+  const integrationKeyService = require('../system/integrationKeyService');
+  for (const applicationId of ordered) {
+    const resolved = await integrationKeyService.resolveKeyForApplication(applicationId);
+    if (resolved?.secret) {
+      return { applicationId, secret: resolved.secret, key: resolved.key };
+    }
+  }
+  return { missing: true, ordered };
+}
+
+/**
+ * 触发这条推送的业务 API 属于哪些应用（按应用的 api_data_scope 匹配服务 code）。
+ * 用于「绑定多应用时优先用触发来源那把密钥」。
+ */
+async function resolveTriggerApplicationIds(serviceCode) {
+  if (!serviceCode) return [];
+  try {
+    const { Application } = require('../../models');
+    const { matchesApiDataScope } = require('../applicationApiCatalogService');
+    const applications = await Application.findAll({
+      where: { status: 'ACTIVE' },
+      attributes: ['application_id', 'api_data_scope'],
+    });
+    return applications
+      .filter((application) => {
+        try {
+          return matchesApiDataScope(serviceCode, application.api_data_scope);
+        } catch {
+          return false;
+        }
+      })
+      .map((application) => String(application.application_id));
+  } catch (error) {
+    logger.warn('反查触发应用失败，退回绑定顺序', { message: error.message });
+    return [];
+  }
+}
+
+/**
+ * 构造即将发出的 HTTP 请求（不发网络）。
+ * 「发起测试」与真实推送共用这一段，保证测试看到的请求就是会发出去的请求。
+ * 绑定应用但取不到密钥时不抛错，而是带 keyMissing 标记返回，便于测试页展示"缺哪一步"。
+ * @returns {{method,url,headers,query,keyApplicationId,keyApplied,keyMissing,skippedReason}}
+ */
+async function buildOutboundRequest(row, transformedBody) {
   const { headers, query } = buildAuthOptions(row);
-  const resp = await requestJson(row.target_url, transformedBody, {
+  const keyResolution = await resolveDispatchIntegrationKey(row);
+
+  if (keyResolution?.missing) {
+    return {
+      method: normalizeHttpMethod(row.http_method),
+      url: row.target_url,
+      headers,
+      query,
+      body: transformedBody,
+      keyApplicationId: null,
+      keyApplied: false,
+      keyMissing: true,
+      keySkippedReason: 'no_integration_key',
+      orderedApplications: keyResolution.ordered,
+    };
+  }
+
+  const authApplied = keyResolution
+    ? applyIntegrationKeyAuth({
+      mode: row.key_auth_mode,
+      headerName: row.key_header_name,
+      secret: keyResolution.secret,
+      headers,
+    })
+    : { headers, applied: false };
+
+  if (keyResolution && !authApplied.applied) {
+    logger.warn('集成密钥未写入请求头（同名头已被占用）', {
+      webhookCode: row.code,
+      reason: authApplied.skippedReason,
+    });
+  }
+
+  return {
     method: normalizeHttpMethod(row.http_method),
-    headers,
+    url: row.target_url,
+    headers: authApplied.headers,
     query,
+    body: transformedBody,
+    keyApplicationId: keyResolution?.applicationId || null,
+    keyApplied: Boolean(authApplied.applied),
+    keyMissing: false,
+    keySkippedReason: authApplied.skippedReason || null,
+  };
+}
+
+async function dispatchOutbound(row, transformedBody) {
+  const request = await buildOutboundRequest(row, transformedBody);
+
+  if (request.keyMissing) {
+    const message = '绑定应用无可用集成密钥，已跳过发送';
+    logger.warn(message, { webhookCode: row.code, ordered: request.orderedApplications });
+    return {
+      resp: { ok: false, status: 0, body: null, error: message },
+      status: 'failed',
+      errorMessage: message,
+      keyApplicationId: null,
+      keyApplied: false,
+      evaluation: { ok: false, matchedRules: [], httpFailed: true, errorMessage: message },
+    };
+  }
+
+  const resp = await requestJson(request.url, request.body, {
+    method: request.method,
+    headers: request.headers,
+    query: request.query,
   });
 
   const evaluation = evaluateResponse({
@@ -143,6 +275,8 @@ async function dispatchOutbound(row, transformedBody) {
       resp,
       status: 'failed',
       errorMessage: resp.error,
+      keyApplicationId: request.keyApplicationId,
+      keyApplied: request.keyApplied,
       evaluation: {
         ok: false,
         matchedRules: [],
@@ -156,6 +290,8 @@ async function dispatchOutbound(row, transformedBody) {
     resp,
     status: evaluation.ok ? 'success' : 'failed',
     errorMessage: evaluation.ok ? null : (evaluation.errorMessage || resp.error || null),
+    keyApplicationId: request.keyApplicationId,
+    keyApplied: request.keyApplied,
     evaluation,
   };
 }
@@ -200,6 +336,17 @@ function pickWritableFields(body) {
 
   if (body.responseConfig !== undefined) {
     updates.response_config = normalizeResponseConfig(body.responseConfig);
+  }
+  if (body.boundApplicationIds !== undefined || body.bound_application_ids !== undefined) {
+    updates.bound_application_ids = normalizeBoundApplicationIds(
+      body.boundApplicationIds !== undefined ? body.boundApplicationIds : body.bound_application_ids,
+    );
+  }
+  if (body.keyHeaderName !== undefined) {
+    updates.key_header_name = normalizeKeyHeaderName(body.keyHeaderName);
+  }
+  if (body.keyAuthMode !== undefined) {
+    updates.key_auth_mode = normalizeKeyAuthMode(body.keyAuthMode);
   }
 
   applyAuthSecretUpdate(updates, body);
@@ -330,7 +477,117 @@ async function getTestProfile(id) {
   const w = formatWebhook(row);
   return {
     ...w,
-    hint: '测试将用 Mock Data 运行处置脚本，然后真实调用目标 URL。请确保目标可达。',
+    hint: '两步验证：①「发起测试」只构造请求（跑处置脚本 + 拼鉴权头），确认请求正确；②「推送测试」真实外呼，只要请求发出即算成功，对方响应另行展示。',
+  };
+}
+
+const SENSITIVE_KEY_PATTERN = /authorization|api[-_]?key|token|secret|cookie/i;
+
+/** 预览时脱敏：请求头/query 里像是凭据的值只留头尾 */
+function maskSensitiveMap(map = {}) {
+  const out = {};
+  for (const [key, value] of Object.entries(map || {})) {
+    out[key] = SENSITIVE_KEY_PATTERN.test(key) && value ? maskSecretText(String(value)) : value;
+  }
+  return out;
+}
+
+function maskSecretText(text) {
+  if (!text) return text;
+  if (text.length <= 8) return '******';
+  return `${text.slice(0, 6)}…${text.slice(-4)}`;
+}
+
+function resolveMockInput(row, mockData) {
+  const rawMock = mockData || row.mock_data || '{}';
+  try {
+    return typeof rawMock === 'string' ? JSON.parse(rawMock) : rawMock;
+  } catch {
+    return rawMock;
+  }
+}
+
+/**
+ * 发起测试（只构造请求，不发网络）。
+ *
+ * 用途：先确认「触发 → 处置脚本 → 请求」这一段是否正确，再决定要不要真打外部接口。
+ * 通过标准：脚本能跑通、产出非空 body、目标地址可用、密钥能取到（绑了应用时）。
+ */
+async function previewWebhookRequest(id, { mockData } = {}) {
+  const row = await getWebhookById(id);
+  if (!row) throw Object.assign(new Error('Webhook 不存在'), { status: 404 });
+
+  const start = Date.now();
+  let status = 'success';
+  let errorMessage = null;
+  let transformedBody = null;
+  let request = null;
+  const warnings = [];
+
+  try {
+    const inputData = resolveMockInput(row, mockData);
+
+    if (row.transform_script) {
+      const ctx = buildWebhookScriptContext({ webhook: row });
+      transformedBody = await executeTransformScript(row.transform_script, inputData, ctx);
+    } else {
+      transformedBody = inputData;
+      warnings.push('未配置处置脚本，将原样发送触发数据');
+    }
+
+    if (transformedBody === null || transformedBody === undefined) {
+      throw Object.assign(new Error('处置脚本没有返回内容，无法构造请求'), { status: 400 });
+    }
+
+    const built = await buildOutboundRequest(row, transformedBody);
+    request = {
+      method: built.method,
+      url: built.url,
+      headers: maskSensitiveMap(built.headers),
+      query: maskSensitiveMap(built.query),
+      body: built.body,
+      keyApplied: built.keyApplied,
+      keyApplicationId: built.keyApplicationId,
+    };
+    if (built.keyMissing) {
+      // 请求本身能拼出来，但缺凭据 → 推送一定会被跳过，测试判失败并明确指出
+      status = 'failed';
+      errorMessage = '绑定应用无可用集成密钥：请先为该应用签发集成密钥，或解除绑定应用';
+      warnings.push(errorMessage);
+    } else if (built.keySkippedReason) {
+      warnings.push(`集成密钥未写入请求头（${built.keySkippedReason}）`);
+    }
+    if (!built.url) {
+      throw Object.assign(new Error('未配置目标地址'), { status: 400 });
+    }
+  } catch (error) {
+    status = 'failed';
+    errorMessage = error.message;
+  }
+
+  const durationMs = Date.now() - start;
+  const run = await OutboundWebhookRun.create({
+    webhook_id: id,
+    run_type: 'preview',
+    trigger_data: resolveMockInput(row, mockData),
+    transformed_body: transformedBody,
+    status,
+    error_message: errorMessage,
+    duration_ms: durationMs,
+    insecure: isInsecureUrl(row.target_url),
+  });
+
+  return {
+    runId: run.id,
+    webhookId: id,
+    runType: 'preview',
+    ok: status === 'success',
+    status,
+    errorMessage,
+    durationMs,
+    request,
+    transformedBody,
+    warnings,
   };
 }
 
@@ -347,6 +604,7 @@ async function testWebhook(id, { mockData } = {}) {
   let respStatus = null;
   let respBody = null;
   let evaluation = null;
+  let responseMatched = null;
 
   try {
     const rawMock = mockData || row.mock_data || '{}';
@@ -367,9 +625,14 @@ async function testWebhook(id, { mockData } = {}) {
     const dispatched = await dispatchOutbound(row, transformedBody);
     respStatus = dispatched.resp.status;
     respBody = dispatched.resp.body;
-    status = dispatched.status;
-    errorMessage = dispatched.errorMessage;
     evaluation = dispatched.evaluation;
+
+    // 推送测试只看「请求有没有发出去」：拿到任何 HTTP 状态即视为推送成功。
+    // 对方的响应是否合规属于第二步（responseMatched 单独回传，不参与测试成败）。
+    const delivered = Number(respStatus) > 0;
+    status = delivered ? 'success' : 'failed';
+    errorMessage = delivered ? null : (dispatched.errorMessage || dispatched.resp?.error || '请求未发出');
+    responseMatched = Boolean(evaluation?.ok);
   } catch (err) {
     status = 'failed';
     errorMessage = err.message;
@@ -389,6 +652,7 @@ async function testWebhook(id, { mockData } = {}) {
     status,
     error_message: errorMessage,
     duration_ms: durationMs,
+    insecure: isInsecureUrl(row.target_url),
   });
 
   return {
@@ -398,6 +662,10 @@ async function testWebhook(id, { mockData } = {}) {
     transformedBody,
     responseStatus: respStatus,
     responseBody: respBody,
+    /** 推送是否成功：拿到任何 HTTP 状态即 true（不看响应内容） */
+    delivered: status === 'success',
+    /** 响应是否符合契约（第二步的事，不影响测试成败） */
+    responseMatched,
     status,
     errorMessage,
     durationMs,
@@ -462,6 +730,7 @@ async function triggerByApiService(apiServiceId, apiServiceResult) {
       status,
       error_message: errorMessage,
       duration_ms: durationMs,
+      insecure: isInsecureUrl(webhook.target_url),
     });
 
     if (status === 'failed') {
@@ -495,6 +764,7 @@ async function listRuns(id, { page = 1, size = 20 } = {}) {
       status: r.status,
       errorMessage: r.error_message,
       durationMs: r.duration_ms,
+      insecure: Boolean(r.insecure),
       createdAt: r.created_at,
     })),
     page,
@@ -511,6 +781,7 @@ module.exports = {
   setWebhookStatus,
   deleteWebhook,
   getTestProfile,
+  previewWebhookRequest,
   testWebhook,
   triggerByApiService,
   listRuns,

@@ -110,6 +110,15 @@ function emitApiInvokeEvents(service, result, ctx, transport, operation) {
 }
 
 function buildAuthContext(ctx) {
+  // 第三方集成密钥：授权判定只用 applicationId（密钥只标识「我是哪个应用」）
+  const key = ctx.state?.integrationKey;
+  if (key) {
+    return {
+      kind: 'integration_key',
+      keyId: key.key_id,
+      applicationId: String(key.application_id || ''),
+    };
+  }
   const user = ctx.state?.user;
   if (!user) return null;
   return {

@@ -2,6 +2,7 @@ const {
   Application,
   BizdataApiService,
   BizdataApiServiceOperation,
+  BizdataApiServicePermission,
   BizdataEntity,
   BizdataCollectionPipeline,
   BizdataCollectionPipelineApplication,
@@ -177,9 +178,11 @@ function buildBuiltinApiTree(apis) {
 
 function isCollectionPipelineAllowedForApp(pipeline, applicationId) {
   if (!pipeline.restrictSources) return true;
-  const allowed = pipeline.applicationIds || [];
-  if (!allowed.length) return true;
-  return allowed.includes(applicationId);
+  const allowed = (pipeline.applicationIds || []).map(String);
+  // 与运行时 audit 保持一致：配了来源限制但白名单为空 → 谁都提交不了，
+  // 文档里也就不该再列出来（旧实现这里直接放行，等于"限制了却没生效"）。
+  if (!allowed.length) return false;
+  return allowed.includes(String(applicationId || ''));
 }
 
 function formatCollectionPipelineForCatalog(row) {
@@ -371,6 +374,26 @@ function buildOperationForCatalog(service, operationRow, entity, enumMap = null)
   };
 }
 
+/**
+ * 服务的「外部应用访问」授权：grant_type='application' 的行。
+ * 返回 Map<serviceId, applicationIds[]>，供业务 API 打「对外」标识。
+ */
+async function loadExternalGrants(serviceIds = []) {
+  const ids = (serviceIds || []).map(String).filter(Boolean);
+  if (!ids.length) return new Map();
+  const rows = await BizdataApiServicePermission.findAll({
+    where: { api_service_id: { [Op.in]: ids }, grant_type: 'application' },
+    attributes: ['api_service_id', 'grant_id'],
+  });
+  const map = new Map();
+  for (const row of rows) {
+    const key = String(row.api_service_id);
+    if (!map.has(key)) map.set(key, []);
+    if (row.grant_id) map.get(key).push(String(row.grant_id));
+  }
+  return map;
+}
+
 async function buildServiceForCatalog(serviceRow, entityCache, enumMapCache) {
   const service = apiServiceService.formatService(serviceRow, { includeOperations: true });
   if (!service) return null;
@@ -464,6 +487,15 @@ async function getPublicApiCatalog(applicationKey) {
     await Promise.all(scopedRows.map((row) => buildServiceForCatalog(row, entityCache, enumMapCache)))
   ).filter(Boolean);
 
+  // 标注「已开放外部应用访问」的服务：入站接口要在业务 API 里可辨识，
+  // 而不是另开一个「外部接口」分类（外部接口 = 出站推送，见 catalog.outboundWebhooks）。
+  const externalGrants = await loadExternalGrants(services.map((service) => service.id));
+  services.forEach((service) => {
+    const applicationIds = externalGrants.get(String(service.id)) || [];
+    service.externalAccess = applicationIds.length > 0;
+    service.externalApplicationIds = applicationIds;
+  });
+
   const tree = buildCatalogDomainTree(domainCodes, services);
 
   // 系统内置应用（本系统）拥有全部内置 API；其他应用按 builtin_api_scope 授权
@@ -514,4 +546,5 @@ module.exports = {
   findApplicationByKey,
   matchesApiDataScope,
   parseApiDataScope,
+  isCollectionPipelineAllowedForApp,
 };

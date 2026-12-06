@@ -206,6 +206,12 @@ export const EADAF_MENU: MenuNode[] = [
         path: '/system/developer-secret',
         duty: ['system_admin', 'security_admin'],
       },
+      {
+        key: 'ops.integrationKey',
+        label: '第三方密钥',
+        path: '/system/integration-key',
+        duty: ['system_admin', 'security_admin'],
+      },
       
       // 数据迁移与打包四项：顺序固定为
       // 平台数据导出/导入 → 应用数据导出/导入 → 平台打包 → 应用打包。

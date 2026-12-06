@@ -1,5 +1,5 @@
 import { RobotOutlined } from '@ant-design/icons';
-import { Alert, Button, Card, Col, Form, Input, Row, Select, Space, Switch, Typography } from 'antd';
+import { Alert, Button, Card, Col, Form, Input, Radio, Row, Select, Space, Switch, Typography } from 'antd';
 import { message } from '@/utils/antdAppApis';
 import { ProForm, ProFormText, ProFormTextArea } from '@ant-design/pro-components';
 import Editor from '@monaco-editor/react';
@@ -15,6 +15,7 @@ import {
   postOutboundWebhook,
 } from '@/services/EADAF/api/outboundWebhooks';
 import { getApiServices } from '@/services/EADAF/api/apiServices';
+import { useApplicationOptions } from '@/hooks/useApplicationOptions';
 import { isApiSuccess, getApiData } from '@/utils/apiResponse';
 import { buildDefaultRequestExample } from '../components/ApiServiceForm';
 import { buildOutboundWebhookGeneratePrompt } from '../ai/buildOutboundWebhookGeneratePrompt';
@@ -100,8 +101,11 @@ const OutboundWebhookFormPage: React.FC<FormPageProps> = ({ mode }) => {
   exceptionRulesRef.current = exceptionRules;
 
   const authType = Form.useWatch('authType', form) || 'none';
+  const keyAuthMode = Form.useWatch('keyAuthMode', form) || 'header';
+  const targetUrl = Form.useWatch('targetUrl', form);
   const triggerApiServiceId = Form.useWatch('triggerApiServiceId', form);
   const selectedApiLabel = apiServiceOptions.find((o) => o.value === triggerApiServiceId)?.label;
+  const { applicationOptions, applicationOptionsLoading } = useApplicationOptions();
 
   const { references, addReference } = useChatReference();
   const chatPrompts = useMemo(
@@ -167,6 +171,9 @@ const OutboundWebhookFormPage: React.FC<FormPageProps> = ({ mode }) => {
               authSendMode: data.authSendMode || 'header',
               authKeyName: data.authKeyName || undefined,
               authSecret: undefined,
+              boundApplicationIds: data.boundApplicationIds || [],
+              keyHeaderName: data.keyHeaderName || 'X-API-Key',
+              keyAuthMode: data.keyAuthMode || 'header',
             });
             formValuesRef.current = {
               code: data.code,
@@ -177,6 +184,9 @@ const OutboundWebhookFormPage: React.FC<FormPageProps> = ({ mode }) => {
               targetUrl: data.targetUrl,
               httpMethod: data.httpMethod || 'POST',
               authType: data.authType || 'none',
+              boundApplicationIds: data.boundApplicationIds || [],
+              keyHeaderName: data.keyHeaderName || 'X-API-Key',
+              keyAuthMode: data.keyAuthMode || 'header',
             };
             setRequestStructure(data.requestStructure || '');
             setRequestExample(data.requestExample || '{}');
@@ -295,6 +305,9 @@ const OutboundWebhookFormPage: React.FC<FormPageProps> = ({ mode }) => {
         transformScript,
         mockData,
         responseConfig,
+        boundApplicationIds: values.boundApplicationIds || [],
+        keyHeaderName: values.keyAuthMode === 'bearer' ? undefined : (values.keyHeaderName || 'X-API-Key'),
+        keyAuthMode: values.keyAuthMode || 'header',
       };
 
       if (values.authType && values.authType !== 'none') {
@@ -395,6 +408,9 @@ const OutboundWebhookFormPage: React.FC<FormPageProps> = ({ mode }) => {
             httpMethod: 'POST',
             authType: 'none',
             authSendMode: 'header',
+            boundApplicationIds: [],
+            keyAuthMode: 'header',
+            keyHeaderName: 'X-API-Key',
           }}
           onValuesChange={(_, all) => {
             formValuesRef.current = { ...formValuesRef.current, ...all };
@@ -556,6 +572,64 @@ const OutboundWebhookFormPage: React.FC<FormPageProps> = ({ mode }) => {
                 >
                   <Input.Password placeholder={authSecretSet ? '留空保留原密钥' : '输入密钥'} autoComplete="new-password" />
                 </Form.Item>
+              ) : null}
+            </Card>
+
+            <Card title="携带集成密钥（可选）" style={{ marginBottom: 16 }}>
+              <Paragraph type="secondary" style={{ marginBottom: 12 }}>
+                绑定应用后，本推送会在请求头带上该应用的第三方集成密钥，供外部系统校验
+                「请求确实来自我方」。留空表示不携带。
+              </Paragraph>
+              <Form.Item
+                name="boundApplicationIds"
+                label="绑定应用"
+                extra="下拉只显示应用名；多选时按「触发来源应用 → 绑定列表里第一个有默认密钥的应用」取密钥"
+              >
+                <Select
+                  mode="multiple"
+                  showSearch
+                  allowClear
+                  loading={applicationOptionsLoading}
+                  placeholder="选择要携带哪把密钥的应用（可空）"
+                  options={applicationOptions}
+                  filterOption={(input, option) => String(option?.label ?? '')
+                    .toLowerCase()
+                    .includes(input.toLowerCase())}
+                />
+              </Form.Item>
+              <Row gutter={16}>
+                <Col span={8}>
+                  <Form.Item
+                    name="keyAuthMode"
+                    label="发送方式"
+                    tooltip="header：自定义请求头；bearer：Authorization: Bearer <密钥>"
+                  >
+                    <Radio.Group
+                      optionType="button"
+                      options={[
+                        { label: 'Header', value: 'header' },
+                        { label: 'Bearer', value: 'bearer' },
+                      ]}
+                    />
+                  </Form.Item>
+                </Col>
+                <Col span={8}>
+                  <Form.Item
+                    name="keyHeaderName"
+                    label="请求头名"
+                    tooltip="header 模式生效；bearer 模式固定用 Authorization"
+                  >
+                    <Input placeholder="X-API-Key" disabled={keyAuthMode === 'bearer'} />
+                  </Form.Item>
+                </Col>
+              </Row>
+              {String(targetUrl || '').startsWith('http://') ? (
+                <Alert
+                  type="warning"
+                  showIcon
+                  message="该地址不是 HTTPS，密钥将在明文通道传输，建议改用 HTTPS"
+                  description="仅提示，不影响保存与发送；运行历史里会把这类运行标记为 insecure。"
+                />
               ) : null}
             </Card>
           </section>

@@ -464,12 +464,27 @@ async function listRuns(pipelineId, { page = 1, size = 20 } = {}) {
   };
 }
 
+/**
+ * 采集管道的来源白名单按「应用」判定（应用 Token 与第三方集成密钥都折成 applicationId）。
+ *
+ * 注意：`restrictSources=true` 但白名单为空时**拒绝**。
+ * 旧实现直接放行，等于「配了来源限制却没生效」，是安全坑；这里按配置意图改为拒绝。
+ */
 async function assertApplicationAllowed(pipeline, applicationId) {
   if (!pipeline.restrictSources) return;
-  const allowed = pipeline.applicationIds || [];
-  if (!allowed.length) return;
-  if (!allowed.includes(applicationId)) {
-    throw Object.assign(new Error('当前业务系统无权向该采集管道提交数据'), { status: 403 });
+  const allowed = (pipeline.applicationIds || []).map(String);
+  if (!allowed.length) {
+    throw Object.assign(new Error('该采集管道已开启来源限制但未配置白名单'), {
+      status: 403,
+      error_code: 'APP_NOT_ALLOWED',
+    });
+  }
+  const appId = String(applicationId || '');
+  if (!allowed.includes(appId)) {
+    throw Object.assign(new Error('当前业务系统无权向该采集管道提交数据'), {
+      status: 403,
+      error_code: 'APP_NOT_ALLOWED',
+    });
   }
 }
 
