@@ -36,4 +36,3 @@ migrate-provider-api-key-storage.sql
 migrate-departments-temporary-group.sql
 migrate-developer-secret.sql
 migrate-integration-keys.sql
-migrate-application-external-apis.sql

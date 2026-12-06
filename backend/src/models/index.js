@@ -20,7 +20,6 @@ const LoginAttempt = require('./loginAttempt');
 const Captcha = require('./captcha');
 const PasswordReset = require('./passwordReset');
 const Application = require('./application');
-const ApplicationExternalApi = require('./application_external_api');
 const Provider = require('./provider');
 const AiModel = require('./ai_model');
 const ModelCapability = require('./model_capability');
@@ -219,7 +218,6 @@ module.exports = {
   Captcha,
   PasswordReset,
   Application,
-  ApplicationExternalApi,
   Provider,
   AiModel,
   ModelCapability,

@@ -11,7 +11,6 @@ const { Op } = require('sequelize');
 const { validate: isUuid } = require('uuid');
 const apiServiceService = require('./apiService/apiServiceService');
 const businessDataService = require('./businessData/businessDataService');
-const applicationExternalApiService = require('./applicationExternalApiService');
 const { getBuiltinApiByCode, listBuiltinApis } = require('./builtinApi/catalog');
 const { enrichBuiltinApiWithSwagger } = require('./builtinApi/swaggerDocs');
 
@@ -491,14 +490,6 @@ async function getPublicApiCatalog(applicationKey) {
     application.outbound_webhook_scope,
   );
 
-  // 应用自己登记的外部接口（BFF 等）：平台发现不了，只能人工登记
-  const externalApis = await applicationExternalApiService.listEnabledForCatalog(
-    application.application_id,
-  );
-  const externalApiTree = buildCodeTree(externalApis);
-  // 文档页「概览」用的服务地址集合（去重、保持登记顺序）
-  const externalServers = [...new Set(externalApis.map((api) => api.baseUrl).filter(Boolean))];
-
   return {
     application: {
       application_id: application.application_id,
@@ -515,9 +506,6 @@ async function getPublicApiCatalog(applicationKey) {
     collectionApiTree,
     outboundWebhooks,
     outboundWebhookTree,
-    externalApis,
-    externalApiTree,
-    externalServers,
     exceptionResponses,
     generatedAt: new Date().toISOString(),
   };

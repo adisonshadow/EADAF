@@ -480,79 +480,6 @@ async function getPublicApiOpenApi(applicationKey) {
     registerOperation(fullPath, 'post', opObject);
   }
 
-  // 4. 外部接口（应用自己登记、平台发现不了的接口，例如 BFF）
-  const externalApis = Array.isArray(catalog.externalApis) ? catalog.externalApis : [];
-  for (const api of externalApis) {
-    const methodLower = String(api.method || 'GET').toLowerCase();
-    if (!VALID_METHODS.has(methodLower)) continue;
-
-    const fullPath = toOpenApiPath(api.path || '/');
-    const slug = `${methodLower}_${String(api.path || '/')
-      .replace(/[^A-Za-z0-9]+/g, '_')
-      .replace(/^_+|_+$/g, '')}`;
-    const opId = ensureUniqueOpId(`external_${slug}`);
-
-    const authHint = describeExternalAuth(api);
-    const description = [api.description, authHint, `服务地址：${api.baseUrl}`]
-      .filter(Boolean)
-      .join('\n\n');
-
-    const opObject = {
-      tags: ['外部接口'],
-      summary: api.summary || `${api.method} ${api.path}`,
-      description,
-      operationId: opId,
-      parameters: extractExternalPathParams(api.path).map((name) => ({
-        name,
-        in: 'path',
-        required: true,
-        schema: { type: 'string' },
-      })),
-      // 原样登记请求/响应（没有 schema 时只给示例）
-      ...(api.requestSchema || api.requestExample
-        ? {
-          requestBody: {
-            required: false,
-            content: {
-              'application/json': {
-                ...(api.requestSchema ? { schema: api.requestSchema } : {}),
-                ...(api.requestExample ? { example: api.requestExample } : {}),
-              },
-            },
-          },
-        }
-        : {}),
-      responses: {
-        200: {
-          description: '成功',
-          ...(api.responseSchema || api.responseExample
-            ? {
-              content: {
-                'application/json': {
-                  ...(api.responseSchema ? { schema: api.responseSchema } : {}),
-                  ...(api.responseExample ? { example: api.responseExample } : {}),
-                },
-              },
-            }
-            : {}),
-        },
-        default: {
-          description: '异常响应，详细信息请阅读本文档根的 /exceptionResponses',
-        },
-      },
-      // 外部接口用 operation 级 servers 覆盖全局地址（OpenAPI 允许）
-      servers: [{ url: api.baseUrl }],
-      security: api.authType === 'integration_key'
-        ? [{ integrationKey: [] }]
-        : (api.authType === 'bearer' ? [{ bearerAuth: [] }] : []),
-      'x-eadaf-api-kind': 'external',
-      'x-eadaf-auth-type': api.authType,
-      'x-eadaf-base-url': api.baseUrl,
-      ...(Array.isArray(api.tags) && api.tags.length ? { 'x-eadaf-tags': api.tags } : {}),
-    };
-    registerOperation(fullPath, methodLower, opObject);
-  }
-
   // 聚合所有已用 tag，去重后生成 tags 声明
   const tagNames = Array.from(
     new Set(
@@ -569,44 +496,11 @@ async function getPublicApiOpenApi(applicationKey) {
       description: application.description || `${application.name || application.code} 已授权可访问的 API（OpenAPI 自动生成）`,
       version: '1.0.0',
     },
-    // 外部接口的地址写在各自 operation 的 servers 上；这里只声明可用的鉴权方式
-    components: {
-      securitySchemes: {
-        integrationKey: {
-          type: 'http',
-          scheme: 'bearer',
-          description: '第三方集成密钥（eadaf_pk_…），由平台「系统运维 → 第三方密钥」签发',
-        },
-        bearerAuth: {
-          type: 'http',
-          scheme: 'bearer',
-          description: '调用方自定义的 Bearer Token',
-        },
-      },
-    },
     tags: tagNames.map((name) => ({ name })),
     paths,
     // 全局共享的异常响应模板（所有 API 通用），每个 operation 仅提示参见此处
     exceptionResponses,
   };
-}
-
-/** 外部接口的 path 参数：同时兼容 `:id` 与 `{id}` 两种登记写法 */
-function extractExternalPathParams(path = '') {
-  const text = String(path || '');
-  const braced = [...text.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map((m) => m[1]);
-  const colon = [...text.matchAll(/:([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]);
-  return [...new Set([...braced, ...colon])];
-}
-
-/** 外部接口的鉴权说明：以登记时的 authNote 优先，否则给一句通用描述 */
-function describeExternalAuth(api) {
-  if (api.authNote) return `鉴权：${api.authNote}`;
-  if (api.authType === 'integration_key') {
-    return '鉴权：请求头携带第三方集成密钥（eadaf_pk_…）';
-  }
-  if (api.authType === 'bearer') return '鉴权：Authorization: Bearer <token>';
-  return '鉴权：公开接口';
 }
 
 module.exports = {

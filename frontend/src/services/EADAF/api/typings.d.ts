@@ -98,50 +98,6 @@ declare namespace API {
     deleted_at?: string;
   };
 
-  /** 外部接口（应用自建/托管接口，登记进应用 API 文档） */
-  type ApplicationExternalApiMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-
-  /** 外部接口的鉴权方式：集成密钥 / 对方 Bearer / 公开 */
-  type ApplicationExternalApiAuthType = 'integration_key' | 'bearer' | 'none';
-
-  type ApplicationExternalApiItem = {
-    id: string;
-    applicationId: string;
-    method: ApplicationExternalApiMethod;
-    path: string;
-    baseUrl: string;
-    summary: string;
-    description?: string | null;
-    authType: ApplicationExternalApiAuthType;
-    authNote?: string | null;
-    tags: string[];
-    requestSchema?: unknown;
-    responseSchema?: unknown;
-    requestExample?: unknown;
-    responseExample?: unknown;
-    status: 'enabled' | 'disabled';
-    sortOrder: number;
-    createdAt?: string;
-    updatedAt?: string;
-  };
-
-  type ApplicationExternalApiInput = {
-    method: ApplicationExternalApiMethod;
-    path: string;
-    baseUrl: string;
-    summary: string;
-    description?: string;
-    authType?: ApplicationExternalApiAuthType;
-    authNote?: string;
-    tags?: string[];
-    requestSchema?: unknown;
-    responseSchema?: unknown;
-    requestExample?: unknown;
-    responseExample?: unknown;
-    status?: 'enabled' | 'disabled';
-    sortOrder?: number;
-  };
-
   /** 应用删除预览：归属 Bucket 清单 */
   type ApplicationDeletePreviewBucket = StorageBucket & {
     objectCount?: number;

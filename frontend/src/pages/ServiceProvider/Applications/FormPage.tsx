@@ -3,7 +3,7 @@ import {
   PageContainer,
   type ProFormInstance,
 } from '@ant-design/pro-components';
-import { Button, Spin, Tabs } from 'antd';
+import { Button, Spin } from 'antd';
 import { message } from '@/utils/antdAppApis';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -19,7 +19,6 @@ import {
   applicationCreateFormColumns,
   SYSTEM_APPLICATION_CODE,
 } from './Schemas';
-import ExternalApisTab from './ExternalApis';
 
 export type ApplicationPageMode = 'create' | 'edit';
 
@@ -39,7 +38,6 @@ const ApplicationFormPage: React.FC<ApplicationFormPageProps> = ({ mode }) => {
   const [loading, setLoading] = useState(mode === 'edit');
   const [saving, setSaving] = useState(false);
   const [applicationCode, setApplicationCode] = useState<string>();
-  const [activeTab, setActiveTab] = useState<'basic' | 'external'>('basic');
 
   const listPath = '/service_provider';
 
@@ -151,55 +149,22 @@ const ApplicationFormPage: React.FC<ApplicationFormPageProps> = ({ mode }) => {
     <PageContainer
       title={<PageContainerTitleWithBack title={PAGE_TITLE[mode]} />}
       extra={
-        // 外部接口 Tab 有自己的保存动作，避免顶部「保存」误保存基础信息
-        mode === 'edit' && id && activeTab === 'external' ? undefined : (
-          <Button type="primary" loading={saving} onClick={() => formRef.current?.submit()}>
-            保存
-          </Button>
-        )
+        <Button type="primary" loading={saving} onClick={() => formRef.current?.submit()}>
+          保存
+        </Button>
       }
     >
       <Spin spinning={loading}>
-        {mode === 'edit' && id ? (
-          <Tabs
-            activeKey={activeTab}
-            onChange={(key) => setActiveTab(key as 'basic' | 'external')}
-            items={[
-              {
-                key: 'basic',
-                label: '基础信息',
-                children: (
-                  <BetaSchemaForm
-                    formRef={formRef}
-                    layoutType="Form"
-                    columns={formColumns}
-                    submitter={false}
-                    onFinish={handleFinish}
-                    grid
-                    rowProps={{ gutter: [16, 16] }}
-                    colProps={{ span: 12 }}
-                  />
-                ),
-              },
-              {
-                key: 'external',
-                label: '外部接口',
-                children: <ExternalApisTab applicationId={id} />,
-              },
-            ]}
-          />
-        ) : (
-          <BetaSchemaForm
-            formRef={formRef}
-            layoutType="Form"
-            columns={formColumns}
-            submitter={false}
-            onFinish={handleFinish}
-            grid
-            rowProps={{ gutter: [16, 16] }}
-            colProps={{ span: 12 }}
-          />
-        )}
+        <BetaSchemaForm
+          formRef={formRef}
+          layoutType="Form"
+          columns={formColumns}
+          submitter={false}
+          onFinish={handleFinish}
+          grid
+          rowProps={{ gutter: [16, 16] }}
+          colProps={{ span: 12 }}
+        />
       </Spin>
     </PageContainer>
   );
