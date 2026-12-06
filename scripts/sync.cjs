@@ -56,11 +56,12 @@ function requireConfigured(config) {
  * 进程执行
  * ------------------------------------------------------------------ */
 
-function runLocal(command, args, { cwd = core.REPO_ROOT, input, shell = false } = {}) {
+function runLocal(command, args, { cwd = core.REPO_ROOT, input, shell = false, env } = {}) {
   const res = spawnSync(command, args, {
     cwd,
     input,
     shell,
+    env,
     windowsHide: true,
     maxBuffer: 64 * 1024 * 1024,
   });
@@ -112,13 +113,42 @@ function runPnpm(args, cwd, label) {
  * 增量传输
  * ------------------------------------------------------------------ */
 
+/**
+ * Windows 自带的 bsdtar 读 `-T` 文件列表时会按系统代码页转换路径，
+ * `frontend/dist` 里的中文文件名（如 `images/模型算法.svg`）会直接报
+ * “Can't convert a path to a wchar_t string”。优先用 Git for Windows 的 GNU tar；
+ * 它的 gzip 在同目录，所以执行时把该目录加进 PATH。
+ */
+function resolveLocalTar() {
+  if (process.platform !== 'win32') return null;
+  const programFiles = [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean);
+  const candidates = [
+    process.env.EADAF_SYNC_TAR,
+    ...programFiles.map((root) => path.join(root, 'Git', 'usr', 'bin', 'tar.exe')),
+  ].filter(Boolean);
+  return candidates.find((candidate) => fs.existsSync(candidate)) || null;
+}
+
 function makeTarArchive(localRoot, files) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eadaf-sync-'));
   const listFile = path.join(tmpDir, 'files.txt');
   const tarFile = path.join(tmpDir, 'payload.tar.gz');
   try {
     fs.writeFileSync(listFile, `${files.join('\n')}\n`, 'utf8');
-    const res = runLocal('tar', ['-C', localRoot, '-czf', tarFile, '-T', listFile], { cwd: core.REPO_ROOT });
+    const gitTar = resolveLocalTar();
+    const tarArgs = [
+      // GNU tar 默认把 `C:\...` 里的冒号当成远端主机；Windows 盘符必须加 --force-local
+      ...(gitTar ? ['--force-local'] : []),
+      '-C', localRoot, '-czf', tarFile, '-T', listFile,
+    ];
+    const env = gitTar
+      ? {
+          ...process.env,
+          // Git tar 调用同目录的 gzip
+          PATH: `${path.dirname(gitTar)}${path.delimiter}${process.env.PATH || ''}`,
+        }
+      : undefined;
+    const res = runLocal(gitTar || 'tar', tarArgs, { cwd: core.REPO_ROOT, env });
     if (res.status !== 0) {
       const detail = (res.stderr || res.stdout || '').trim();
       throw new SyncError(`本地打包失败${detail ? `：${detail}` : ''}（需要 tar；Windows 10+ 自带）`);

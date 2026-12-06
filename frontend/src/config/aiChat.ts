@@ -42,11 +42,14 @@ const semanticRoutes = toAIChatSemanticRoutes();
 
 export function createAIChatConfig(
   getToken: NonNullable<AIChatConfig['getToken']>,
+  options: { headerOffset?: number } = {},
 ): AIChatConfig {
   return {
     apiBase: '/api',
     getToken,
-    headerOffset: 64,
+    // AI 面板是 position: fixed + top/bottom 定高：顶部导航要让开 64px 头部，
+    // 左侧导航占满整屏（见 AIHost 按 navLayout 传入）。
+    headerOffset: options.headerOffset ?? 64,
     hiddenPaths: ['/auth/login', '/auth/reset-password', '/account/center'],
     systemPromptPrefix: AI_CHAT_SYSTEM_PROMPT_PREFIX,
     welcome: AI_CHAT_WELCOME,

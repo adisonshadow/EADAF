@@ -9,18 +9,22 @@
  */
 import { AIChatProvider, notifyPathnameChange } from '@eadaf/ai-base';
 import '@eadaf/ai-base/style.css';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { ChatSessionGroupProvider } from '@/ai/ChatSessionGroupProvider';
 import { eadafHostToolsPlugin } from '@/ai/eadafHostToolsPlugin';
 import { setupAIMutationRouter } from '@/ai/toolMutation';
 import { createAIChatConfig } from '@/config/aiChat';
+import { useInitialState } from '@/providers/InitialStateProvider';
 import { SyncUiThemeWithAiBase } from '@/theme/SyncUiThemeWithAiBase';
 import { setupAiToolDevLogger } from '@/utils/aiToolDevLogger';
 import { setupAiToolInvokeFileLogger } from '@/utils/toolInvokeFileLogger';
 
 // AI getToken 高频调用，别走带 console.log 的 getAuth
-const aiChatConfig = createAIChatConfig(() => localStorage.getItem('token'));
+const readToken = () => localStorage.getItem('token');
+
+/** 顶部导航的头部高度：AI 面板从这里下方开始，高度 = 100vh - 64px */
+const TOP_NAV_HEADER_HEIGHT = 64;
 
 // 这些副作用只对 AI 有意义，放在这里执行一次（chunk 首次加载时）
 setupAIMutationRouter();
@@ -37,6 +41,17 @@ function PathnameBridge() {
 }
 
 export default function AIHost() {
+  const { initialState } = useInitialState();
+  // 导航位置决定 AI 面板的定高基准（面板是 fixed + top/bottom）：
+  // - 顶部导航：让开 64px 头部 → 高度 100vh - 64px；
+  // - 左侧导航：占满整屏 → 高度 100vh。
+  const headerOffset =
+    initialState?.systemFeatures?.navLayout === 'side' ? 0 : TOP_NAV_HEADER_HEIGHT;
+  const aiChatConfig = useMemo(
+    () => createAIChatConfig(readToken, { headerOffset }),
+    [headerOffset],
+  );
+
   return (
     <ChatSessionGroupProvider>
       <AIChatProvider config={aiChatConfig} plugins={[eadafHostToolsPlugin]}>
