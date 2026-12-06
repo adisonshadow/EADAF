@@ -12,6 +12,7 @@ import {
   type ApplicationApiCatalogResult,
   type BuiltinApiCatalogItem,
   type CollectionApiCatalogItem,
+  type ExternalApiCatalogItem,
 } from '@/services/EADAF/api/applicationsPublic';
 import OperationParameterPanel, { isQueryOnlyMethod } from '@/components/OperationParameterPanel';
 import { ResponseExampleViewer } from '@/components/ResponseDocumentPanel/ResponseSchemaViewer';
@@ -355,6 +356,110 @@ function CollectionApiDetail({
   );
 }
 
+function isEmptyDocValue(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value === 'string') return !value.trim();
+  if (typeof value === 'object') return Object.keys(value as object).length === 0;
+  return false;
+}
+
+function JsonDocBlock({ value }: { value: unknown }) {
+  if (isEmptyDocValue(value)) return null;
+  if (typeof value === 'string') {
+    return <pre className="application-api-catalog__schema">{value}</pre>;
+  }
+  return <pre className="application-api-catalog__schema">{safeJson(value)}</pre>;
+}
+
+/** 外部接口（应用自建/托管接口）在公开文档里的明细 */
+function ExternalApiDetail({ api }: { api: ExternalApiCatalogItem }) {
+  const method = (api.method || 'GET').toUpperCase();
+  const fullPath = api.fullPath
+    || `${(api.baseUrl || '').replace(/\/$/, '')}${api.path || ''}`;
+  const authHint = api.authNote
+    || (api.authType === 'integration_key'
+      ? '使用第三方集成密钥调用（请求头 X-API-Key，具体头名以接入说明为准）'
+      : api.authType === 'bearer'
+        ? '使用 Bearer Token 调用（Authorization: Bearer <token>）'
+        : '公开接口，无需鉴权');
+
+  const hasRequest = !isEmptyDocValue(api.requestSchema) || !isEmptyDocValue(api.requestExample);
+  const hasResponse = !isEmptyDocValue(api.responseSchema) || !isEmptyDocValue(api.responseExample);
+
+  const requestPanel = (
+    <div className="application-api-catalog__doc-section">
+      <Alert type="info" showIcon message="鉴权方式" description={authHint} />
+      {!isEmptyDocValue(api.requestSchema) ? (
+        <>
+          <Text strong className="application-api-catalog__doc-section-title">请求结构</Text>
+          <JsonDocBlock value={api.requestSchema} />
+        </>
+      ) : null}
+      {!isEmptyDocValue(api.requestExample) ? (
+        <>
+          <Text strong className="application-api-catalog__doc-section-title">请求示例</Text>
+          <JsonDocBlock value={api.requestExample} />
+        </>
+      ) : null}
+      {!hasRequest ? <Text type="secondary">暂无请求文档</Text> : null}
+    </div>
+  );
+
+  const responsePanel = (
+    <div className="application-api-catalog__doc-section">
+      {!isEmptyDocValue(api.responseSchema) ? (
+        <>
+          <Text strong className="application-api-catalog__doc-section-title">响应结构</Text>
+          <JsonDocBlock value={api.responseSchema} />
+        </>
+      ) : null}
+      {!isEmptyDocValue(api.responseExample) ? (
+        <>
+          <Text strong className="application-api-catalog__doc-section-title">响应示例</Text>
+          <JsonDocBlock value={api.responseExample} />
+        </>
+      ) : null}
+      {!hasResponse ? <Text type="secondary">暂无响应文档</Text> : null}
+    </div>
+  );
+
+  return (
+    <div className="application-api-catalog__detail">
+      <h1 className="application-api-catalog__service-title">
+        {api.summary || api.label || api.code}
+      </h1>
+      <div className="application-api-catalog__service-meta">
+        <div>
+          <Text code>{api.code}</Text>
+          {api.status === 'disabled' ? (
+            <Tag style={{ marginLeft: 8 }}>已停用</Tag>
+          ) : null}
+          {(api.tags || []).map((tag) => (
+            <Tag key={tag} style={{ marginLeft: 8 }}>{tag}</Tag>
+          ))}
+        </div>
+        {api.description ? <Paragraph style={{ marginTop: 8 }}>{api.description}</Paragraph> : null}
+        <div style={{ marginTop: 12 }}>
+          <div className="application-api-catalog__operation-head" style={{ cursor: 'default' }}>
+            <span className={methodClass(method)}>{method}</span>
+            <span className="application-api-catalog__path">{fullPath || api.path}</span>
+          </div>
+        </div>
+        {api.baseUrl ? (
+          <div style={{ marginTop: 6 }}>
+            <Text type="secondary">服务地址：</Text>
+            <Text code>{api.baseUrl}</Text>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="application-api-catalog__operations" style={{ marginTop: 16 }}>
+        <DocPanels request={requestPanel} response={responsePanel} />
+      </div>
+    </div>
+  );
+}
+
 function OperationEndpointHead({
   operation,
   basePath,
@@ -596,9 +701,10 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<ApplicationApiCatalogResult | undefined>(undefined);
   const [selectedServiceCode, setSelectedServiceCode] = useState<string>();
-  const [tab, setTab] = useState<'business' | 'builtin' | 'ingest'>('business');
+  const [tab, setTab] = useState<'business' | 'builtin' | 'ingest' | 'external'>('business');
   const [selectedBuiltinCode, setSelectedBuiltinCode] = useState<string>();
   const [selectedCollectionCode, setSelectedCollectionCode] = useState<string>();
+  const [selectedExternalCode, setSelectedExternalCode] = useState<string>();
 
   const routePathFromUrl = useMemo(
     () => (code ? parseApiDocsRoutePathFromPathname(location.pathname, code) : undefined),
@@ -635,14 +741,17 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
         }
         const data = getApiData<ApplicationApiCatalogResult>(res);
         setCatalog(data);
-        // 默认 Tab：业务 → 内置 → 采集，取第一个非空
+        // 默认 Tab：业务 → 内置 → 采集 → 外部，取第一个非空
         const businessEmpty = !data?.tree?.length;
         const builtinHas = !!data?.builtinApiTree?.length;
         const collectionHas = !!data?.collectionApiTree?.length;
+        const externalHas = !!data?.externalApis?.length;
         if (businessEmpty && builtinHas) {
           setTab('builtin');
         } else if (businessEmpty && !builtinHas && collectionHas) {
           setTab('ingest');
+        } else if (businessEmpty && !builtinHas && !collectionHas && externalHas) {
+          setTab('external');
         }
       } catch (err) {
         if (!cancelled) setError(getApiErrorMessage(err, '加载 API 目录失败'));
@@ -679,6 +788,22 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
     () => (catalog?.collectionApiTree ? toBuiltinTreeNodes(catalog.collectionApiTree) : []),
     [catalog?.collectionApiTree],
   );
+  /** 外部接口：优先用后端给的树；没有树时按列表平铺（每条一个叶子） */
+  const externalTreeNodes = useMemo<DataNode[]>(() => {
+    if (catalog?.externalApiTree?.length) return toBuiltinTreeNodes(catalog.externalApiTree);
+    return (catalog?.externalApis || []).map((item) => ({
+      key: item.code,
+      isLeaf: true,
+      title: (
+        <span>
+          <span className={methodClass(item.method)} style={{ marginRight: 6 }}>
+            {(item.method || 'GET').toUpperCase()}
+          </span>
+          {item.path || item.label || item.code}
+        </span>
+      ),
+    }));
+  }, [catalog?.externalApiTree, catalog?.externalApis]);
   const selectedService = useMemo(
     () => catalog?.services?.find((item) => item.code === selectedServiceCode),
     [catalog?.services, selectedServiceCode],
@@ -691,10 +816,15 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
     () => catalog?.collectionApis?.find((item) => item.code === selectedCollectionCode),
     [catalog?.collectionApis, selectedCollectionCode],
   );
+  const selectedExternalApi = useMemo(
+    () => catalog?.externalApis?.find((item) => item.code === selectedExternalCode),
+    [catalog?.externalApis, selectedExternalCode],
+  );
 
   const hasBusinessApis = treeNodes.length > 0;
   const hasBuiltinApis = builtinTreeNodes.length > 0;
   const hasCollectionApis = collectionTreeNodes.length > 0;
+  const hasExternalApis = externalTreeNodes.length > 0;
 
   const handleSelectService = useCallback(
     (serviceCode: string) => {
@@ -751,6 +881,14 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
             {' · '}
             右上「复制 JSON URL」可直接给 AI 读取
           </p>
+          {catalog.externalServers?.length ? (
+            <p className="application-api-catalog__header-sub" style={{ marginTop: 4 }}>
+              外部服务地址：
+              {catalog.externalServers.map((server) => (
+                <Text key={server} code style={{ color: '#fff', marginLeft: 8 }}>{server}</Text>
+              ))}
+            </p>
+          ) : null}
         </div>
         <div className="application-api-catalog__header-actions">
           <Button
@@ -808,15 +946,16 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
 
       <div className="application-api-catalog__body">
         <aside className="application-api-catalog__sidebar application-api-catalog__tree">
-          {hasBusinessApis || hasBuiltinApis || hasCollectionApis ? (
+          {hasBusinessApis || hasBuiltinApis || hasCollectionApis || hasExternalApis ? (
             <Segmented
               block
               value={tab}
-              onChange={(val) => setTab(val as 'business' | 'builtin' | 'ingest')}
+              onChange={(val) => setTab(val as 'business' | 'builtin' | 'ingest' | 'external')}
               options={[
                 { label: '业务 API', value: 'business' },
                 { label: '内置 API', value: 'builtin' },
                 { label: '采集 API', value: 'ingest' },
+                { label: '外部接口', value: 'external' },
               ]}
               style={{ marginBottom: 12 }}
             />
@@ -852,6 +991,24 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
               />
             ) : (
               <Text type="secondary">暂无已授权的内置 API，请在应用 API 配置中勾选可访问内置 API</Text>
+            )
+          ) : tab === 'external' ? (
+            externalTreeNodes.length ? (
+              <Tree
+                showLine
+                defaultExpandAll
+                motion={false}
+                selectedKeys={selectedExternalCode ? [selectedExternalCode] : []}
+                treeData={externalTreeNodes}
+                onSelect={(keys) => {
+                  const key = keys[0] as string | undefined;
+                  if (key) setSelectedExternalCode(key);
+                }}
+              />
+            ) : (
+              <Text type="secondary">
+                该应用还没有登记外部接口；应用自建/托管接口可在应用详情 → 外部接口 登记
+              </Text>
             )
           ) : collectionTreeNodes.length ? (
             <Tree
@@ -891,6 +1048,16 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
             ) : (
               <div className="application-api-catalog__detail application-api-catalog__empty">
                 请从左侧选择一个内置 API 查看明细
+              </div>
+            )
+          ) : tab === 'external' ? (
+            selectedExternalApi ? (
+              <ExternalApiDetail api={selectedExternalApi} />
+            ) : (
+              <div className="application-api-catalog__detail application-api-catalog__empty">
+                {hasExternalApis
+                  ? '请从左侧选择一个外部接口查看明细'
+                  : '该应用还没有登记外部接口；应用自建/托管接口可在应用详情 → 外部接口 登记'}
               </div>
             )
           ) : selectedCollectionApi ? (

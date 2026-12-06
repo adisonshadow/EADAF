@@ -80,6 +80,30 @@ export interface CollectionApiCatalogItem {
   responseExample?: unknown;
 }
 
+/** 外部接口（应用自建/托管接口，登记进公开文档） */
+export interface ExternalApiCatalogItem {
+  id?: string;
+  /** 如 `POST /api/naili/orders/{orderNo}` */
+  code: string;
+  label?: string;
+  method: string;
+  path: string;
+  /** baseUrl + path */
+  fullPath?: string;
+  baseUrl?: string;
+  summary?: string;
+  description?: string | null;
+  authType?: 'integration_key' | 'bearer' | 'none';
+  authNote?: string | null;
+  tags?: string[];
+  requestSchema?: unknown;
+  responseSchema?: unknown;
+  requestExample?: unknown;
+  responseExample?: unknown;
+  status?: string;
+  sortOrder?: number;
+}
+
 export interface OutboundWebhookCatalogItem {
   id?: string;
   code: string;
@@ -119,6 +143,11 @@ export interface ApplicationApiCatalogResult {
   /** 关联提交外部 API（仅文档页；不进入 apis.json） */
   outboundWebhooks?: OutboundWebhookCatalogItem[];
   outboundWebhookTree?: ApplicationApiCatalogTreeNode[];
+  /** 应用自建/托管的外部接口（登记在应用详情 → 外部接口） */
+  externalApis?: ExternalApiCatalogItem[];
+  externalApiTree?: ApplicationApiCatalogTreeNode[];
+  /** 外部接口用到的服务地址（baseUrl 去重） */
+  externalServers?: string[];
   exceptionResponses?: API.ExceptionResponseDocItem[];
   generatedAt?: string;
 }
