@@ -16,6 +16,7 @@ const {
 } = require('../utils/ssoRedirectUri');
 const { getPublicApiCatalog } = require('../services/applicationApiCatalogService');
 const { getPublicApiOpenApi } = require('../services/applicationApiOpenApiService');
+const applicationExternalApiService = require('../services/applicationExternalApiService');
 const { existsBuiltinApiCode } = require('../services/builtinApi/catalog');
 const { redactFields } = require('../utils/redactFields');
 const { maskSecret, stripUnchangedSecretFields } = require('../utils/secretMask');
@@ -1320,6 +1321,68 @@ class ApplicationController {
   }
 
   /** 公开 API 目录：供第三方开发人员查看应用可访问的 API，无需登录 */
+  /* ===== 应用外部接口登记（进入应用 API 文档的「外部接口」） ===== */
+
+  static sendExternalApiError(ctx, error, fallbackStatus = 500) {
+    const status = error?.status || fallbackStatus;
+    logger.error('应用外部接口操作失败', { message: error?.message, status });
+    ctx.status = status;
+    ctx.body = {
+      code: status,
+      message: error?.message || '操作失败',
+      data: null,
+      ...(error?.error_code ? { error_code: error.error_code } : {}),
+    };
+  }
+
+  static async listExternalApis(ctx) {
+    try {
+      const items = await applicationExternalApiService.listByApplication(ctx.params.id);
+      ctx.body = { code: 200, message: 'success', data: { items } };
+    } catch (error) {
+      ApplicationController.sendExternalApiError(ctx, error);
+    }
+  }
+
+  static async createExternalApi(ctx) {
+    try {
+      const item = await applicationExternalApiService.createExternalApi(
+        ctx.params.id,
+        ctx.request.body || {},
+        { createdBy: ctx.state.user?.user_id || null },
+      );
+      ctx.status = 201;
+      ctx.body = { code: 201, message: '外部接口已登记', data: { item } };
+    } catch (error) {
+      ApplicationController.sendExternalApiError(ctx, error, 400);
+    }
+  }
+
+  static async updateExternalApi(ctx) {
+    try {
+      const item = await applicationExternalApiService.updateExternalApi(
+        ctx.params.id,
+        ctx.params.apiId,
+        ctx.request.body || {},
+      );
+      ctx.body = { code: 200, message: '外部接口已更新', data: { item } };
+    } catch (error) {
+      ApplicationController.sendExternalApiError(ctx, error, 400);
+    }
+  }
+
+  static async deleteExternalApi(ctx) {
+    try {
+      const data = await applicationExternalApiService.deleteExternalApi(
+        ctx.params.id,
+        ctx.params.apiId,
+      );
+      ctx.body = { code: 200, message: '外部接口已删除', data };
+    } catch (error) {
+      ApplicationController.sendExternalApiError(ctx, error, 400);
+    }
+  }
+
   static async getPublicApiCatalog(ctx) {
     try {
       const data = await getPublicApiCatalog(ctx.params.key);
