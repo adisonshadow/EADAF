@@ -34,6 +34,10 @@ export interface ApplicationApiCatalogService {
   version?: number;
   requestParameterInterface?: string;
   operations?: ApplicationApiCatalogOperation[];
+  /** 是否已开放外部应用访问（第三方可持集成密钥调用） */
+  externalAccess?: boolean;
+  /** 已获准访问该服务的外部应用 ID 列表 */
+  externalApplicationIds?: string[];
 }
 
 export interface ApplicationApiCatalogTreeNode {

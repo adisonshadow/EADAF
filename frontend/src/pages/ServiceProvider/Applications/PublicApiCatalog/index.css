@@ -43,9 +43,11 @@
 }
 
 .application-api-catalog__body {
-  height: calc(100vh - 90px);
-  display: flex;
+  /* 用 flex:1 而不是 calc(100vh - 90px)：分类切换条插在 header 与 body 之间时，
+     固定高度会溢出并被根节点的 overflow:hidden 裁掉底部 */
+  flex: 1;
   min-height: 0;
+  display: flex;
   overflow: hidden;
 }
 
