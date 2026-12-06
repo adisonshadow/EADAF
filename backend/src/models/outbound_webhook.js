@@ -88,6 +88,24 @@ const OutboundWebhook = sequelize.define('OutboundWebhook', {
     type: DataTypes.JSONB,
     allowNull: true,
   },
+  /** 出站携带我方集成密钥：绑定的应用（多选），发送时按默认密钥注入请求头 */
+  bound_application_ids: {
+    type: DataTypes.JSONB,
+    allowNull: false,
+    defaultValue: [],
+  },
+  /** 集密钥放置的请求头名（key_auth_mode=header 时生效），默认 X-API-Key */
+  key_header_name: {
+    type: DataTypes.STRING(64),
+    allowNull: false,
+    defaultValue: 'X-API-Key',
+  },
+  /** header：自定义头；bearer：Authorization: Bearer <key> */
+  key_auth_mode: {
+    type: DataTypes.STRING(24),
+    allowNull: false,
+    defaultValue: 'header',
+  },
   version: {
     type: DataTypes.INTEGER,
     allowNull: false,

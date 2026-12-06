@@ -57,4 +57,20 @@ COMMENT ON COLUMN eadaf.integration_keys.key_prefix IS '掩码展示前缀';
 COMMENT ON COLUMN eadaf.integration_keys.key_suffix IS '掩码展示尾 4 位';
 COMMENT ON COLUMN eadaf.integration_keys.is_default IS '该应用的默认密钥；每应用至多一把';
 
+-- 出站推送携带我方集成密钥：绑定应用（多选）+ 请求头名 + 注入模式
+ALTER TABLE bizdata.outbound_webhooks
+  ADD COLUMN IF NOT EXISTS bound_application_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS key_header_name VARCHAR(64) NOT NULL DEFAULT 'X-API-Key',
+  ADD COLUMN IF NOT EXISTS key_auth_mode VARCHAR(24) NOT NULL DEFAULT 'header';
+
+COMMENT ON COLUMN bizdata.outbound_webhooks.bound_application_ids IS '出站携带密钥的绑定应用（多选）';
+COMMENT ON COLUMN bizdata.outbound_webhooks.key_header_name IS '集成密钥放置的请求头名';
+COMMENT ON COLUMN bizdata.outbound_webhooks.key_auth_mode IS 'header=自定义头；bearer=Authorization Bearer';
+
+-- 运行记录标记非 HTTPS 目标（只警告不拦截）
+ALTER TABLE bizdata.outbound_webhook_runs
+  ADD COLUMN IF NOT EXISTS insecure BOOLEAN NOT NULL DEFAULT FALSE;
+
+COMMENT ON COLUMN bizdata.outbound_webhook_runs.insecure IS '目标地址非 HTTPS（仅标记，不阻断）';
+
 COMMIT;

@@ -4,7 +4,12 @@ const { formatApiError } = require('../utils/formatApiError');
 function sendError(ctx, error) {
   const formatted = formatApiError(error);
   ctx.status = formatted.status;
-  ctx.body = { code: formatted.code, message: formatted.message, data: formatted.data };
+  ctx.body = {
+    code: formatted.code,
+    message: formatted.message,
+    data: formatted.data,
+    ...(formatted.error_code ? { error_code: formatted.error_code } : {}),
+  };
 }
 
 class OutboundWebhookController {
