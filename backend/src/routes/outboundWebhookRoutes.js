@@ -139,6 +139,19 @@ const router = new Router({ prefix: '/api/v1/admin/outbound-webhooks' });
  *           type: string
  *         responseConfig:
  *           type: object
+ *         boundApplicationIds:
+ *           type: array
+ *           items:
+ *             type: string
+ *             format: uuid
+ *           description: 出站携带我方集成密钥的绑定应用（多选）；为空表示不携带
+ *         keyHeaderName:
+ *           type: string
+ *           description: 集成密钥放在哪个请求头，默认 X-API-Key
+ *         keyAuthMode:
+ *           type: string
+ *           enum: [header, bearer]
+ *           description: header=自定义头；bearer=Authorization Bearer
  */
 
 /**
