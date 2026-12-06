@@ -1,6 +1,6 @@
 ---
 name: eadaf-api
-version: 1.6.0
+version: 1.7.0
 description: >-
   指导 AI 与外部系统集成方如何正确调用 EADAF 平台 API（鉴权、业务数据 API、参数 filter、
   OpenAPI 发现、用户 SSO、文件存储；以及授权 bizdata 内置 API 后在平台外建模、物化、Mock、编排 API 服务）。
@@ -84,6 +84,22 @@ Authorization: Bearer eadaf_dev_xxxxxxxxxxxx_xxxxxxxx...
 - **失效**：管理员关闭总开关、禁用或删除该密钥后立即返回 `401`，错误码为 `DEVELOPER_SECRET_DISABLED` / `DEVELOPER_SECRET_INVALID`。
 - **生产禁用**：生产系统应保持关闭。密钥只放服务端环境变量或密钥管理（如 `EADAF_DEVELOPER_SECRET`），不要进前端、Git、日志、URL 或公开聊天记录。
 - **推荐用法**：开发期让 Agent 用开发者密钥自动创建应用、配置 `api_data_scope` / `bizdata_scope_codes` / `builtin_api_scope`、建模并发布 API；业务应用真正运行时仍用 `application_id` + `app_secret` 换应用 Token（§2.1），初始化完成后禁用或删除开发者密钥。
+
+### 2.5 第三方集成密钥（面向外部厂商）
+
+外部厂商不应该拿应用 Token（权限过粗）或开发者密钥（全权主体）。管理员在
+**系统运维 → 第三方密钥** 为某个应用签发一把集成密钥：
+
+```
+eadaf_pk_<12 位识别段>_<64 位随机串>
+```
+
+- **用法**：直接当 Bearer 用，不需要换 Token：`Authorization: Bearer eadaf_pk_…`。
+- **能调什么**：只有**访问限制里勾选了「允许外部应用访问」且允许列表包含该密钥所属应用**的 API 服务；未勾选一律 `403 APP_NOT_ALLOWED`，与服务的内部策略（无限制/角色/组织）无关。
+- **与内部调用互不影响**：同一个服务可以既给内部用户/应用 Token 用，又开放给外部应用；内部策略只管登录用户，应用 Token 在 role/department 下仍 403。
+- **生命周期**：可设过期时间与每分钟调用上限；禁用/删除后立即 `401`（`INTEGRATION_KEY_INVALID` / `INTEGRATION_KEY_DISABLED` / `INTEGRATION_KEY_EXPIRED`）。轮换会新建一把并给旧密钥 7 天宽限期。
+- **明文**：超管可在「第三方密钥 → 详情」随时查看完整密钥，每次查看会写操作日志；非超管只能看到掩码。
+- **采集管道**：集成密钥也可提交 ingest，管道若开启来源限制，按应用白名单判定。
 
 ## 3. 业务数据 API
 
@@ -189,6 +205,17 @@ POST / 测试页传对象：`{"limit":20,"skip":0,"filter":{"status":"open"}}`�
 | 人类页面 / 本 Skill 页 | `{frontend}/public/applications/{key}/api-docs` 与 `.../api-docs/api-skill` |
 
 `api-catalog.data` 含 `services[].operations[]`（`operation`、`httpMethod`、`routePattern`、`parametersSchema`、`mockParameters`/`requestExample`、`responseInterface`、`responseSchema`、`responseExample`）、`builtinApis[]`（只含已授权 code）等。
+
+目录里还可能有：
+
+| 字段 | 含义 |
+|------|------|
+| `collectionApis[]` | 可调用的采集管道（ingest） |
+| `outboundWebhooks[]` | 关联的「提交外部 API」（出站推送），仅文档页展示 |
+| **`externalApis[]`** | **应用自建/托管、平台发现不了的外部接口**（如 BFF 的集成接口）；带 `code`（`METHOD /path`）、`baseUrl`、`fullPath`、`authType`、`authNote`、请求响应结构与示例 |
+| `externalServers[]` | 上述接口用到的服务地址集合 |
+
+`apis.json` 里外部接口的 operation 带 `x-eadaf-api-kind: "external"`、`x-eadaf-auth-type`、`x-eadaf-base-url`，并用 **operation 级 `servers`** 写服务地址（不同接口可能不同源）。
 
 **构造请求以 `parametersSchema` 为准，以 `mockParameters` / `requestExample` 为样本**；`routePattern`（如 `/:id`）就是 §3.2 的路径后缀。
 
