@@ -70,7 +70,9 @@ async function fetchDepartments() {
     const token = localStorage.getItem('token');
     if (!token) return undefined;
 
-    const response = await getDepartments({ size: -1 });
+    // 初始化数据是后台预取：失败由使用方各自兜底，不弹全局错误
+    // （首登未改密时后端只放行认证/改密接口，这里必然 403）。
+    const response = await getDepartments({ size: -1 }, { skipErrorHandler: true });
     if (!isApiSuccess(response)) return undefined;
 
     const payload = getApiData<{ items?: Record<string, unknown>[] }>(response);
@@ -110,7 +112,10 @@ async function fetchMenuPermissions(): Promise<MenuPermissionItem[] | undefined>
   try {
     const token = localStorage.getItem('token');
     if (!token) return undefined;
-    const res = await getPermissions({ page: 1, size: -1, resource_type: 'MENU', status: 'ACTIVE' });
+    const res = await getPermissions(
+      { page: 1, size: -1, resource_type: 'MENU', status: 'ACTIVE' },
+      { skipErrorHandler: true },
+    );
     if (!isApiSuccess(res)) return undefined;
     const items = (res.data?.items || []) as unknown as MenuPermissionItem[];
     return items.filter((i) => i && i.code);
@@ -129,7 +134,9 @@ async function loadInitialState(): Promise<InitialState> {
   let departmentsResult;
   let menuPermissions: MenuPermissionItem[] | undefined;
   // 嵌入页只需要当前用户。部门/菜单是管理台数据，用应用令牌去拉会 401，不能因此把个人中心打回登录页。
-  if (currentUser && !pageAppId()) {
+  // 首登未改密的账号同理：后端只放行认证/改密接口，这两个请求必然 403，
+  // 等改密成功后由个人中心 refresh 补拉（见 FirstLoginSetupModal）。
+  if (currentUser && !pageAppId() && !currentUser.must_change_password) {
     departmentsResult = await fetchDepartments();
     menuPermissions = await fetchMenuPermissions();
   }
