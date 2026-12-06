@@ -2,7 +2,8 @@ import React from 'react';
 import { Form, Input, Button, Select } from 'antd';
 import { message } from '@/utils/antdAppApis';
 import { useInitialState } from '@/providers/InitialStateProvider';
-import api from '@/services/EADAF/api';
+import { putAuthProfile } from '@/services/EADAF/api/auth';
+import { getApiErrorMessage } from '@/utils/apiResponse';
 import AvatarUpload from '@/components/AvatarUpload';
 import { genderEnum } from '@/enums';
 import { normalizeUploadFileId } from '@/utils/image';
@@ -29,22 +30,19 @@ const ProfileForm: React.FC<ProfileFormProps> = ({ onSuccess }) => {
   }, [initialState?.currentUser, form]);
 
   const handleSubmit = async (values: any) => {
-    if (!initialState?.currentUser?.user_id) {
-      message.error('用户信息不存在');
-      return;
-    }
-
     try {
       setLoading(true);
-      const response = await api.users.putUsersUserId(
-        { user_id: initialState.currentUser.user_id },
+      // 走「改自己」的接口（PUT /auth/profile）：PUT /users/:id 是管理面接口，
+      // 受内置 API 访问限制，普通成员会被 403，改不了自己的资料。
+      const response = await putAuthProfile(
         {
           name: values.name,
-          email: values.email?.trim() || undefined,
-          phone: values.phone,
-          gender: values.gender,
-          avatar: normalizeUploadFileId(values.avatar) || undefined,
+          email: values.email?.trim() || null,
+          phone: values.phone || null,
+          gender: values.gender || null,
+          avatar: normalizeUploadFileId(values.avatar) || null,
         },
+        { skipErrorHandler: true },
       );
 
       if (response.code === 200) {
@@ -55,7 +53,7 @@ const ProfileForm: React.FC<ProfileFormProps> = ({ onSuccess }) => {
         message.error(response.message || '更新失败');
       }
     } catch (error: any) {
-      message.error(error.message || '更新失败');
+      message.error(getApiErrorMessage(error, '更新失败'));
     } finally {
       setLoading(false);
     }

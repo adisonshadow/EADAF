@@ -866,6 +866,35 @@ router.post('/sso/exchange', auth, authController.exchangeSso);
  */
 router.post('/platform/exchange', auth, authController.exchangePlatform);
 
+/**
+ * @swagger
+ * /api/v1/auth/profile:
+ *   put:
+ *     tags: [Auth]
+ *     summary: 更新当前用户自己的资料 [需要认证]
+ *     description: |
+ *       个人中心用。只允许改姓名 / 头像 / 性别 / 邮箱 / 手机号；
+ *       状态、部门、角色、密码一律不走这里（管理面接口是 PUT /users/{user_id}）。
+ *     security: [{ bearerAuth: [] }]
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               name: { type: string }
+ *               avatar: { type: string, nullable: true }
+ *               gender: { type: string, enum: [MALE, FEMALE, OTHER], nullable: true }
+ *               email: { type: string, nullable: true }
+ *               phone: { type: string, nullable: true }
+ *     responses:
+ *       200:
+ *         description: 更新成功
+ *       400:
+ *         description: 字段不合法或没有可更新字段
+ */
+router.put('/profile', auth, authController.updateProfile);
+
 router.get('/check', auth, authController.checkAuth);
 
 module.exports = router; 

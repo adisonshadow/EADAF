@@ -6,7 +6,7 @@ import { useInitialState } from '@/providers/InitialStateProvider';
 import { request } from '@/utils/request';
 import api from '@/services/EADAF/api';
 import { parseAuthUser } from '@/utils/auth';
-import { getAuthCheck } from '@/services/EADAF/api/auth';
+import { getAuthCheck, putAuthProfile } from '@/services/EADAF/api/auth';
 import { history } from '@/utils/navigation';
 
 interface FirstLoginSetupModalProps {
@@ -17,7 +17,7 @@ const FirstLoginSetupModal: React.FC<FirstLoginSetupModalProps> = ({ open }) => 
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const { initialState, setInitialState } = useInitialState();
+  const { initialState, setInitialState, refresh } = useInitialState();
 
   const handleLogout = async () => {
     try {
@@ -69,10 +69,8 @@ const FirstLoginSetupModal: React.FC<FirstLoginSetupModalProps> = ({ open }) => 
 
       const email = values.email?.trim();
       if (email) {
-        const profileRes = await api.users.putUsersUserId(
-          { user_id: userId },
-          { email },
-        );
+        // 走「改自己」的接口：PUT /users/:id 受内置 API 访问限制，普通成员会被 403
+        const profileRes = await putAuthProfile({ email }, { skipErrorHandler: true });
         if (profileRes.code !== 200) {
           message.warning(profileRes.message || '密码已修改，但邮箱保存失败');
         }
@@ -83,6 +81,9 @@ const FirstLoginSetupModal: React.FC<FirstLoginSetupModalProps> = ({ open }) => 
       if (currentUser) {
         setInitialState((s: any) => ({ ...s, currentUser }));
       }
+      // 改密成功后后端立刻解除「首登只放行认证接口」的限制。
+      // 登录时被跳过的部门/菜单初始化数据在这里补齐，否则侧边栏要等下次整页刷新才出来。
+      void refresh();
 
       message.success('密码已更新，欢迎使用系统');
       form.resetFields();
