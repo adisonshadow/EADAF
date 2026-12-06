@@ -21,6 +21,7 @@ import {
   suggestServiceSlugFromEntity,
 } from '../ai/apiServiceCodeUtils';
 import { useRoleOptions } from '@/hooks/useRoleOptions';
+import { useApplicationOptions } from '@/hooks/useApplicationOptions';
 import { postApiServiceResolveConnection } from '@/services/EADAF/api/apiServices';
 import { getApiData, getApiErrorMessage, isApiSuccess } from '@/utils/apiResponse';
 import {
@@ -190,7 +191,7 @@ export function buildDefaultRequestExample(interfaceText?: string) {
   return result;
 }
 
-export type ApiServiceAccessRestrictionMode = 'none' | 'role' | 'department';
+export type ApiServiceAccessRestrictionMode = 'none' | 'role' | 'department' | 'application';
 
 export type ApiServiceFormValues = {
   primaryOperation?: string;
@@ -203,6 +204,8 @@ export type ApiServiceFormValues = {
   accessRestrictionMode?: ApiServiceAccessRestrictionMode;
   roleIds?: string[];
   departmentIds?: string[];
+  /** mode=application：允许访问的外部应用（只显示应用名） */
+  applicationIds?: string[];
   scriptMode?: 'sql' | 'typescript';
   /** 主实体（驱动连接 / Schema 推断） */
   entityId?: string;
@@ -258,6 +261,7 @@ const ApiServiceForm: React.FC<ApiServiceFormProps> = ({
   onResponseExampleTextChange,
 }) => {
   const { roleOptions, roleOptionsLoading } = useRoleOptions();
+  const { applicationOptions, applicationOptionsLoading } = useApplicationOptions();
   const scopeCode = Form.useWatch('scopeCode', form);
   const serviceSlug = Form.useWatch('serviceSlug', form);
   const formEntityId = Form.useWatch('entityId', form);
@@ -840,6 +844,7 @@ const ApiServiceForm: React.FC<ApiServiceFormProps> = ({
               { label: '无限制', value: 'none' },
               { label: '限制用户角色', value: 'role' },
               { label: '限制用户组织', value: 'department' },
+              { label: '外部应用访问', value: 'application' },
             ]}
           />
           {accessRestrictionMode === 'role' && (
@@ -863,6 +868,41 @@ const ApiServiceForm: React.FC<ApiServiceFormProps> = ({
             >
               <DepartmentLookup />
             </Form.Item>
+          )}
+          {accessRestrictionMode === 'application' && (
+            <>
+              <Alert
+                type="warning"
+                showIcon
+                style={{ marginBottom: 16 }}
+                message="切换后该服务将不再接受应用 Token 调用（含本应用自己的 BFF）"
+                description="外部调用方必须携带第三方集成密钥；若内部也要用同一能力，请另建「*ForVendor」对外专用服务，不要直接改现有内部服务。"
+              />
+              <Form.Item
+                name="applicationIds"
+                label="允许的应用"
+                rules={[
+                  {
+                    validator: (_, value) => (Array.isArray(value) && value.length
+                      ? Promise.resolve()
+                      : Promise.reject(new Error('请选择至少一个应用'))),
+                  },
+                ]}
+                extra="下拉只显示应用名；被允许的应用需在「系统运维 → 第三方密钥」里签发密钥后才能调用"
+              >
+                <Select
+                  mode="multiple"
+                  showSearch
+                  allowClear
+                  loading={applicationOptionsLoading}
+                  placeholder="选择允许访问该 API 的应用"
+                  options={applicationOptions}
+                  filterOption={(input, option) => String(option?.label ?? '')
+                    .toLowerCase()
+                    .includes(input.toLowerCase())}
+                />
+              </Form.Item>
+            </>
           )}
           <Text type="secondary">测试页发送测试请求时默认绕过访问限制</Text>
         </Card>
@@ -1093,10 +1133,19 @@ export default ApiServiceForm;
 export function buildAccessRestrictionPayload(values: ApiServiceFormValues): API.ApiServiceAccessRestriction {
   const mode = values.accessRestrictionMode || 'none';
   if (mode === 'role') {
-    return { mode: 'role', roleIds: values.roleIds || [], departmentIds: [] };
+    return { mode: 'role', roleIds: values.roleIds || [], departmentIds: [], applicationIds: [] };
   }
   if (mode === 'department') {
-    return { mode: 'department', roleIds: [], departmentIds: values.departmentIds || [] };
+    return { mode: 'department', roleIds: [], departmentIds: values.departmentIds || [], applicationIds: [] };
   }
-  return { mode: 'none', roleIds: [], departmentIds: [] };
+  if (mode === 'application') {
+    // 外部应用访问：只认第三方集成密钥，应用 Token 会被后端拒（API_KEY_REQUIRED）
+    return {
+      mode: 'application',
+      roleIds: [],
+      departmentIds: [],
+      applicationIds: values.applicationIds || [],
+    };
+  }
+  return { mode: 'none', roleIds: [], departmentIds: [], applicationIds: [] };
 }

@@ -1325,6 +1325,8 @@ declare namespace API {
     allowBrowserApiKey?: boolean;
     /** 是否开启开发者密钥（面向开发/测试环境，生产系统建议关闭） */
     developerSecretEnabled?: boolean;
+    /** 是否开启第三方集成密钥（外部厂商凭据，默认开启） */
+    integrationKeyEnabled?: boolean;
     /** 开启三员时一次性指定三类用户 */
     threeMemberAssignments?: {
       system_admin?: string;
@@ -1363,6 +1365,84 @@ declare namespace API {
   type DeveloperSecretCreated = DeveloperSecretItem & {
     /** 明文密钥，仅创建时返回一次 */
     secret?: string;
+  };
+
+  /** 第三方集成密钥（外部厂商凭据；明文可由超管随时查看） */
+  type IntegrationKeyStatus = 'ACTIVE' | 'DISABLED';
+
+  type IntegrationKeyItem = {
+    id?: string;
+    applicationId?: string;
+    /** 稳定标识，用于日志与引用 */
+    code?: string;
+    name?: string;
+    /** 掩码前缀（已含 eadaf_pk_ + 12 位识别段） */
+    prefix?: string;
+    /** 掩码尾 4 位 */
+    suffix?: string;
+    status?: IntegrationKeyStatus;
+    /** 该应用的默认密钥：出站推送取这一把 */
+    isDefault?: boolean;
+    expiresAt?: string | null;
+    rateLimitPerMin?: number;
+    remark?: string | null;
+    lastUsedAt?: string | null;
+    lastUsedIp?: string | null;
+    lastRevealedAt?: string | null;
+    lastRevealedBy?: string | null;
+    createdBy?: string | null;
+    createdByName?: string | null;
+    createdAt?: string | null;
+    updatedAt?: string | null;
+  };
+
+  type IntegrationKeyList = {
+    enabled: boolean;
+    items: IntegrationKeyItem[];
+  };
+
+  /** 密钥详情里的「该应用当前可调用哪些服务」 */
+  type AllowedServiceItem = {
+    id?: string;
+    code?: string;
+    name?: string;
+    routePath?: string;
+    status?: string;
+  };
+
+  type IntegrationKeyDetail = {
+    item: IntegrationKeyItem;
+    allowedServices: AllowedServiceItem[];
+  };
+
+  type IntegrationKeyCreateInput = {
+    applicationId: string;
+    name: string;
+    code?: string;
+    expiresAt?: string | null;
+    rateLimitPerMin?: number;
+    isDefault?: boolean;
+    remark?: string;
+  };
+
+  type IntegrationKeyUpdateInput = {
+    name?: string;
+    remark?: string | null;
+    expiresAt?: string | null;
+    rateLimitPerMin?: number;
+    isDefault?: boolean;
+  };
+
+  type IntegrationKeyCreated = IntegrationKeyItem & {
+    /** 明文密钥 */
+    secret?: string;
+  };
+
+  type IntegrationKeyRotated = IntegrationKeyItem & {
+    /** 新密钥明文 */
+    secret?: string;
+    /** 被轮换的旧密钥（已设 7 天宽限期） */
+    rotatedFrom?: IntegrationKeyItem;
   };
 
   type SystemBackupList = {
@@ -1693,9 +1773,12 @@ declare namespace API {
   };
 
   type ApiServiceAccessRestriction = {
-    mode?: 'none' | 'role' | 'department';
+    /** application：外部应用访问，只认集成密钥（应用 Token 会被拒） */
+    mode?: 'none' | 'role' | 'department' | 'application';
     roleIds?: string[];
     departmentIds?: string[];
+    /** mode=application 时允许访问的应用 */
+    applicationIds?: string[];
   };
 
   type ApiServiceResolvedConnection = {
@@ -1907,6 +1990,14 @@ declare namespace API {
     transformScript?: string;
     mockData?: string;
     responseConfig?: OutboundWebhookResponseConfig | null;
+    /** 出站携带我方集成密钥：绑定的应用（空数组 = 不携带） */
+    boundApplicationIds?: string[];
+    /** 密钥请求头名，默认 X-API-Key；keyAuthMode=bearer 时忽略 */
+    keyHeaderName?: string;
+    /** 密钥发送方式：header（自定义头）/ bearer（Authorization: Bearer） */
+    keyAuthMode?: 'header' | 'bearer';
+    /** 目标地址不是 HTTPS（只警告不拦截） */
+    insecureUrl?: boolean;
     version?: number;
     publishedAt?: string;
     createdAt?: string;

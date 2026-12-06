@@ -263,6 +263,7 @@ assert.deepEqual(childPaths('iam'), [
 assert.deepEqual(childPaths('ops'), [
   '/system/settings',
   '/system/developer-secret',
+  '/system/integration-key',
   '/system/backup',
   '/system/operation-logs',
   '/system/health',
