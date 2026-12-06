@@ -494,19 +494,6 @@ export default function AIChatPanel({ onClose }: AIChatPanelProps) {
     setActiveConversationKey(key);
   };
 
-  /** 会话列表 DESC：新会话（Date.now key）在前；非数字 key（如 default）靠后 */
-  const conversationItems = useMemo(() => {
-    const rank = (key: string) => {
-      const n = Number(key);
-      return Number.isFinite(n) ? n : 0;
-    };
-    return [...conversations]
-      .sort((a, b) => rank(String(b.key)) - rank(String(a.key)))
-      .map((item) =>
-        item.key === activeConversationKey ? { ...item, label: `[当前] ${item.label}` } : item,
-      );
-  }, [conversations, activeConversationKey]);
-
   const chatHeader = (
     <div className="aibase-chat-header">
       <div className="aibase-chat-header-title">{config.headerCaption}</div>
