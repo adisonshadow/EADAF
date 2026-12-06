@@ -15,6 +15,7 @@ const {
   loadDepartmentRoles,
   assignRolesToEntity
 } = require('../services/roleBindingService');
+const { resolveNewMemberCoverage } = require('../services/userPermissionCoverage');
 
 /** 改密/重置后立即让 auth 中间件的强制改密缓存失效（避免最多 5 秒的旧状态） */
 function invalidateUserSecurityCache(userId) {
@@ -116,6 +117,28 @@ class UserController {
       const salt = await bcrypt.genSalt(10);
       const hashedPassword = await bcrypt.hash(ctx.request.body.password, salt);
       const roleIds = Array.isArray(ctx.request.body.role_ids) ? ctx.request.body.role_ids : [];
+
+      // 创建前先核算「组织 + 角色」的最终权限：一个权限都拿不到就不建号。
+      // 这类账号能登录、能改密码，但几乎所有接口 403，用起来就像系统坏了。
+      const coverage = await resolveNewMemberCoverage({
+        roleIds,
+        departmentId: ctx.request.body.department_id,
+      });
+      if (!coverage.ok) {
+        logger.warn('创建用户被拒绝：权限为空', {
+          username: ctx.request.body.username,
+          department_id: ctx.request.body.department_id,
+          role_ids: roleIds,
+          reason: coverage.reason,
+        });
+        ctx.status = 200;
+        ctx.body = {
+          code: 400,
+          message: coverage.message,
+          data: { reason: coverage.reason },
+        };
+        return;
+      }
 
       const user = await _sequelize.transaction(async (t) => {
         const createPayload = {

@@ -76,6 +76,7 @@ export const fieldDefinitions: MixedFieldType[] = [
     dataIndex: "department_id",
     valueType: 'cascader',
     formItemProps: {
+      tooltip: '组织绑定的角色会被成员继承；与直接角色一起都拿不到权限时，新建会失败',
       rules: [{ required: true, message: '请选择一个部门' }]
     },
     fieldProps: {
@@ -160,7 +161,7 @@ export const fieldDefinitions: MixedFieldType[] = [
     dataIndex: "role_ids",
     valueType: 'select',
     formItemProps: {
-      tooltip: '成员直接绑定的角色，可多选',
+      tooltip: '成员直接绑定的角色，可多选。不选时权限来自所属组织绑定的角色；两者都拿不到权限时无法创建',
     },
     fieldProps: {
       mode: 'multiple',
