@@ -13,9 +13,10 @@ class CollectionIngestController {
   static async ingest(ctx) {
     try {
       const authContext = ctx.state.authContext;
-      if (!authContext || authContext.kind !== 'application') {
+      const kind = authContext?.kind;
+      if (!authContext || (kind !== 'application' && kind !== 'integration_key')) {
         ctx.status = 401;
-        ctx.body = { code: 401, message: '须使用业务系统 JWT 认证', data: null };
+        ctx.body = { code: 401, message: '须使用业务系统 JWT 或第三方集成密钥认证', data: null };
         return;
       }
 

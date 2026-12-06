@@ -202,6 +202,42 @@ module.exports = async (ctx, next) => {
       return;
     }
 
+    // 第三方集成密钥（外部厂商凭据）：`eadaf_pk_` 前缀，不参与 JWT 验签。
+    // 命中后只写 ctx.state.integrationKey，**不写 ctx.state.user**——
+    // 它不是用户身份，避免下游按用户权限判定时被它绕过。
+    const {
+      isIntegrationKeyToken,
+      authenticateIntegrationKey,
+    } = require('../services/system/integrationKeyService');
+    if (isIntegrationKeyToken(token)) {
+      const result = await authenticateIntegrationKey(token, { ip: ctx.ip });
+      if (!result.ok) {
+        const reasonMap = {
+          feature_disabled: ['集成密钥功能已关闭', 'INTEGRATION_KEY_DISABLED'],
+          expired: ['集成密钥已过期', 'INTEGRATION_KEY_EXPIRED'],
+          invalid: ['无效或已禁用的集成密钥', 'INTEGRATION_KEY_INVALID'],
+        };
+        const [message, error_code] = reasonMap[result.reason] || reasonMap.invalid;
+        logger.warn('集成密钥认证失败', {
+          method: ctx.method,
+          url: ctx.url,
+          reason: result.reason,
+        });
+        ctx.status = 401;
+        ctx.body = { code: 401, message, error_code, data: null };
+        return;
+      }
+      ctx.state.integrationKey = result.key;
+      ctx.state.isIntegrationKey = true;
+      logger.debug('集成密钥认证成功', {
+        method: ctx.method,
+        url: ctx.url,
+        key_id: result.key.key_id,
+      });
+      await next();
+      return;
+    }
+
     // 先不验签解一层只用于日志/上下文判断，是否可信仍由下面的 jwt.verify 决定
     const { app } = ctx.query;
 

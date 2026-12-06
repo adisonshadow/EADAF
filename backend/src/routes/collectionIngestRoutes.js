@@ -1,6 +1,6 @@
 const Router = require('koa-router');
 const CollectionIngestController = require('../controllers/collectionIngestController');
-const { authRequired } = require('../middlewares/storageAuth');
+const { authRequiredWithIntegrationKey } = require('../middlewares/storageAuth');
 const { collectionIngestRawBody } = require('../middlewares/collectionIngestRawBody');
 
 const router = new Router({ prefix: '/api/v1/ingest' });
@@ -41,6 +41,6 @@ router.use(collectionIngestRawBody());
  *       403:
  *         description: 管道未发布或来源业务系统无权限
  */
-router.post('/:routePath(.*)', authRequired, CollectionIngestController.ingest);
+router.post('/:routePath(.*)', authRequiredWithIntegrationKey, CollectionIngestController.ingest);
 
 module.exports = router;

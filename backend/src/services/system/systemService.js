@@ -70,6 +70,10 @@ function formatStoredFeatures(value = {}) {
     allowBrowserApiKey: Boolean(value.allowBrowserApiKey),
     /** 面向开发/测试环境的开发者密钥总开关；关闭时所有已签发密钥立即失效 */
     developerSecretEnabled: Boolean(value.developerSecretEnabled),
+    /** 第三方集成密钥总开关：默认开启（生产可用），关闭后所有已签发密钥立即 401 */
+    integrationKeyEnabled: value.integrationKeyEnabled === undefined
+      ? true
+      : Boolean(value.integrationKeyEnabled),
   };
 }
 
@@ -162,6 +166,8 @@ async function getSystemFeatures() {
     allowBrowserApiKey: stored.allowBrowserApiKey,
     /** 开发者密钥总开关（建议仅在开发/测试系统开启） */
     developerSecretEnabled: stored.developerSecretEnabled,
+    /** 第三方集成密钥总开关（关闭后所有已签发密钥立即失效） */
+    integrationKeyEnabled: stored.integrationKeyEnabled,
   };
 }
 
@@ -169,6 +175,12 @@ async function getSystemFeatures() {
 async function isDeveloperSecretEnabled() {
   const stored = formatStoredFeatures(await readStoredFeatures());
   return stored.developerSecretEnabled;
+}
+
+/** 鉴权高频路径专用：只读集成密钥总开关 */
+async function isIntegrationKeyEnabled() {
+  const stored = formatStoredFeatures(await readStoredFeatures());
+  return stored.integrationKeyEnabled;
 }
 
 function publicFileStorage(stored) {
@@ -278,6 +290,9 @@ async function updateSystemFeatures(payload, options = {}) {
   }
   if (payload.developerSecretEnabled !== undefined) {
     next.developerSecretEnabled = Boolean(payload.developerSecretEnabled);
+  }
+  if (payload.integrationKeyEnabled !== undefined) {
+    next.integrationKeyEnabled = Boolean(payload.integrationKeyEnabled);
   }
   const authTokenTouched = payload.jwtExpiresInReset === true
     || payload.jwtExpiresIn !== undefined
@@ -498,6 +513,7 @@ module.exports = {
   formatStandard,
   getSystemFeatures,
   isDeveloperSecretEnabled,
+  isIntegrationKeyEnabled,
   applyStoredLogRotation,
   applyStoredFileStorageSettings,
   applyStoredAuthTokenSettings,

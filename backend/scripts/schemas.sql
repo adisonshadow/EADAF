@@ -487,6 +487,43 @@ COMMENT ON COLUMN eadaf.developer_secrets.secret_hash IS '密钥明文的 SHA-25
 COMMENT ON COLUMN eadaf.developer_secrets.secret_prefix IS '可展示前缀，用于识别是哪一把';
 COMMENT ON COLUMN eadaf.developer_secrets.status IS 'ACTIVE-可用, DISABLED-已禁用';
 
+-- 第三方集成密钥（外部厂商凭据；哈希用于鉴权，密文供超管查看明文）
+CREATE TABLE eadaf.integration_keys (
+    key_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    application_id UUID NOT NULL REFERENCES eadaf.applications(application_id) ON DELETE CASCADE,
+    code VARCHAR(64) NOT NULL UNIQUE,
+    name VARCHAR(100) NOT NULL,
+    key_hash CHAR(64) NOT NULL UNIQUE,
+    key_enc TEXT NOT NULL,
+    key_prefix VARCHAR(32) NOT NULL,
+    key_suffix VARCHAR(8) NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE'
+        CHECK (status IN ('ACTIVE', 'DISABLED')),
+    is_default BOOLEAN NOT NULL DEFAULT FALSE,
+    expires_at TIMESTAMPTZ,
+    rate_limit_per_min INTEGER NOT NULL DEFAULT 600,
+    remark VARCHAR(255),
+    last_used_at TIMESTAMPTZ,
+    last_used_ip VARCHAR(64),
+    last_revealed_at TIMESTAMPTZ,
+    last_revealed_by UUID,
+    created_by UUID REFERENCES eadaf.users(user_id) ON DELETE SET NULL,
+    created_by_name VARCHAR(100),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX idx_integration_keys_application ON eadaf.integration_keys(application_id);
+CREATE INDEX idx_integration_keys_status ON eadaf.integration_keys(status);
+-- 每个应用至多一把默认密钥（出站推送与手工测试取这一把）
+CREATE UNIQUE INDEX uq_integration_keys_default ON eadaf.integration_keys(application_id) WHERE is_default;
+COMMENT ON TABLE  eadaf.integration_keys IS '第三方集成密钥（外部厂商凭据；哈希用于鉴权、密文供超管查看明文）';
+COMMENT ON COLUMN eadaf.integration_keys.application_id IS '归属应用：授权判定的唯一枢轴';
+COMMENT ON COLUMN eadaf.integration_keys.key_hash IS '密钥明文的 SHA-256（十六进制），鉴权用';
+COMMENT ON COLUMN eadaf.integration_keys.key_enc IS '密钥明文的 AES-256-GCM 密文，仅供超管查看与出站注入';
+COMMENT ON COLUMN eadaf.integration_keys.key_prefix IS '掩码展示前缀';
+COMMENT ON COLUMN eadaf.integration_keys.key_suffix IS '掩码展示尾 4 位';
+COMMENT ON COLUMN eadaf.integration_keys.is_default IS '该应用的默认密钥；每应用至多一把';
+
 -- 企业文件存储
 CREATE TABLE eadaf.storage_buckets (
     bucket_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

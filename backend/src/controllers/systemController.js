@@ -1,5 +1,6 @@
 const systemService = require('../services/system/systemService');
 const developerSecretService = require('../services/system/developerSecretService');
+const integrationKeyService = require('../services/system/integrationKeyService');
 const config = require('../config');
 const logger = require('../utils/logger');
 const { formatApiError } = require('../utils/formatApiError');
@@ -9,7 +10,12 @@ function sendError(ctx, error, fallbackStatus = 500) {
   const formatted = formatApiError(error, { fallbackStatus });
   logger.error(formatted.message, { stack: error?.stack });
   ctx.status = formatted.status;
-  ctx.body = { code: formatted.code, message: formatted.message, data: formatted.data };
+  ctx.body = {
+    code: formatted.code,
+    message: formatted.message,
+    data: formatted.data,
+    ...(formatted.error_code ? { error_code: formatted.error_code } : {}),
+  };
 }
 
 class SystemController {
@@ -191,6 +197,134 @@ class SystemController {
     try {
       const data = await developerSecretService.deleteSecret(ctx.params.id);
       ctx.body = { code: 200, message: '开发者密钥已删除', data };
+    } catch (error) {
+      sendError(ctx, error, 400);
+    }
+  }
+
+  /* ===== 第三方集成密钥 ===== */
+
+  static async listIntegrationKeys(ctx) {
+    try {
+      const { applicationId, status } = ctx.query || {};
+      const [enabled, items] = await Promise.all([
+        integrationKeyService.isIntegrationKeyEnabled(),
+        integrationKeyService.listKeys({ applicationId, status }),
+      ]);
+      ctx.body = {
+        code: 200,
+        message: '获取集成密钥列表成功',
+        data: { enabled, items },
+      };
+    } catch (error) {
+      sendError(ctx, error, 400);
+    }
+  }
+
+  static async createIntegrationKey(ctx) {
+    try {
+      const body = ctx.request.body || {};
+      const data = await integrationKeyService.createKey({
+        name: body.name,
+        code: body.code,
+        applicationId: body.applicationId || body.application_id,
+        expiresAt: body.expiresAt || body.expires_at,
+        rateLimitPerMin: body.rateLimitPerMin ?? body.rate_limit_per_min,
+        isDefault: body.isDefault ?? body.is_default,
+        remark: body.remark,
+        createdBy: ctx.state.user?.user_id || null,
+        createdByName: ctx.state.user?.name || ctx.state.user?.username || null,
+      });
+      ctx.body = {
+        code: 200,
+        message: '集成密钥创建成功，请复制并妥善保管',
+        data: { ...data.item, secret: data.secret },
+      };
+    } catch (error) {
+      sendError(ctx, error, 400);
+    }
+  }
+
+  static async getIntegrationKey(ctx) {
+    try {
+      const item = await integrationKeyService.getKey(ctx.params.id);
+      const allowedServices = await integrationKeyService.listAllowedServices(item.applicationId);
+      ctx.body = {
+        code: 200,
+        message: '获取集成密钥详情成功',
+        data: { item, allowedServices },
+      };
+    } catch (error) {
+      sendError(ctx, error, 400);
+    }
+  }
+
+  /**
+   * 查看完整明文：仅超级管理员（路由守卫），每次调用写审计并刷新 last_revealed_*。
+   * 显式 no-store，避免明文被中间层缓存。
+   */
+  static async revealIntegrationKeySecret(ctx) {
+    try {
+      const data = await integrationKeyService.revealSecret(ctx.params.id, {
+        revealedBy: ctx.state.user?.user_id || null,
+      });
+      ctx.set('Cache-Control', 'no-store');
+      ctx.body = {
+        code: 200,
+        message: '获取集成密钥明文成功',
+        data: { secret: data.secret, item: data.item },
+      };
+    } catch (error) {
+      sendError(ctx, error, 400);
+    }
+  }
+
+  static async updateIntegrationKey(ctx) {
+    try {
+      const body = ctx.request.body || {};
+      const data = await integrationKeyService.updateKey(ctx.params.id, {
+        name: body.name,
+        remark: body.remark,
+        expiresAt: body.expiresAt ?? body.expires_at,
+        rateLimitPerMin: body.rateLimitPerMin ?? body.rate_limit_per_min,
+        isDefault: body.isDefault ?? body.is_default,
+      });
+      ctx.body = { code: 200, message: '集成密钥已更新', data };
+    } catch (error) {
+      sendError(ctx, error, 400);
+    }
+  }
+
+  static async updateIntegrationKeyStatus(ctx) {
+    try {
+      const body = ctx.request.body || {};
+      const data = await integrationKeyService.setStatus(ctx.params.id, body.status);
+      ctx.body = { code: 200, message: '集成密钥状态已更新', data };
+    } catch (error) {
+      sendError(ctx, error, 400);
+    }
+  }
+
+  static async deleteIntegrationKey(ctx) {
+    try {
+      const data = await integrationKeyService.deleteKey(ctx.params.id);
+      ctx.body = { code: 200, message: '集成密钥已删除', data };
+    } catch (error) {
+      sendError(ctx, error, 400);
+    }
+  }
+
+  static async rotateIntegrationKey(ctx) {
+    try {
+      const data = await integrationKeyService.rotateKey(ctx.params.id, {
+        createdBy: ctx.state.user?.user_id || null,
+        createdByName: ctx.state.user?.name || ctx.state.user?.username || null,
+      });
+      ctx.body = {
+        code: 200,
+        message: '集成密钥已轮换：新密钥请立即复制，旧密钥 7 天后过期',
+        data: { ...data.item, secret: data.secret, rotatedFrom: data.rotatedFrom },
+      };
     } catch (error) {
       sendError(ctx, error, 400);
     }
