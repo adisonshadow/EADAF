@@ -1122,6 +1122,126 @@ class AuthController {
     }
   }
 
+  /**
+   * 更新当前登录用户自己的资料。
+   *
+   * 个人中心走这里，不走 `PUT /users/:user_id`：后者是管理面接口（可改状态/部门/密码），
+   * 且挂在「内置 API」访问限制上，普通成员一律被拒；自己改自己的姓名/邮箱不该需要管理权限。
+   * 字段白名单写死，避免把 password_hash、status、three_member_role 等一并透传。
+   */
+  static async updateProfile(ctx) {
+    try {
+      const userId = ctx.state.user?.user_id;
+      if (!userId) {
+        ctx.status = 401;
+        ctx.body = { code: 401, message: '需要用户登录会话', data: null };
+        return;
+      }
+
+      const body = ctx.request.body && typeof ctx.request.body === 'object' ? ctx.request.body : {};
+      const updateData = {};
+
+      if (body.name !== undefined) {
+        const name = String(body.name).trim();
+        if (!name) {
+          ctx.status = 400;
+          ctx.body = { code: 400, message: '姓名不能为空', data: null };
+          return;
+        }
+        if (name.length > 100) {
+          ctx.status = 400;
+          ctx.body = { code: 400, message: '姓名过长', data: null };
+          return;
+        }
+        updateData.name = name;
+      }
+
+      if (body.avatar !== undefined) {
+        const avatar = body.avatar == null ? null : String(body.avatar).trim();
+        if (avatar && avatar.length > 255) {
+          ctx.status = 400;
+          ctx.body = { code: 400, message: '头像地址过长', data: null };
+          return;
+        }
+        updateData.avatar = avatar || null;
+      }
+
+      if (body.gender !== undefined) {
+        const gender = body.gender == null ? null : String(body.gender).toUpperCase();
+        if (gender && !['MALE', 'FEMALE', 'OTHER'].includes(gender)) {
+          ctx.status = 400;
+          ctx.body = { code: 400, message: '性别取值无效', data: null };
+          return;
+        }
+        updateData.gender = gender || null;
+      }
+
+      if (body.email !== undefined) {
+        const email = body.email == null ? '' : String(body.email).trim();
+        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          ctx.status = 400;
+          ctx.body = { code: 400, message: '请输入有效的邮箱地址', data: null };
+          return;
+        }
+        if (email.length > 255) {
+          ctx.status = 400;
+          ctx.body = { code: 400, message: '邮箱过长', data: null };
+          return;
+        }
+        updateData.email = email || null;
+      }
+
+      if (body.phone !== undefined) {
+        const phone = body.phone == null ? '' : String(body.phone).trim();
+        if (phone && phone.length > 20) {
+          ctx.status = 400;
+          ctx.body = { code: 400, message: '手机号过长', data: null };
+          return;
+        }
+        updateData.phone = phone || null;
+      }
+
+      if (!Object.keys(updateData).length) {
+        ctx.status = 400;
+        ctx.body = { code: 400, message: '没有可更新的字段', data: null };
+        return;
+      }
+
+      const user = await User.findOne({ where: { user_id: userId, status: 'ACTIVE' } });
+      if (!user) {
+        ctx.status = 401;
+        ctx.body = { code: 401, message: '用户不存在或已被禁用', data: null };
+        return;
+      }
+
+      await user.update(updateData);
+
+      ctx.status = 200;
+      ctx.body = {
+        code: 200,
+        message: 'success',
+        data: {
+          user_id: user.user_id,
+          username: user.username,
+          name: user.name,
+          avatar: user.avatar,
+          gender: user.gender,
+          email: user.email,
+          phone: user.phone,
+        },
+      };
+    } catch (error) {
+      logger.error('Error updating own profile', {
+        name: error.name,
+        message: error.message,
+        stack: error.stack,
+        user_id: ctx.state.user?.user_id,
+      });
+      ctx.status = 500;
+      ctx.body = { code: 500, message: '服务器内部错误', data: null };
+    }
+  }
+
 }
 
 module.exports = AuthController; 

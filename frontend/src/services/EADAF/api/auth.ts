@@ -149,6 +149,39 @@ export async function postAuthLogin(
   });
 }
 
+/** 更新当前用户自己的资料 [需要认证] 只允许姓名/头像/性别/邮箱/手机号 PUT /api/v1/auth/profile */
+export async function putAuthProfile(
+  body: {
+    name?: string;
+    avatar?: string | null;
+    gender?: 'MALE' | 'FEMALE' | 'OTHER' | null;
+    email?: string | null;
+    phone?: string | null;
+  },
+  options?: { [key: string]: any },
+) {
+  return request<{
+    code?: number;
+    message?: string;
+    data?: {
+      user_id?: string;
+      username?: string;
+      name?: string;
+      avatar?: string | null;
+      gender?: string | null;
+      email?: string | null;
+      phone?: string | null;
+    };
+  }>('/api/v1/auth/profile', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    data: body,
+    ...(options || {}),
+  });
+}
+
 /** 用户登出 [需要认证] 用户登出接口，使当前访问令牌失效 POST /api/v1/auth/logout */
 export async function postAuthLogout(
   body: {

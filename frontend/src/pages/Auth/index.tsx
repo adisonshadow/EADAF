@@ -567,6 +567,7 @@ const LoginPage: React.FC = () => {
           history.replace('/account/center');
           return;
         }
+        message.success('登录成功！');
         await performSsoRedirect(appId, updatedUserInfo, token, refreshToken);
         return;
       }
@@ -578,6 +579,9 @@ const LoginPage: React.FC = () => {
         history.replace('/account/center');
         return;
       }
+
+      // 提示只在这里发一次：先成功、再因首登未改密弹第二条，会变成两条互相矛盾的提示。
+      message.success('登录成功！');
 
       const redirect = urlParams.get('redirect');
       if (redirect) {
@@ -628,7 +632,6 @@ const LoginPage: React.FC = () => {
       }
 
       if (msg.data?.token) {
-        message.success('登录成功！');
         setShowCaptcha(false);
 
         // 「记住登录名」：勾选就记用户名（不记密码），没勾就把上次的清掉
