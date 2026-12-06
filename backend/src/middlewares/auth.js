@@ -167,6 +167,11 @@ module.exports = async (ctx, next) => {
     return;
   }
   
+  // 认证通过后请求进入下游路由。下游抛出的错误（403 无权限、业务 500 等）必须原样
+  // 交给 errorHandler，不能被本函数的 catch 改写成「401 无效的令牌」——否则一次
+  // 权限不足会被前端误判成会话失效，直接清 token 踢回登录页。
+  let reachedDownstream = false;
+
   try {
     // 开发者密钥（开发/测试环境，明文当 Bearer 直接使用）：不参与 JWT 验签，
     // 由服务端按 SHA-256 查库并校验系统开关。命中后视为全权主体。
@@ -198,6 +203,7 @@ module.exports = async (ctx, next) => {
         url: ctx.url,
         secret_id: result.secret.secret_id,
       });
+      reachedDownstream = true;
       await next();
       return;
     }
@@ -304,6 +310,7 @@ module.exports = async (ctx, next) => {
         application_id: application.application_id,
         application_code: application.code,
       });
+      reachedDownstream = true;
       await next();
       return;
     }
@@ -408,8 +415,13 @@ module.exports = async (ctx, next) => {
       username: payload.username,
     });
     
+    reachedDownstream = true;
     await next();
   } catch (error) {
+    // 下游路由自己的错误（403 无权限 / 500 等）：原样上抛给 errorHandler，
+    // 不要改写成 401，否则前端会当成令牌失效并清会话。
+    if (reachedDownstream) throw error;
+
     logger.error('令牌验证失败', {
       method: ctx.method,
       url: ctx.url,

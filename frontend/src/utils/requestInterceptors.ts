@@ -27,6 +27,32 @@ const SESSION_DEAD_ERROR_CODES = new Set([
   'AUTH_MALFORMED',
 ]);
 
+/** 首登未改密：后端拒绝一切非白名单接口，这个 error_code 是「请先改密」而非「请求失败」 */
+const PASSWORD_CHANGE_REQUIRED = 'PASSWORD_CHANGE_REQUIRED';
+const PASSWORD_CHANGE_HINT = '首次登录请先修改默认密码';
+
+/**
+ * 同一句提示在短时间内只弹一次。
+ * 多个并行请求同时失败（典型：首登未改密时页面一次要拉部门 + 权限）时，
+ * 逐条弹窗只会把真正有用的那条提示挤出屏幕。
+ */
+const MESSAGE_DEDUPE_WINDOW_MS = 2000;
+const recentMessages = new Map<string, number>();
+
+function showOnce(level: 'error' | 'warning' | 'info', content: string) {
+  const now = Date.now();
+  const last = recentMessages.get(content) || 0;
+  if (now - last < MESSAGE_DEDUPE_WINDOW_MS) return;
+  // 只做去重，不需要长期记忆；过期条目随手丢掉，避免 map 无限增长
+  if (recentMessages.size > 50) {
+    for (const [text, at] of recentMessages) {
+      if (now - at >= MESSAGE_DEDUPE_WINDOW_MS) recentMessages.delete(text);
+    }
+  }
+  recentMessages.set(content, now);
+  message[level](content);
+}
+
 // 响应数据结构
 export interface ResponseStructure {
   success: boolean;
@@ -212,7 +238,16 @@ export const errorConfig = {
         throw error;
       }
 
-      message.error(getApiErrorMessage(error, `请求错误 ${status}: ${error.response.statusText}`));
+      // 首登未改密：账号还没完成改密，除认证/改密外的请求都会被拒。
+      // 这不是"请求失败"，而是明确的引导 —— 只给一条提示，并把 HTTP 原文咽掉。
+      const responseErrorCode = (error.response.data as { error_code?: string } | undefined)?.error_code;
+      if (status === 403 && responseErrorCode === PASSWORD_CHANGE_REQUIRED) {
+        // 已经在个人中心：那里的改密弹窗本身就是引导，不必再弹一层
+        if (currentPath !== '/account/center') showOnce('info', PASSWORD_CHANGE_HINT);
+        throw error;
+      }
+
+      showOnce('error', getApiErrorMessage(error, `请求错误 ${status}: ${error.response.statusText}`));
     } else if (error.request) {
       // 请求已发出但没有收到响应
       message.error('服务器无响应，请稍后重试');
