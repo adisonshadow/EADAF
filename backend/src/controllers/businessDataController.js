@@ -62,6 +62,37 @@ class BusinessDataController {
     }
   }
 
+  /**
+   * 人工确认模型 AI 检验通过（离线兜底）。
+   * body: { scopeCode?: string, entityCode?: string, validated?: boolean }
+   */
+  static async confirmEntityValidation(ctx) {
+    try {
+      const body = ctx.request.body || {};
+      const scopeCode = body.scopeCode != null ? String(body.scopeCode) : undefined;
+      const entityCode = body.entityCode != null ? String(body.entityCode) : undefined;
+      if (!scopeCode && !entityCode) {
+        ctx.status = 400;
+        ctx.body = { code: 400, message: '须传 scopeCode 或 entityCode', data: null };
+        return;
+      }
+      const data = await businessDataService.confirmEntitiesModelValidation({
+        scopeCode,
+        entityCode,
+        validated: body.validated !== false,
+      });
+      ctx.body = {
+        code: 200,
+        message: data.updated
+          ? `已人工确认 ${data.updated} 个实体检验通过`
+          : '没有匹配到实体，未做修改',
+        data,
+      };
+    } catch (error) {
+      sendBizDataError(ctx, error, { fallbackStatus: 400 });
+    }
+  }
+
   static async existsEntity(ctx) {
     try {
       const code = String(ctx.query.code || '').trim();

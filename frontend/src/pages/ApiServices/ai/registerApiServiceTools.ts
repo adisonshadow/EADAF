@@ -43,6 +43,7 @@ import {
   shouldAutoSuggestRequestExample,
 } from './buildRequestParameterInterface';
 import { ensureResponseOverridesForOperation } from '../utils/responseOverrides';
+import { assertEntitiesModelValidated } from '@/pages/BusinessData/utils/entityValidation';
 
 const API_SERVICE_DOMAIN = 'bizdata';
 const LIST_SURFACE = 'api-services.list';
@@ -245,7 +246,7 @@ export function registerApiServiceTools() {
   registerFunctionCall({
     name: 'apiservice_create_service',
     description:
-      '创建单个 API 服务（draft，一次一个主 operation）。须传 entityId 或 entityCodes；勿臆造 requestParameterInterface / definitionScript——省略时 Tool 按实体自动生成；自定义 SQL 前须先 bizdata_get_entity',
+      '创建单个 API 服务（draft，一次一个主 operation）。须传 entityId 或 entityCodes；勿臆造 requestParameterInterface / definitionScript——省略时 Tool 按实体自动生成；自定义 SQL 前须先 bizdata_get_entity。**模型检验门槛**：主实体所在域未通过 AI 检验时会被拦下——先 ask_user，用户确认继续后带 allowUnvalidated=true 重试',
     requiresVerification: true,
     parameters: {
       type: 'object',
@@ -316,6 +317,10 @@ export function registerApiServiceTools() {
           description: '按 operation 保存请求参数 Example（与测试 mock 同源）；未传时创建后自动生成带示例值的默认 Example',
         },
         publish: { type: 'boolean' },
+        allowUnvalidated: {
+          type: 'boolean',
+          description: '仅当用户明确确认「未通过模型检验也要继续」时传 true；否则保持省略',
+        },
       },
     },
     handler: createMutatingHandler({
@@ -327,6 +332,16 @@ export function registerApiServiceTools() {
         const primaryEntityCode = Array.isArray(args.entityCodes)
           ? String(args.entityCodes[0] || '').trim() || undefined
           : undefined;
+
+        // 模型 AI 检验门槛：域未通过时先停下来让用户确认（用户要求继续时带 allowUnvalidated）
+        await assertEntitiesModelValidated({
+          entityIds: [
+            ...(args.entityId ? [String(args.entityId)] : []),
+            ...(Array.isArray(args.entityIds) ? (args.entityIds as string[]) : []),
+          ],
+          entityCodes: primaryEntityCode ? [primaryEntityCode] : undefined,
+          allowUnvalidated: args.allowUnvalidated === true,
+        });
 
         const enabledOperations = Array.isArray(args.enabledOperations)
           ? (args.enabledOperations as string[]).slice(0, 1)
@@ -591,7 +606,7 @@ export function registerApiServiceTools() {
   registerFunctionCall({
     name: 'apiservice_create_services_batch',
     description:
-      '批量创建 API 服务（如 CRUD 全套）。每个服务一个 operation；可传 entityCode 自动生成 find/create/updateOne/deleteOne。connectionId/targetSchema 省略时按实体物化记录推断，新实体尚未物化则用同域已物化实体的 schema',
+      '批量创建 API 服务（如 CRUD 全套）。每个服务一个 operation；可传 entityCode 自动生成 find/create/updateOne/deleteOne。connectionId/targetSchema 省略时按实体物化记录推断，新实体尚未物化则用同域已物化实体的 schema。**模型检验门槛**：涉及实体所在域未通过 AI 检验时会被拦下——先 ask_user，用户确认继续后带 allowUnvalidated=true 重试',
     requiresVerification: true,
     parameters: {
       type: 'object',
@@ -609,6 +624,10 @@ export function registerApiServiceTools() {
         namePrefix: { type: 'string', description: '服务显示名称前缀，如「设备资料」' },
         tags: { type: 'array', items: { type: 'string' } },
         publish: { type: 'boolean' },
+        allowUnvalidated: {
+          type: 'boolean',
+          description: '仅当用户明确确认「未通过模型检验也要继续」时传 true；否则保持省略',
+        },
         services: {
           type: 'array',
           description: '显式服务列表（每项一个 operation），提供时忽略 operations 自动生成',
@@ -629,8 +648,19 @@ export function registerApiServiceTools() {
       type: 'apiservice.batch_created',
       scope: LIST_SURFACE,
       buildPayload: (_args, data) => data,
-      handler: async (args) =>
-        executeBatchCreateServices({
+      handler: async (args) => {
+        await assertEntitiesModelValidated({
+          entityIds: [
+            ...(args.entityId ? [String(args.entityId)] : []),
+            ...(Array.isArray(args.entityIds) ? (args.entityIds as string[]) : []),
+          ],
+          entityCodes: [
+            ...(args.entityCode ? [String(args.entityCode)] : []),
+            ...(Array.isArray(args.entityCodes) ? (args.entityCodes as string[]) : []),
+          ],
+          allowUnvalidated: args.allowUnvalidated === true,
+        });
+        return executeBatchCreateServices({
           connectionId: args.connectionId as string | undefined,
           scopeCode: args.scopeCode as string | undefined,
           entityCode: args.entityCode as string | undefined,
@@ -641,7 +671,8 @@ export function registerApiServiceTools() {
           tags: args.tags as string[] | undefined,
           publish: args.publish === true,
           services: args.services as BatchCreateArgs['services'],
-        }),
+        });
+      },
     }),
   });
 

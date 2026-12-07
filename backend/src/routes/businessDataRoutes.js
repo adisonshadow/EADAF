@@ -122,6 +122,34 @@ router.get('/entities/exists', authWithBuiltinApiGuard, BusinessDataController.e
 
 /**
  * @swagger
+ * /api/v1/business-data/entities/validation:
+ *   post:
+ *     tags: [BusinessData]
+ *     summary: 人工确认模型 AI 检验通过（离线兜底；只改 entity_info.modelValidated，不升版本） [需要认证]
+ *     security: [{ bearerAuth: [] }]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               scopeCode: { type: string, description: 域 code，如 NLAPP 或 FPCU:device }
+ *               entityCode: { type: string, description: 单个实体 code；与 scopeCode 二选一 }
+ *               validated: { type: boolean, description: 默认 true；false 表示撤销人工确认 }
+ *     responses:
+ *       200:
+ *         description: 返回 updated 数量与 codes
+ */
+router.post('/entities/validation', authWithBuiltinApiGuard, operationAudit({
+  domain: 'bizdata',
+  operationType: 'UPDATE',
+  resourceType: 'entity_model_validation',
+  summaryKeys: ['scopeCode', 'entityCode'],
+}), BusinessDataController.confirmEntityValidation);
+
+/**
+ * @swagger
  * /api/v1/business-data/entities/{id}:
  *   get:
  *     tags: [BusinessData]
