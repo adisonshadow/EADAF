@@ -3,6 +3,7 @@ import { extractAiChatErrorMessage, readChatErrorMessage } from '../utils/format
 import { withEadafAppParamForToken } from '../utils/eadafAppParam';
 import { sleep } from '../utils/sleep';
 import type { EADAFChatMessage } from './EADAFChatProvider';
+import { toApiMessages } from './apiMessages';
 import { browserProviderApiKeyHeader, BROWSER_PROVIDER_API_KEY_HEADER } from './browserProviderApiKey';
 
 export interface StreamUpdate {
@@ -186,7 +187,8 @@ export async function streamChatRound(
       signal: params.signal,
       body: JSON.stringify({
         slug: params.slug,
-        messages: params.messages,
+        // 只发 OpenAI 协议字段：历史消息里的 segments（工具卡）等 UI 结构会把请求体撑到 MB 级
+        messages: toApiMessages(params.messages),
         stream: true,
         tools: params.tools?.length ? params.tools : undefined,
         enable_thinking: enableThinking,

@@ -33,6 +33,18 @@ const errorHandler = async (ctx, next) => {
       stack: err.stack
     });
 
+    // 请求体超限（koa-bodyparser / co-body 的 entity.too.large）：
+    // 裸透出 "request entity too large" 对用户没有可执行信息，这里给中文指引。
+    if (err.type === 'entity.too.large' || err.status === 413) {
+      ctx.status = 413;
+      ctx.body = {
+        code: 413,
+        message: '请求体过大：AI 对话上下文超出服务端上限。请新建会话，或清理/缩短历史后重试',
+        data: null
+      };
+      return;
+    }
+
     // 创建一个新的错误对象而不是修改原始错误
     const errorResponse = {
       code: err.status || 500,

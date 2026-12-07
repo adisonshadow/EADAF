@@ -12,6 +12,27 @@ function buildUpstreamUrl(baseUrl) {
   return `${normalized}/v1/chat/completions`;
 }
 
+/**
+ * 只保留 OpenAI Chat Completions 协议字段，剥离客户端 UI 专用结构
+ * （segments 工具卡、reasoningContent、attachments 等）。
+ * 浏览器可能仍缓存旧版前端，这里做一道兜底，避免把 UI 结构转发给上游。
+ */
+function pickChatMessageFields(messages) {
+  if (!Array.isArray(messages)) return messages;
+  return messages.map((message) => {
+    if (!message || typeof message !== 'object') return message;
+    const out = { role: message.role, content: message.content ?? '' };
+    if (typeof message.name === 'string' && message.name) out.name = message.name;
+    if (typeof message.tool_call_id === 'string' && message.tool_call_id) {
+      out.tool_call_id = message.tool_call_id;
+    }
+    if (Array.isArray(message.tool_calls) && message.tool_calls.length) {
+      out.tool_calls = message.tool_calls;
+    }
+    return out;
+  });
+}
+
 function buildUpstreamBody(resolvedModel, body) {
   const {
     slug: _slug,
@@ -27,7 +48,7 @@ function buildUpstreamBody(resolvedModel, body) {
     ...resolvedModel.defaultParams,
     ...rest,
     model: resolvedModel.upstreamModelId,
-    messages,
+    messages: pickChatMessageFields(messages),
     stream
   };
 

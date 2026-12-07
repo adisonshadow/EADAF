@@ -158,6 +158,12 @@ app.use(collectionIngestRoutes.allowedMethods({ throw: true }));
 // tus 须在 bodyParser 之前，PATCH 体直接流式写盘
 app.use(createTusKoaMiddleware());
 
+// AI 对话请求体可能包含较长的历史 / 工具结果，默认 1MB 上限不够（线上曾 413
+// request entity too large）。先对 /api/v1/ai/ 用更大上限的 parser 解析；
+// 全局 bodyParser 检测到 ctx.request.body 已存在时会跳过，其他路由仍保持 1MB。
+const aiBodyParser = bodyParser({ jsonLimit: '10mb', formLimit: '1mb', textLimit: '10mb' });
+app.use((ctx, next) => (ctx.path.startsWith('/api/v1/ai/') ? aiBodyParser(ctx, next) : next()));
+
 app.use(bodyParser());
 
 // Swagger UI 配置
