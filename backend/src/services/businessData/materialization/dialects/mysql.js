@@ -1,7 +1,48 @@
 const { resolveEntityTableName } = require('../../entityTableName');
 
+/** MySQL 标识符上限 */
+const MAX_IDENT_LEN = 64;
+
 function quoteIdent(name) {
   return `\`${String(name).replace(/`/g, '``')}\``;
+}
+
+function clampIndexName(name) {
+  const value = String(name || '').trim();
+  return value.length > MAX_IDENT_LEN ? value.slice(0, MAX_IDENT_LEN) : value;
+}
+
+/**
+ * 由实体 layout.indexes 生成索引 DDL。
+ *
+ * MySQL 不支持 CREATE INDEX IF NOT EXISTS，重复执行靠执行层忽略
+ * 1061 / ER_DUP_KEYNAME（与补列忽略 1060 同一处理方式）。
+ */
+function generateIndexDDL(entity, targetSchema) {
+  const tableName = resolveEntityTableName(entity.code, entity.tableName || entity.table_name);
+  const fieldKeys = new Set((entity.fields || []).map(getFieldKey));
+  const indexes = Array.isArray(entity.layout?.indexes) ? entity.layout.indexes : [];
+  const seen = new Set();
+  const statements = [];
+
+  indexes.forEach((index) => {
+    const name = clampIndexName(index?.name);
+    if (!name || seen.has(name)) return;
+    const columns = (Array.isArray(index?.fields) ? index.fields : [])
+      .map((key) => String(key))
+      .filter((key) => fieldKeys.has(key));
+    if (!columns.length) return;
+
+    seen.add(name);
+    const unique = index?.unique === true ? 'UNIQUE ' : '';
+    statements.push(
+      `CREATE ${unique}INDEX ${quoteIdent(name)} `
+      + `ON ${quoteIdent(targetSchema)}.${quoteIdent(tableName)} `
+      + `(${columns.map(quoteIdent).join(', ')});`
+    );
+  });
+
+  return statements;
 }
 
 function mapSqlType(typeormConfig = {}, columnInfo = {}) {
@@ -115,6 +156,8 @@ function buildPreviewSql(entities, targetSchema) {
     sqlParts.push(generateEntityDDL(entity, targetSchema));
     const alters = generateAddMissingColumnsSql(entity, targetSchema);
     if (alters) sqlParts.push(alters);
+    const indexes = generateIndexDDL(entity, targetSchema);
+    if (indexes.length) sqlParts.push(indexes.join('\n'));
   });
   return sqlParts.join('\n\n');
 }
@@ -132,6 +175,7 @@ module.exports = {
   mapSqlType,
   generateEntityDDL,
   generateAddMissingColumnsSql,
+  generateIndexDDL,
   buildPreviewSql,
   splitStatements,
   shouldSkipStatement,

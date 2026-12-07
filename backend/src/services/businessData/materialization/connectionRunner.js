@@ -271,11 +271,15 @@ async function executeMysql(runtime, sql, dialect) {
     for (const stmt of dialect.splitStatements(sql)) {
       if (dialect.shouldSkipStatement(stmt)) continue;
       try {
-        // eslint-disable-next-line no-await-in-loop
         await conn.query(`${stmt};`);
       } catch (err) {
         // 1060: Duplicate column name（重复物化补列）
-        if (err && (err.errno === 1060 || err.code === 'ER_DUP_FIELDNAME')) {
+        // 1061: Duplicate key name（重复物化补索引；MySQL 没有 CREATE INDEX IF NOT EXISTS）
+        if (
+          err
+          && (err.errno === 1060 || err.code === 'ER_DUP_FIELDNAME'
+            || err.errno === 1061 || err.code === 'ER_DUP_KEYNAME')
+        ) {
           continue;
         }
         throw err;
