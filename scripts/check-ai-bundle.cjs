@@ -21,7 +21,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ASSETS = path.join('frontend', 'dist', 'assets');
-const NON_AI_CHUNK = /^(Auth|Logout|ResetPSWD|center|sessions|ApiSkillPage|PublicApiCatalog|ExceptionResponsesPage|OutboundWebhooksPage)-/;
+const NON_AI_CHUNK = /^(Auth|Logout|ResetPSWD|center|sessions|ApiSkillPage|PublicApiCatalog|ExceptionResponsesPage)-/;
 /**
  * 按源码路径认领的「非 AI 页」chunk。
  * 不按文件名加进 NON_AI_CHUNK：`pages/Dashboard/index.tsx`（工作台）和

@@ -2,6 +2,8 @@
 
 这份说明从工艺预览（应用代号 NCDP）接入里提炼，给下一次「让 Agent 在 EADAF 上建一个业务应用」用。它不是 NCDP 的操作手册。不要把应用密钥、开发者密钥写进本文档、前端包、Git 提交说明或聊天记录的可公开部分。
 
+分工：**API 细节、请求/响应、代码样例**看[《外部应用接入指南》](./external-app-integration-guide.md)与 [API Skill](./eadaf-api-skill/SKILL.md)；本文只讲「人要先给什么、按什么顺序做、哪些不能做」。
+
 开发/测试环境有两种起点：
 
 - **应用已存在**：人给 `application_id` + `app_secret`，Agent 换应用 Token 后干活。
@@ -108,13 +110,20 @@ Agent 不能猜这些。缺一项就先停下来问，不要写死一个看起�
    - `builtin_api_scope.permissionCodes` 至少含这次要用的存储和建模权限
    - 更新应用用 `PUT /api/v1/applications/{id}` 时要带上原来的名称、状态、SSO 和 API 开关，避免把没传的字段写成空
    - 应用 Token 如果改不了这些，停下来，把管理台要勾的名字原样告诉人。不要假装已经授权。开发者密钥可以改，但也要按最小权限配好应用本身
-3. **建实体和字段，然后物化。** 先 `materialization/preview` 看连接和 SQL，再 `execute`。没物化成功就不要写业务数据。
+3. **建实体和字段，然后物化。** 先 `materialization/preview` 看连接和 SQL，再 `execute`。没物化成功就不要写业务数据。物化 / 建 API 服务前先让域通过模型 AI 检验（见下节）。
 4. **一个服务只启用一个 operation，然后发布。** `enabledOperations` 只放一项，名字必须来自平台目录（`find`、`findOne`、`findById`、`insertOne`、`updateOne`、`deleteOne`）。编码是 `{实体 code}{后缀}`，例如 `NCDP:studio:ProjectFind`。创建前用 `by-code` 查重。发布后的路径是 `/api/v1/data/{routePath}`。
 5. **建文件桶并授权。** `POST /api/v1/storage/buckets`，`accessMode: authenticated`，绑到本应用。上传、预览、裁剪、下载、删除都走平台接口。裁剪是 `GET /api/v1/storage/objects/{objectId}/crop?w=&h=&fit=cover`，响应是 webp。
 6. **服务端持密钥。** 浏览器只访问本应用。登录态是服务端自己签的 HttpOnly Cookie。页面不要看到 EADAF Token。
 7. **页面只谈自己的登录态。** 列表、只读、作者、缩略图地址都由本应用 API 给。缩略图用本应用上的同源裁剪地址，由服务端换应用 Token 再去请求平台。
 
 NCDP 的服务端接口是 `/api/ncdp/auth/*`、`/api/ncdp/projects`、`/api/ncdp/files/{objectId}` 和 `/crop`。开发时挂在 Vite 同一进程，部署时同一个 Node 进程在 `9006` 同时给静态页和这些接口。
+
+### 模型 AI 检验（物化 / 建 API 服务前）
+
+- **判定**：域下所有 ER 实体的 `entityInfo.modelValidated === true` 才算通过。查 `GET /api/v1/business-data/schema`（或 `GET /api/v1/business-data/entities/{id}`）即可，不用额外接口。
+- **门槛只在产品侧生效**：控制台里的 AI 助手在物化 / 建 API 服务前会被拦（工具返回 `MODEL_NOT_VALIDATED`），必须先问用户「先去检验，还是确认继续」；用户确认后才继续。手工在「物化执行」页执行也会弹 confirm。
+- **HTTP 直连不受这道校验限制**：`POST /api/v1/business-data/materialization/execute` 与 `POST /api/v1/admin/api-services` 不会拦。**不拦 ≠ 允许跳过**：先让用户在「数据模型设计」用域节点「批量AI检验」过一遍（或人工确认通过），再物化 / 建服务。
+- **人工确认（离线兜底）**：`POST /api/v1/business-data/entities/validation`，body `{"scopeCode":"NCDP"}` 或 `{"entityCode":"NCDP:studio:Project","validated":true}`；只写 `modelValidated`，不升实体版本，`validated:false` 可撤销。
 
 ## 这次踩过、下次不要再踩
 
@@ -139,6 +148,7 @@ NCDP 的服务端接口是 `/api/ncdp/auth/*`、`/api/ncdp/projects`、`/api/ncd
 - 把图片二进制或 data URL 塞进 DataAPI
 - 自造 operation 名（没有 `getDetailById` 这种）
 - 跳过物化就写数
+- 拿「HTTP 直连不受模型检验门槛限制」当理由，跳过检验直接物化 / 建 API 服务
 - 一个服务塞进多个 operation
 - 应用 Token 改不了授权时，假装范围已经生效
 - 把 EADAF Token 放进浏览器 Cookie 或本地存储

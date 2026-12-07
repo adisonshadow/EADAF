@@ -52,12 +52,12 @@ type GraphDatum = {
 function buildGraphData(
   entities: API.BusinessDataEntity[],
   relations: API.BusinessDataRelation[],
-  scopeFilter: string | undefined,
+  scopeFilters: string[],
   allScopes: string[],
 ): GraphDatum {
   const erEntities = entities.filter((e) => e.entityKind !== 'json_schema' && e.id);
-  const filtered = scopeFilter
-    ? erEntities.filter((e) => firstLevelScope(e.code) === scopeFilter)
+  const filtered = scopeFilters.length
+    ? erEntities.filter((e) => scopeFilters.includes(firstLevelScope(e.code)))
     : erEntities;
   const idSet = new Set(filtered.map((e) => e.id!));
 
@@ -100,7 +100,7 @@ const RelationsGraphPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [entities, setEntities] = useState<API.BusinessDataEntity[]>([]);
   const [relations, setRelations] = useState<API.BusinessDataRelation[]>([]);
-  const [scopeFilter, setScopeFilter] = useState<string | undefined>();
+  const [scopeFilters, setScopeFilters] = useState<string[]>([]);
 
   const loadSchema = useCallback(async () => {
     setLoading(true);
@@ -134,9 +134,13 @@ const RelationsGraphPage: React.FC = () => {
   }, [entities]);
 
   const graphData = useMemo(
-    () => buildGraphData(entities, relations, scopeFilter, scopeOptions),
-    [entities, relations, scopeFilter, scopeOptions],
+    () => buildGraphData(entities, relations, scopeFilters, scopeOptions),
+    [entities, relations, scopeFilters, scopeOptions],
   );
+
+  const emptyDescription = scopeFilters.length
+    ? `Scope「${scopeFilters.slice(0, 3).join('、')}${scopeFilters.length > 3 ? ' 等' : ''}」下暂无实体`
+    : '暂无实体，请先在数据模型中建模';
 
   useEffect(() => {
     const el = containerRef.current;
@@ -246,14 +250,15 @@ const RelationsGraphPage: React.FC = () => {
             title="刷新"
           />
           <Select
+            mode="multiple"
             allowClear
             placeholder="全部 Scope"
-            style={{ minWidth: 160 }}
-            value={scopeFilter}
-            onChange={(v) => setScopeFilter(v)}
+            style={{ minWidth: 220, maxWidth: 460 }}
+            maxTagCount="responsive"
+            value={scopeFilters}
+            onChange={(vals) => setScopeFilters(Array.isArray(vals) ? vals : [])}
             options={scopeOptions.map((s) => ({ label: s, value: s }))}
           />
-          {/* {scopeFilter ? <Tag color="blue">{scopeFilter}</Tag> : <Tag>全部</Tag>} */}
         </Space>
       )}
     >
@@ -264,7 +269,7 @@ const RelationsGraphPage: React.FC = () => {
           </div>
         ) : !graphData.nodes.length ? (
           <div className="relations-graph-page__empty">
-            <Empty description={scopeFilter ? `Scope「${scopeFilter}」下暂无实体` : '暂无实体，请先在数据模型中建模'} />
+            <Empty description={emptyDescription} />
           </div>
         ) : (
           <div ref={containerRef} className="relations-graph-page__canvas" />

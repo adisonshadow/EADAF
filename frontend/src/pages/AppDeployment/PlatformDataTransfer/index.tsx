@@ -313,7 +313,8 @@ const PlatformTransferPanel: React.FC = () => {
           </Space>
           <Typography.Paragraph type="secondary">
             用于把本实例的平台能力同步到另一套
-            EADAF,与「应用数据导出/导入」互斥。
+            EADAF,与「应用数据导出/导入」互斥。本包<strong>不含</strong>业务实体、关系、索引、API 与行数据,
+            模型结构与索引请走「应用数据导出/导入」。
           </Typography.Paragraph>
           <ul style={{ margin: '0 0 16px', paddingLeft: 18, lineHeight: 1.9 }}>
             {EXPORT_CONTENT_ITEMS.map((item) => (

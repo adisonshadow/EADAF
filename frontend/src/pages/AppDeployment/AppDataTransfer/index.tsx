@@ -506,6 +506,10 @@ const AppTransferPanel: React.FC = () => {
             />
           }
         >
+          <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
+            包含模型结构（实体、字段、<strong>关系</strong>与<strong>索引</strong>）、API 服务、采集管道、推送外部、指标和业务行数据；
+            导入后按需物化，会重建物理表与索引。
+          </Typography.Paragraph>
           <Form form={exportForm} layout="vertical">
             <Form.Item
               name="applicationId"
@@ -689,6 +693,10 @@ const AppTransferPanel: React.FC = () => {
             </Space>
           }
         >
+          <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
+            关系和模型索引随结构一起恢复；勾选行数据时按连接重新物化（建表 + 建索引），
+            目标实例需已部署包含索引 DDL 的版本。未物化过的实体只有逻辑模型。
+          </Typography.Paragraph>
           <Upload.Dragger
             accept=".zip,.json"
             maxCount={1}
