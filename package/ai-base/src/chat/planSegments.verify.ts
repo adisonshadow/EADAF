@@ -10,6 +10,7 @@ import {
   finalizePlanSnapshots,
   isPlanCardSegment,
   planStepProgress,
+  resolvePlanCardChrome,
   toPlanItemsView,
 } from './planSegments';
 
@@ -186,5 +187,32 @@ assert.deepEqual(
   toPlanItemsView(step2).map((item) => `${item.id}:${item.status}`),
   ['t1:completed', 't2:in_progress', 't3:pending'],
 );
+
+// 11) 清单卡标题：参数错误（无成功信封）时不得把「更新」回退成「生成」（Issue #113）
+{
+  assert.deepEqual(resolvePlanCardChrome('create', step1), {
+    title: '生成任务清单',
+    subtitle: '3项',
+  });
+  assert.deepEqual(resolvePlanCardChrome('update', step2), {
+    title: '更新任务清单',
+    subtitle: '(2/3)',
+  });
+  // presentResult 在错误信封下只能按 args.mode 猜，会给出「生成任务清单 · 3项」；
+  // 已有 plan 时必须改回「更新任务清单 (x/y)」。
+  const onError = resolvePlanCardChrome('update', step2, {
+    title: '生成任务清单',
+    subtitle: '3项',
+  });
+  assert.equal(onError.title, '更新任务清单');
+  assert.equal(onError.subtitle, '(2/3)');
+  // 首次生成就失败（plan 为空）时保留 fallback 副标题，标题仍是「生成」
+  const createEmpty = resolvePlanCardChrome('create', [], {
+    title: '生成任务清单',
+    subtitle: '3项',
+  });
+  assert.equal(createEmpty.title, '生成任务清单');
+  assert.equal(createEmpty.subtitle, '3项');
+}
 
 console.log('planSegments.verify.ts: 任务清单快照卡 / 冻结进行中 / 结束定稿 回归通过');
