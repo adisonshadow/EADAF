@@ -63,28 +63,113 @@ export const HARNESS_TOOL_NAMES = new Set([
 /* update_plan —— 结构化任务清单维护                                            */
 /* -------------------------------------------------------------------------- */
 
+const PLAN_STATUSES = ['pending', 'in_progress', 'completed'] as const;
+type PlanStatus = (typeof PLAN_STATUSES)[number];
+
 /**
- * 校验 plan 合法性：
- * - id 唯一
- * - 同时只有一个 in_progress
- * - status 取值合法
- * 返回错误消息，合法时返回 null。
+ * 模型偶尔会用界面词汇（label / title 等）代替 content；归一化时接受这些别名，
+ * 避免因为一个字段名差异导致整次更新被拒。
  */
-function validatePlan(plan: PlanItem[]): string | null {
-  if (!Array.isArray(plan)) return 'plan 必须为数组';
+const PLAN_CONTENT_ALIASES = ['label', 'title', 'task', 'text', 'description'] as const;
+
+/** 归一化后的 plan 项：只有 id 必填；content / status 可能缺失，交给 validateIncomingPlanItems 判错 */
+type NormalizedPlanItem = Omit<PlanItem, 'content' | 'status'> & {
+  content: string;
+  status?: unknown;
+};
+
+function isPlanStatus(value: unknown): value is PlanStatus {
+  return typeof value === 'string' && (PLAN_STATUSES as readonly string[]).includes(value);
+}
+
+function readPlanItemContent(row: Record<string, unknown>): string {
+  const direct = row.content;
+  if (typeof direct === 'string' && direct.trim()) return direct.trim();
+  for (const key of PLAN_CONTENT_ALIASES) {
+    const alias = row[key];
+    if (typeof alias === 'string' && alias.trim()) return alias.trim();
+  }
+  return '';
+}
+
+/**
+ * 把模型传入的 plan 数组归一化成「可校验」的项（update_plan 的 merge 语义入口）：
+ * - 唯一必填字段是 id；
+ * - merge 且该项已存在时，content / status 缺省沿用现有值 —— 这样
+ *   「已完成 t2、开始 t3」可以只传 `[{id:'t2',status:'completed'},{id:'t3',status:'in_progress'}]`，
+ *   与工具描述里的「merge 增量合并」保持一致；
+ * - content 兼容 label / title / task / text / description 别名；
+ * - 显式传了非法 status 时保留原值，交给校验报「status 非法」，不静默沿用旧值。
+ */
+export function normalizeIncomingPlan(
+  rawPlan: unknown,
+  current: PlanItem[],
+  merge: boolean,
+): NormalizedPlanItem[] {
+  const rows = Array.isArray(rawPlan) ? rawPlan : [];
+  const byId = new Map(current.map((item) => [item.id, item]));
+  return rows.map((raw) => {
+    const row = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    const id = typeof row.id === 'string' ? row.id.trim() : '';
+    const existing = id ? byId.get(id) : undefined;
+
+    const content = readPlanItemContent(row) || (merge && existing ? existing.content : '');
+
+    let status: unknown;
+    if (row.status == null) {
+      status = merge && existing ? existing.status : undefined;
+    } else {
+      status = row.status;
+    }
+
+    return {
+      ...row,
+      id,
+      content,
+      ...(status === undefined ? {} : { status }),
+    } as NormalizedPlanItem;
+  });
+}
+
+/** 逐项校验（合并前）：id 必填且唯一、content 非空、status 合法；错误文案要求可直接照做 */
+export function validateIncomingPlanItems(
+  items: NormalizedPlanItem[],
+  merge: boolean,
+): string | null {
   const ids = new Set<string>();
-  let inProgress = 0;
-  for (const item of plan) {
-    if (!item.id || typeof item.id !== 'string') return '每个 plan 项须有 string 类型 id';
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
+    if (!item.id) return `plan[${index}] 缺少 id：每个任务项都必须有稳定 id（如 t1/t2）`;
     if (ids.has(item.id)) return `plan 项 id 重复：${item.id}`;
     ids.add(item.id);
-    if (!item.content || typeof item.content !== 'string') return `plan 项 ${item.id} 须有 content`;
-    if (!['pending', 'in_progress', 'completed'].includes(item.status)) {
-      return `plan 项 ${item.id} 的 status 非法：${item.status}`;
+    if (!item.content) {
+      return merge
+        ? `新增项 ${item.id} 缺少 content：merge 时只有当前 plan 已有的项才能省略 content，新增项必须提供任务描述`
+        : `plan 项 ${item.id} 缺少 content：每个任务项都必须提供任务描述`;
     }
-    if (item.status === 'in_progress') inProgress += 1;
+    if (item.status === undefined) {
+      return merge
+        ? `新增项 ${item.id} 缺少 status：merge 时只有现有项才能省略 status，新增项必须提供 pending|in_progress|completed`
+        : `plan 项 ${item.id} 缺少 status：取值 pending|in_progress|completed`;
+    }
+    if (!isPlanStatus(item.status)) {
+      return `plan 项 ${item.id} 的 status 非法：${String(item.status)}；允许 pending|in_progress|completed`;
+    }
   }
-  if (inProgress > 1) return '同时只能有一个任务处于 in_progress';
+  return null;
+}
+
+/** 合并后不变量：同一时间只能有一个 in_progress（必须在合并结果上校验，而不是只看传入项） */
+export function validatePlanInvariants(plan: PlanItem[]): string | null {
+  const inProgress = plan.filter((item) => item.status === 'in_progress');
+  if (inProgress.length > 1) {
+    return (
+      `合并后存在 ${inProgress.length} 个进行中任务（${inProgress
+        .map((item) => item.id)
+        .join('、')}）：同一时间只能有一个 in_progress，` +
+      '请在本次 plan 里把上一项标 completed'
+    );
+  }
   return null;
 }
 
@@ -101,27 +186,46 @@ function mergePlan(current: PlanItem[], incoming: PlanItem[]): PlanItem[] {
   return Array.from(map.values());
 }
 
+function invalidPlanResponse(
+  message: string,
+): ToolResponse<{ plan: PlanItem[]; mode: 'create' | 'update' }> {
+  const existing = getPlan();
+  return {
+    ok: true,
+    verified: false,
+    kind: 'business_error',
+    error: {
+      code: 'INVALID_PLAN',
+      message,
+      hint: '按错误提示修正 plan 后重试：merge 时已有项只传 id + 要改的字段，新建项必须带 content 与 status',
+      category: 'invalid_args',
+      retryable: true,
+    },
+    data: { plan: existing, mode: existing.length > 0 ? 'update' : 'create' },
+    meta: { tool: UPDATE_PLAN_TOOL },
+  };
+}
+
 function handleUpdatePlan(args: {
   plan?: PlanItem[];
   merge?: boolean;
 }): ToolResponse<{ plan: PlanItem[]; mode: 'create' | 'update' }> {
-  const incoming = Array.isArray(args.plan) ? args.plan : [];
-  const error = validatePlan(incoming);
-  if (error) {
-    const existing = getPlan();
-    return {
-      ok: true,
-      verified: false,
-      kind: 'business_error',
-      error: { code: 'INVALID_PLAN', message: error },
-      data: { plan: existing, mode: existing.length > 0 ? 'update' : 'create' },
-      meta: { tool: UPDATE_PLAN_TOOL },
-    };
-  }
-
-  const merge = args.merge !== false; // 默认 merge
   const current = getPlan();
-  const next = merge && current.length ? mergePlan(current, incoming) : incoming;
+  // merge 默认开；没有现有 plan 时只能全量创建
+  const merge = args.merge !== false && current.length > 0;
+  const normalizedItems = normalizeIncomingPlan(args.plan, current, merge);
+
+  const itemsError = validateIncomingPlanItems(normalizedItems, merge);
+  if (itemsError) return invalidPlanResponse(itemsError);
+
+  const incoming = normalizedItems.map(
+    (item) => ({ ...item, status: item.status as PlanItem['status'] }) as PlanItem,
+  );
+  const next = merge ? mergePlan(current, incoming) : incoming;
+
+  const invariantError = validatePlanInvariants(next);
+  if (invariantError) return invalidPlanResponse(invariantError);
+
   setPlan(next);
 
   const isUpdate = current.length > 0;
@@ -951,7 +1055,10 @@ export const HARNESS_OPENAI_TOOLS = [
       name: UPDATE_PLAN_TOOL,
       description:
         '维护结构化任务清单（Plan）。任务开始时拆解为 3-7 个里程碑步骤；每完成一步或状态变化时增量更新。' +
-        '同一时间只能有一个任务处于 in_progress。merge=true（默认）按 id 增量合并，false 时全量替换。',
+        '同一时间只能有一个任务处于 in_progress。merge=true（默认）按 id 增量合并：' +
+        '已有项只需传 id + 要改的字段（content/status 省略时沿用原值），新建项必须带 content 与 status；' +
+        '例如推进下一步：{plan:[{id:"t2",status:"completed"},{id:"t3",status:"in_progress"}]}。' +
+        'merge=false 时全量替换清单。',
       parameters: {
         type: 'object',
         properties: {
@@ -961,25 +1068,34 @@ export const HARNESS_OPENAI_TOOLS = [
             items: {
               type: 'object',
               properties: {
-                id: { type: 'string', description: '任务唯一 id（稳定标识，如 t1/t2）' },
-                content: { type: 'string', description: '任务描述（做什么）' },
+                id: {
+                  type: 'string',
+                  description: '任务唯一 id（稳定标识，如 t1/t2）；merge 时按它匹配已有项',
+                },
+                content: {
+                  type: 'string',
+                  description:
+                    '任务描述（做什么）。创建清单时必填；merge 更新已有项时可省略（沿用原描述）',
+                },
                 status: {
                   type: 'string',
                   enum: ['pending', 'in_progress', 'completed'],
-                  description: '当前状态',
+                  description:
+                    '当前状态。创建清单时必填；merge 更新已有项时可省略（沿用原状态）',
                 },
                 requiresVerification: {
                   type: 'array',
                   items: { type: 'string' },
-                  description: '完成该任务须调用的关键 Tool functionName 列表',
+                  description: '完成该任务须调用的关键 Tool functionName 列表（可选）',
                 },
               },
-              required: ['id', 'content', 'status'],
+              required: ['id'],
             },
           },
           merge: {
             type: 'boolean',
-            description: '是否增量合并（默认 true）。false 时全量替换清单。',
+            description:
+              '是否按 id 增量合并（默认 true）。true 时只回传要变化的项：已有项只传 id + 要改的字段，新建项需带 content 与 status；false 时全量替换清单。',
           },
         },
         required: ['plan'],
