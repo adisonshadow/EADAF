@@ -22,7 +22,6 @@ const OAuthAuthorize = lazy(() => import('@/pages/OAuth/Authorize'));
 const ResetPSWD = lazy(() => import('@/pages/ResetPSWD'));
 const ApplicationPublicApiCatalog = lazy(() => import('@/pages/ServiceProvider/Applications/PublicApiCatalog'));
 const ApplicationExceptionResponses = lazy(() => import('@/pages/ServiceProvider/Applications/PublicApiCatalog/ExceptionResponsesPage'));
-const ApplicationOutboundWebhooksDocs = lazy(() => import('@/pages/ServiceProvider/Applications/PublicApiCatalog/OutboundWebhooksPage'));
 const ApplicationApiSkill = lazy(() => import('@/pages/ServiceProvider/Applications/PublicApiCatalog/ApiSkillPage'));
 const AccountCenter = lazy(() => import('@/pages/account/center'));
 const AccountSessions = lazy(() => import('@/pages/account/sessions'));
@@ -154,8 +153,8 @@ export default function AppRoutes() {
         <Route path="/public/applications/:code/api-docs" element={<ApplicationPublicApiCatalog />} />
         {/* 异常响应明细页（所有 API 共享，需在通配路由前匹配） */}
         <Route path="/public/applications/:code/api-docs/exception-responses" element={<ApplicationExceptionResponses />} />
-        <Route path="/public/applications/:code/api-docs/outbound-webhooks" element={<ApplicationOutboundWebhooksDocs />} />
         <Route path="/public/applications/:code/api-docs/api-skill" element={<ApplicationApiSkill />} />
+        {/* 分类段（/outbound-webhooks、/builtin-apis、/collection-apis）由目录页按 URL 选中对应分类 */}
         <Route path="/public/applications/:code/api-docs/*" element={<ApplicationPublicApiCatalog />} />
 
         {/* 登录 / 退出 / 重置密码 / OAuth 授权：不挂 AI，也不需要管理台外壳 */}

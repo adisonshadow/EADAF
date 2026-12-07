@@ -1,4 +1,4 @@
-import { ApiOutlined, PartitionOutlined, CopyOutlined, WarningOutlined, ReadOutlined, CloudUploadOutlined } from '@ant-design/icons';
+import { ApiOutlined, PartitionOutlined, CopyOutlined, WarningOutlined, ReadOutlined, CloudUploadOutlined, FlagOutlined, HarmonyOSOutlined, NotificationOutlined } from '@ant-design/icons';
 import { Alert, Button, Segmented, Spin, Tag, Tooltip, Tree, Typography } from 'antd';
 import { message } from '@/utils/antdAppApis';
 import type { DataNode } from 'antd/es/tree';
@@ -15,13 +15,15 @@ import {
 } from '@/services/EADAF/api/applicationsPublic';
 import OperationParameterPanel, { isQueryOnlyMethod } from '@/components/OperationParameterPanel';
 import { ResponseExampleViewer } from '@/components/ResponseDocumentPanel/ResponseSchemaViewer';
-import { OutboundWebhooksDocsContent } from './OutboundWebhooksPage';
+import { OutboundWebhooksDocsContent } from './OutboundWebhooksDocs';
 import {
+  buildApiDocsTabPath,
   buildApplicationApiDocsPath,
   buildExceptionResponsesDocsPath,
-  buildOutboundWebhooksDocsPath,
   buildApiSkillDocsPath,
   parseApiDocsRoutePathFromPathname,
+  parseApiDocsTabFromPathname,
+  type ApiDocsTab,
 } from '@/utils/applicationApiDocsUrl';
 import { getApiData, getApiErrorMessage, isApiSuccess } from '@/utils/apiResponse';
 import { copyTextToClipboard } from '@/utils/clipboard';
@@ -605,6 +607,15 @@ function ServiceDetail({
   );
 }
 
+/** URL 没带分类段时的默认分类：业务 → 内置 → 采集 → 外部，取第一个非空 */
+function resolveDefaultApiDocsTab(data?: ApplicationApiCatalogResult): ApiDocsTab {
+  if (data?.tree?.length) return 'business';
+  if (data?.builtinApiTree?.length) return 'builtin';
+  if (data?.collectionApiTree?.length) return 'ingest';
+  if (data?.outboundWebhooks?.length) return 'external';
+  return 'business';
+}
+
 const ApplicationPublicApiCatalogPage: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
@@ -613,14 +624,38 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<ApplicationApiCatalogResult | undefined>(undefined);
   const [selectedServiceCode, setSelectedServiceCode] = useState<string>();
-  const [tab, setTab] = useState<'business' | 'builtin' | 'ingest' | 'external'>('business');
+  // 分类由 URL 驱动：首屏按地址栏里的段解析，之后切换分类会写回 URL
+  const [tab, setTab] = useState<ApiDocsTab>(
+    () => (code ? parseApiDocsTabFromPathname(location.pathname, code) : undefined) ?? 'business',
+  );
   const [selectedBuiltinCode, setSelectedBuiltinCode] = useState<string>();
   const [selectedCollectionCode, setSelectedCollectionCode] = useState<string>();
 
-  const routePathFromUrl = useMemo(
-    () => (code ? parseApiDocsRoutePathFromPathname(location.pathname, code) : undefined),
-    [code, location.pathname],
+  /** 切换分类：更新选中态并把分类写回 URL（replaceState，不新增历史、不触发整页重挂载） */
+  const selectTab = useCallback(
+    (next: ApiDocsTab, serviceRoutePath?: string) => {
+      setTab(next);
+      if (!code) return;
+      const nextPath = buildApiDocsTabPath(code, next, serviceRoutePath);
+      if (nextPath && window.location.pathname !== nextPath) {
+        window.history.replaceState(window.history.state, '', nextPath);
+      }
+    },
+    [code],
   );
+
+  // 地址栏里的分类段变化（路由跳转 / 前后退 / 换应用）时，选中态跟着走
+  useEffect(() => {
+    if (!code) return;
+    setTab(parseApiDocsTabFromPathname(location.pathname, code) ?? 'business');
+  }, [code, location.pathname]);
+
+  const routePathFromUrl = useMemo(() => {
+    if (!code) return undefined;
+    // 分类保留段（builtin-apis / collection-apis / outbound-webhooks …）不是业务 API 的 routePath
+    if (parseApiDocsTabFromPathname(location.pathname, code)) return undefined;
+    return parseApiDocsRoutePathFromPathname(location.pathname, code);
+  }, [code, location.pathname]);
 
   const syncSelectionFromUrl = useCallback(
     (data: ApplicationApiCatalogResult, routePath?: string) => {
@@ -632,7 +667,10 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
         }
       }
       const firstApi = data.tree ? collectApiCodes(data.tree)[0] : undefined;
-      setSelectedServiceCode(firstApi);
+      // 从别的分类切回业务 API 时保留原选中项，只在选中项失效（换应用 / 该服务已撤销授权）时回落到第一个
+      setSelectedServiceCode((prev) =>
+        prev && data.services.some((item) => item.code === prev) ? prev : firstApi,
+      );
     },
     [],
   );
@@ -652,17 +690,11 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
         }
         const data = getApiData<ApplicationApiCatalogResult>(res);
         setCatalog(data);
-        // 默认 Tab：业务 → 内置 → 采集 → 外部，取第一个非空
-        const businessEmpty = !data?.tree?.length;
-        const builtinHas = !!data?.builtinApiTree?.length;
-        const collectionHas = !!data?.collectionApiTree?.length;
-        const externalHas = !!data?.outboundWebhooks?.length;
-        if (businessEmpty && builtinHas) {
-          setTab('builtin');
-        } else if (businessEmpty && !builtinHas && collectionHas) {
-          setTab('ingest');
-        } else if (businessEmpty && !builtinHas && !collectionHas && externalHas) {
-          setTab('external');
+        // URL 已经指明分类（如 /api-docs/outbound-webhooks）就听 URL 的；
+        // 没带分类段才沿用「第一个非空分类」的默认策略，并把结果写回 URL 方便分享 / 刷新
+        if (!parseApiDocsTabFromPathname(window.location.pathname, code)) {
+          const nextTab = resolveDefaultApiDocsTab(data);
+          if (nextTab !== 'business') selectTab(nextTab);
         }
       } catch (err) {
         if (!cancelled) setError(getApiErrorMessage(err, '加载 API 目录失败'));
@@ -673,7 +705,7 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [code]);
+  }, [code, selectTab]);
 
   useEffect(() => {
     if (!catalog) return;
@@ -681,10 +713,13 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
   }, [catalog, routePathFromUrl, syncSelectionFromUrl]);
 
   useEffect(() => {
-    if (!catalog || !code) return undefined;
+    if (!code) return undefined;
     const onPopState = () => {
-      const routePath = parseApiDocsRoutePathFromPathname(window.location.pathname, code);
-      syncSelectionFromUrl(catalog, routePath);
+      const pathname = window.location.pathname;
+      const tabFromUrl = parseApiDocsTabFromPathname(pathname, code);
+      setTab(tabFromUrl ?? 'business');
+      if (!catalog || tabFromUrl) return;
+      syncSelectionFromUrl(catalog, parseApiDocsRoutePathFromPathname(pathname, code));
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -717,6 +752,14 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
   const selectedCollectionApi = useMemo(
     () => catalog?.collectionApis?.find((item) => item.code === selectedCollectionCode),
     [catalog?.collectionApis, selectedCollectionCode],
+  );
+
+  const handleTabChange = useCallback(
+    (next: ApiDocsTab) => {
+      // 业务 API 的 URL 用选中服务的 routePath，切回来就能直接分享到同一个 API
+      selectTab(next, selectedService?.routePath);
+    },
+    [selectTab, selectedService?.routePath],
   );
 
   const hasBusinessApis = treeNodes.length > 0;
@@ -782,15 +825,17 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
           </p>
         </div>
         <div className="application-api-catalog__header-actions">
-          <Button
-            type="primary"
-            ghost
-            size="small"
-            icon={<CloudUploadOutlined />}
-            onClick={() => code && navigate(buildOutboundWebhooksDocsPath(code))}
-          >
-            关联提交外部API
-          </Button>
+          {tab !== 'external' ? (
+            <Button
+              type="primary"
+              ghost
+              size="small"
+              icon={<CloudUploadOutlined />}
+              onClick={() => handleTabChange('external')}
+            >
+              推送外部
+            </Button>
+          ) : null}
           <Button
             type="primary"
             ghost
@@ -836,23 +881,38 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
       </header>
 
       {hasAnyTab ? (
-        <Segmented
-          block
-          value={tab}
-          onChange={(val) => setTab(val as 'business' | 'builtin' | 'ingest' | 'external')}
-          options={[
-            { label: '业务 API', value: 'business' },
-            { label: '内置 API', value: 'builtin' },
-            { label: '采集 API', value: 'ingest' },
-            { label: '外部接口', value: 'external' },
-          ]}
-          style={{ margin: '0 16px 12px', flexShrink: 0 }}
-        />
+        <div style={{ margin: '12px 16px', flexShrink: 0 }}>
+          <Segmented
+            value={tab}
+            size="large"
+            shape="round"
+            onChange={(val) => handleTabChange(val as ApiDocsTab)}
+            options={[
+              { label: '业务API', value: 'business', icon: <ApiOutlined /> },
+              { label: '平台内置API', value: 'builtin', icon: <FlagOutlined /> },
+              { label: '采集管道', value: 'ingest', icon: <HarmonyOSOutlined /> },
+              { label: '推送外部', value: 'external', icon: <NotificationOutlined /> },
+            ]}
+            styles={
+              {
+                label: {
+                  paddingLeft: 32,
+                  paddingRight: 32,
+                },
+              }
+            }
+          />
+        </div>
       ) : null}
 
       {tab === 'external' ? (
-        // 外部接口 = 出站：复用「提交外部 API」文档（自带左侧树 + 右侧明细）
-        <OutboundWebhooksDocsContent code={code!} embedded />
+        // 推送外部 = 出站：复用推送外部文档正文（左侧树 + 右侧明细）
+        <>
+          <div style={{ padding: '0 16px 8px', color: 'rgba(0, 0, 0, 0.45)', fontSize: 13, flexShrink: 0 }}>
+            EADAF 在业务 API 成功后主动调用的外部接口契约（出站，不进入 apis.json）
+          </div>
+          <OutboundWebhooksDocsContent code={code!} />
+        </>
       ) : (
       <div className="application-api-catalog__body">
         <aside className="application-api-catalog__sidebar application-api-catalog__tree">

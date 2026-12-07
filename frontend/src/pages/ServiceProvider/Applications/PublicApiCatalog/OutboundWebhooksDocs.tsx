@@ -1,15 +1,13 @@
-import { ApiOutlined, ArrowLeftOutlined, PartitionOutlined } from '@ant-design/icons';
-import { Alert, Button, Collapse, Spin, Tag, Tree, Typography } from 'antd';
+import { ApiOutlined, PartitionOutlined } from '@ant-design/icons';
+import { Alert, Collapse, Spin, Tag, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
 import {
   getApplicationsPublicApiCatalog,
   type ApplicationApiCatalogTreeNode,
   type OutboundWebhookCatalogItem,
 } from '@/services/EADAF/api/applicationsPublic';
 import { getApiData, getApiErrorMessage, isApiSuccess } from '@/utils/apiResponse';
-import { buildApplicationApiDocsPath } from '@/utils/applicationApiDocsUrl';
 import './index.css';
 
 const { Text, Paragraph } = Typography;
@@ -165,20 +163,14 @@ function OutboundWebhookDetail({ item }: { item: OutboundWebhookCatalogItem }) {
 }
 
 /**
- * 提交外部 API（出站）文档正文。
+ * 推送外部（出站）文档正文。
  *
- * 既可独立成页（路由 `/public/applications/:code/api-docs/outbound-webhooks`），
- * 也可嵌进应用 API 文档的「外部接口」分段——embedded=true 时省略自带的页头，
- * 只渲染左侧树 + 右侧明细。
+ * 嵌进应用 API 文档页的「推送外部」分类（URL `/api-docs/outbound-webhooks`），
+ * 分类切换条与页头由父页面提供，这里只渲染左侧树 + 右侧明细。
  */
-export const OutboundWebhooksDocsContent: React.FC<{ code: string; embedded?: boolean }> = ({
-  code,
-  embedded = false,
-}) => {
-  const navigate = useNavigate();
+export const OutboundWebhooksDocsContent: React.FC<{ code: string }> = ({ code }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [appName, setAppName] = useState('');
   const [webhooks, setWebhooks] = useState<OutboundWebhookCatalogItem[]>([]);
   const [tree, setTree] = useState<ApplicationApiCatalogTreeNode[]>([]);
   const [selectedCode, setSelectedCode] = useState<string | undefined>();
@@ -193,11 +185,10 @@ export const OutboundWebhooksDocsContent: React.FC<{ code: string; embedded?: bo
         const res = await getApplicationsPublicApiCatalog(code, { skipErrorHandler: true });
         if (cancelled) return;
         if (!isApiSuccess(res)) {
-          setError(getApiErrorMessage(res, '加载提交外部 API 失败'));
+          setError(getApiErrorMessage(res, '加载推送外部失败'));
           return;
         }
         const data = getApiData(res);
-        setAppName(data?.application?.name || code);
         const list = data?.outboundWebhooks || [];
         const treeData = data?.outboundWebhookTree || [];
         setWebhooks(list);
@@ -206,7 +197,7 @@ export const OutboundWebhooksDocsContent: React.FC<{ code: string; embedded?: bo
         const first = leafCodes[0] || list[0]?.code;
         setSelectedCode(first);
       } catch (err) {
-        if (!cancelled) setError(getApiErrorMessage(err, '加载提交外部 API 失败'));
+        if (!cancelled) setError(getApiErrorMessage(err, '加载推送外部失败'));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -224,21 +215,21 @@ export const OutboundWebhooksDocsContent: React.FC<{ code: string; embedded?: bo
 
   if (loading) {
     return (
-      <div className="application-api-catalog" style={{ alignItems: 'center', justifyContent: 'center' }}>
-        <Spin size="large" description="加载关联提交外部 API..." />
+      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 0 }}>
+        <Spin size="large" description="加载推送外部..." />
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="application-api-catalog" style={{ padding: 24 }}>
+      <div style={{ padding: 24 }}>
         <Alert type="error" showIcon message={error} />
       </div>
     );
   }
 
-  const bodyContent = (
+  return (
     <div className="application-api-catalog__body">
       <aside className="application-api-catalog__sidebar application-api-catalog__tree">
         {treeNodes.length ? (
@@ -255,7 +246,7 @@ export const OutboundWebhooksDocsContent: React.FC<{ code: string; embedded?: bo
           />
         ) : (
           <Text type="secondary">
-            该应用还没有配置提交外部 API；在「API 服务 → 提交外部 API」里创建并发布后，会自动出现在这里
+            该应用还没有配置推送外部；在「API 与集成 → 推送外部」里创建并发布后，会自动出现在这里
           </Text>
         )}
       </aside>
@@ -263,47 +254,9 @@ export const OutboundWebhooksDocsContent: React.FC<{ code: string; embedded?: bo
         {selected ? (
           <OutboundWebhookDetail item={selected} />
         ) : (
-          <Text type="secondary">请从左侧选择一项提交外部 API</Text>
+          <Text type="secondary">请从左侧选择一项推送外部</Text>
         )}
       </main>
     </div>
   );
-
-  if (embedded) return bodyContent;
-
-  return (
-    <div className="application-api-catalog">
-      <header className="application-api-catalog__header">
-        <div className="application-api-catalog__header-main">
-          <h1 className="application-api-catalog__header-title">
-            {appName} · 关联提交外部 API
-          </h1>
-          <p className="application-api-catalog__header-sub">
-            EADAF 在业务 API 成功后主动调用的外部接口契约（出站；不进入 apis.json）
-          </p>
-        </div>
-        <div className="application-api-catalog__header-actions">
-          <Button
-            type="primary"
-            ghost
-            size="small"
-            icon={<ArrowLeftOutlined />}
-            onClick={() => code && navigate(buildApplicationApiDocsPath(code))}
-          >
-            返回 API 文档
-          </Button>
-        </div>
-      </header>
-
-      {bodyContent}
-    </div>
-  );
 };
-
-const OutboundWebhooksDocsPage: React.FC = () => {
-  const { code } = useParams<{ code: string }>();
-  if (!code) return null;
-  return <OutboundWebhooksDocsContent code={code} />;
-};
-
-export default OutboundWebhooksDocsPage;
