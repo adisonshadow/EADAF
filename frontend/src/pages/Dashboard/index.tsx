@@ -333,6 +333,20 @@ export default function DashboardPage() {
         color: '#1677ff',
         path: '/business_data/model-design',
       },
+      // 模型 AI 检验结果：通过 / 未通过两个数字（旧后端没有该字段、或还没有 ER 实体时不显示这张卡）
+      ...(stats.modelValidation && stats.modelValidation.total > 0
+        ? [{
+          key: 'modelValidation',
+          title: '检验通过',
+          value: stats.modelValidation.validated,
+          hint: stats.modelValidation.unvalidated > 0
+            ? `未通过 ${stats.modelValidation.unvalidated}`
+            : '全部通过',
+          icon: <SafetyCertificateOutlined />,
+          color: stats.modelValidation.unvalidated > 0 ? '#faad14' : '#52c41a',
+          path: '/business_data/model-design',
+        }]
+        : []),
       {
         key: 'apiServices',
         title: 'API 服务',
