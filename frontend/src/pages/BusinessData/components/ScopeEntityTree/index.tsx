@@ -51,6 +51,11 @@ interface ScopeEntityTreeProps {
   onAiValidate?: (entity: API.BusinessDataEntity) => void;
   /** Scope 节点：批量 AI 校验该 Scope 下所有下级实体 */
   onAiBatchValidate?: (scopeCode: string) => void;
+  /**
+   * 人工确认检验通过（离线兜底）：scopeCode = 整域；entity = 单个实体。
+   * 只写 entityInfo.modelValidated，用来放行物化 / API 创建门槛。
+   */
+  onManualConfirmValidation?: (target: { scopeCode?: string; entity?: API.BusinessDataEntity }) => void;
 }
 
 function readCollapsedScopes(): Set<string> {
@@ -124,6 +129,7 @@ const ScopeEntityTree: React.FC<ScopeEntityTreeProps> = ({
   onDeleteEntity,
   onAiValidate,
   onAiBatchValidate,
+  onManualConfirmValidation,
 }) => {
   const { addReference } = useChatReference();
   const [collapsedScopes, setCollapsedScopes] = useState<Set<string>>(() => readCollapsedScopes());
@@ -255,6 +261,12 @@ const ScopeEntityTree: React.FC<ScopeEntityTreeProps> = ({
                     onClick: () => onAiBatchValidate?.(record.code),
                   },
                   {
+                    key: 'manual-confirm-validation',
+                    icon: <CheckCircleOutlined />,
+                    label: '人工确认检验通过',
+                    onClick: () => onManualConfirmValidation?.({ scopeCode: record.code }),
+                  },
+                  {
                     key: 'copy-children',
                     icon: <CopyOutlined />,
                     label: '复制所有下级实体',
@@ -291,6 +303,13 @@ const ScopeEntityTree: React.FC<ScopeEntityTreeProps> = ({
                   label: 'AI校验',
                   disabled: entity.isLocked,
                   onClick: () => onAiValidate?.(entity),
+                },
+                {
+                  key: 'manual-confirm-validation',
+                  icon: <CheckCircleOutlined />,
+                  label: '人工确认检验通过',
+                  disabled: entity.isLocked,
+                  onClick: () => onManualConfirmValidation?.({ entity }),
                 },
                 {
                   key: 'lock',

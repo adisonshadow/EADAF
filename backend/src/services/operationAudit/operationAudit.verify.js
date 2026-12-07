@@ -184,4 +184,27 @@ const { redactFields, REDACTED } = require('../../utils/redactFields');
   assert.ok(out.note.includes('[truncated]'));
 }
 
+// 时间字段保持 Date：深拷贝不能把它变成 {}（应用列表 updated_at 曾因此显示 Invalid Date）
+{
+  const createdAt = new Date('2026-12-01T08:32:00.228Z');
+  const updatedAt = new Date('2026-12-01T09:59:59.462Z');
+  const out = redactFields({
+    code: 'NALIVAE',
+    created_at: createdAt,
+    updated_at: updatedAt,
+    nested: { updated_at: updatedAt },
+    binary: Buffer.from('abc'),
+  });
+  assert.ok(out.created_at instanceof Date, 'created_at 应保持 Date');
+  assert.strictEqual(out.updated_at.getTime(), updatedAt.getTime());
+  assert.ok(out.nested.updated_at instanceof Date, '嵌套时间也应保持 Date');
+  assert.ok(Buffer.isBuffer(out.binary), 'Buffer 应保持原样');
+  assert.strictEqual(
+    JSON.parse(JSON.stringify(out)).updated_at,
+    '2026-12-01T09:59:59.462Z',
+    '序列化后应是 ISO 字符串而不是 {}',
+  );
+  assert.ok(redactFields(updatedAt) instanceof Date, '顶层 Date 也应保持原样');
+}
+
 console.log('operationAudit.verify.js: all passed');

@@ -25,7 +25,11 @@ import JsonSchemaEditor from '../components/JsonSchemaEditor';
 import EnumManager from '../components/EnumManager';
 import EntityDeletionModal from '../components/EntityDeletionModal';
 import MetadataEditor from '../components/MetadataEditor';
-import { buildEntityValidatePrompt, buildBatchValidatePrompt } from '../utils/entityValidation';
+import {
+  buildEntityValidatePrompt,
+  buildBatchValidatePrompt,
+  confirmEntitiesModelValidation,
+} from '../utils/entityValidation';
 import {
   getBusinessDataSchema,
   getBusinessDataScopeDocs,
@@ -204,6 +208,31 @@ const ModelDesigner: React.FC = () => {
 
   const handleOpenScopeDoc = (scopeCode: string) => {
     setSelectedScopeDocCode(scopeCode);
+  };
+
+  /**
+   * 人工确认检验通过（离线兜底）：写 entityInfo.modelValidated，用来放行物化 / API 创建门槛。
+   * 不升版本，避免把已物化实体标成 stale。
+   */
+  const handleManualConfirmValidation = async (target: {
+    scopeCode?: string;
+    entity?: API.BusinessDataEntity;
+  }) => {
+    const res = await confirmEntitiesModelValidation({
+      scopeCode: target.scopeCode,
+      entityCode: target.entity?.code,
+    });
+    if (isApiSuccess(res)) {
+      const data = getApiData<{ updated: number; codes: string[] }>(res);
+      message.success(
+        data?.updated
+          ? `已人工确认 ${data.updated} 个实体检验通过`
+          : '没有可确认的实体（可能已全部通过）',
+      );
+      await loadSchema();
+    } else {
+      message.error(getApiErrorMessage(res, '人工确认检验失败'));
+    }
   };
 
   const handleScopeDocSaved = (doc: API.BusinessDataScopeDoc) => {
@@ -409,6 +438,7 @@ const ModelDesigner: React.FC = () => {
                 onAiBatchValidate={(scopeCode) =>
                   sendMockUserMessage(buildBatchValidatePrompt(scopeCode))
                 }
+                onManualConfirmValidation={(target) => void handleManualConfirmValidation(target)}
               />
             </div>
           </div>

@@ -3,6 +3,8 @@
 > **以仓库里的示例应用 [`app_example`](../app_example/README.md) 为例**（雨伞品牌独立站，应用 code 为 `YS`），讲解外部系统如何接入 EADAF 平台，配置鉴权并调用 API。
 >
 > 本指南面向接入 EADAF 的业务应用开发者。EADAF 侧的数据模型创建、API 服务发布、指标配置等管理操作由 EADAF 管理员完成，本指南不展开。
+>
+> 用 AI 编程 Agent 从零建一个 EADAF 应用时，先看 [《用 AI 编程 Agent 做 EADAF 应用》](./ai-agent-eadaf-app-guide.md)：那份讲顺序、边界与踩坑，本文提供 API 细节。
 
 ---
 
@@ -547,6 +549,9 @@ GET {base_url}/api/v1/applications-public/{key}/api-catalog
 > 💡 **提示**：公开目录还提供了 Swagger 风格的在线文档页面，访问地址为：
 > `{前端地址}/public/applications/YS/api-docs`
 > 可直接在浏览器中打开查阅，无需登录。
+> 页面上的四个分类也各自有可直达、可分享的地址：
+> `…/api-docs/builtin-apis`（平台内置 API）、`…/api-docs/collection-apis`（采集管道）、
+> `…/api-docs/outbound-webhooks`（推送外部）；业务 API 的选中项本身就是 `…/api-docs/<routePath>`。
 
 ---
 

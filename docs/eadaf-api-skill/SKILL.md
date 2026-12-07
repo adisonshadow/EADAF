@@ -1,6 +1,6 @@
 ---
 name: eadaf-api
-version: 1.7.0
+version: 1.8.0
 description: >-
   指导 AI 与外部系统集成方如何正确调用 EADAF 平台 API（鉴权、业务数据 API、参数 filter、
   OpenAPI 发现、用户 SSO、文件存储；以及授权 bizdata 内置 API 后在平台外建模、物化、Mock、编排 API 服务）。
@@ -10,7 +10,7 @@ description: >-
 
 # EADAF API 调用 Skill
 
-> **版本** `1.6.0` · 面向外部应用后端、AI Agent、自动化脚本。
+> **版本** `1.8.0` · 面向外部应用后端、AI Agent、自动化脚本。
 > 下文路径前都要拼部署地址 `{base_url}`（例：`https://eadaf.example.com`）。
 
 ## 1. 快速认知
@@ -211,7 +211,7 @@ POST / 测试页传对象：`{"limit":20,"skip":0,"filter":{"status":"open"}}`�
 | 字段 | 含义 |
 |------|------|
 | `collectionApis[]` | 可调用的采集管道（ingest） |
-| `outboundWebhooks[]` | 关联的「提交外部 API」（出站推送），仅文档页展示 |
+| `outboundWebhooks[]` | 关联的「推送外部」（出站推送），仅文档页展示 |
 | **`externalApis[]`** | **应用自建/托管、平台发现不了的外部接口**（如 BFF 的集成接口）；带 `code`（`METHOD /path`）、`baseUrl`、`fullPath`、`authType`、`authNote`、请求响应结构与示例 |
 | `externalServers[]` | 上述接口用到的服务地址集合 |
 
@@ -269,6 +269,11 @@ POST / 测试页传对象：`{"limit":20,"skip":0,"filter":{"status":"open"}}`�
 | 预览 / 执行 / 状态 | POST / POST / GET | `/api/v1/business-data/materialization/preview`、`/execute`、`/status` | `bizdata:materialization:preview` / `execute` / `status` |
 
 `preview` 与 `execute` 都传 `{"entityIds":["<uuid>"],"connectionId":"<uuid>","targetSchema":"可选"}`。目标 Schema/库不存在返回 `409`，确认后带 `createTargetIfMissing:true` 重试。先 `preview` 再 `execute`。
+
+> **模型检验门槛只拦 AI 工具链，不拦 HTTP 直连。**
+> 控制台里的 AI 助手在物化 / 建 API 服务前，会先要求该域实体都通过「模型 AI 检验」；未通过时 AI 工具返回 `MODEL_NOT_VALIDATED`，需先检验或由用户明确确认后才继续。
+> 本 Skill 走 **HTTP 直连**，`POST /api/v1/business-data/materialization/execute`（以及 `POST /api/v1/admin/api-services`）**不会**做这道校验，脚本 / 其他客户端可照常调用。
+> 门槛是产品侧的建模质量约定：直连时请自行确认目标实体已通过检验——`GET /api/v1/business-data/schema` 或 `GET /api/v1/business-data/entities/{id}` 看 `entityInfo.modelValidated === true`，避免把半成品模型直接物化。
 
 ### 7.4 Mock 数据
 

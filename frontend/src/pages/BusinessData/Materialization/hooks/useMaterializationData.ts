@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 import { message, modal } from '@/utils/antdAppApis';
 import {
@@ -19,6 +20,7 @@ import {
   parseApiListResponse,
 } from '@/utils/apiResponse';
 import { buildScopeTree } from '../../utils/buildScopeTree';
+import { buildUnvalidatedSummary, collectUnvalidatedEntities } from '../../utils/entityValidation';
 import type { ScopeDomainTreeNode } from '@/components/ScopeDomainTree';
 
 export function getEntityCodeLeaf(code?: string): string {
@@ -191,8 +193,39 @@ interface PreviewExecuteOptions {
 }
 
 export function useMaterializationActions() {
+  const navigate = useNavigate();
   const [executing, setExecuting] = useState(false);
   const [preview, setPreview] = useState<API.MaterializationPreview | null>(null);
+
+  /**
+   * 模型 AI 检验门槛（手工物化）：域未通过检验时先弹 confirm。
+   * 「先去检验」→ 跳数据模型设计页；「仍然继续物化」→ 放行。
+   */
+  const confirmUnvalidatedExecution = useCallback(
+    async (options: PreviewExecuteOptions): Promise<boolean> => {
+      const targetEntities = options.erEntities.filter(
+        (e) => !options.selectedIds.length || options.selectedIds.includes(e.id!),
+      );
+      const unvalidated = collectUnvalidatedEntities(targetEntities);
+      if (!unvalidated.length) return true;
+      const proceed = await new Promise<boolean>((resolve) => {
+        modal.confirm({
+          title: `有 ${unvalidated.length} 个实体未通过 AI 检验`,
+          content:
+            `未通过：${buildUnvalidatedSummary(unvalidated)}。`
+            + '域未通过检验时物化，后续调整模型还要重新物化；建议先去「数据模型设计」做 AI 检验。'
+            + '离线场景可在左侧树的域/实体 More 菜单点「人工确认检验通过」。',
+          okText: '仍然继续物化',
+          cancelText: '先去检验',
+          onOk: () => resolve(true),
+          onCancel: () => resolve(false),
+        });
+      });
+      if (!proceed) navigate('/business_data/model-design');
+      return proceed;
+    },
+    [navigate],
+  );
 
   const handlePreview = useCallback(async (options: PreviewExecuteOptions) => {
     setExecuting(true);
@@ -216,6 +249,7 @@ export function useMaterializationActions() {
   }, []);
 
   const handleExecute = useCallback(async (options: PreviewExecuteOptions) => {
+    if (!(await confirmUnvalidatedExecution(options))) return;
     const runExecute = async (createTargetIfMissing = false) => {
       const expectedVersions: Record<string, number> = {};
       options.erEntities
@@ -277,7 +311,7 @@ export function useMaterializationActions() {
     } finally {
       setExecuting(false);
     }
-  }, []);
+  }, [confirmUnvalidatedExecution]);
 
   return { executing, preview, setPreview, handlePreview, handleExecute };
 }

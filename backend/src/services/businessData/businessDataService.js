@@ -407,8 +407,53 @@ function resolveNextTableName(entity, payload, nextCode, codeChanged) {
   return nextTableName;
 }
 
-async function updateEntity(id, payload) {
-  const previewEntity = await BizdataEntity.findByPk(id);
+/**
+ * 人工确认模型 AI 检验通过（离线 / 无法跑 AI 检验时的兜底）。
+ *
+ * 只改 entity_info.modelValidated，**不 bump version**：检验不是结构变更，
+ * 不应该把已物化的实体标成 stale 要求重新物化。
+ * 传 entityCode 只改一个实体；传 scopeCode 改该域下所有 er 实体。
+ */
+async function confirmEntitiesModelValidation({ scopeCode, entityCode, validated = true } = {}) {
+  const targetCode = String(entityCode || '').trim();
+  const scopePrefix = String(scopeCode || '').trim().replace(/:+$/, '');
+  if (!targetCode && !scopePrefix) {
+    throw new Error('须传 scopeCode 或 entityCode');
+  }
+
+  const where = { entity_kind: 'er_table' };
+  if (targetCode) {
+    where.code = targetCode;
+  } else {
+    where.code = { [Op.like]: `${scopePrefix}:%` };
+  }
+
+  const rows = await BizdataEntity.findAll({ where });
+  const codes = [];
+  if (!rows.length) return { updated: 0, codes };
+
+  const nowIso = new Date().toISOString();
+  await sequelize.transaction(async (transaction) => {
+    for (const row of rows) {
+      const info = { ...(row.entity_info || {}) };
+      if (validated) {
+        info.modelValidated = true;
+        info.modelValidatedAt = nowIso;
+        info.modelValidatedManually = true;
+      } else {
+        info.modelValidated = false;
+        delete info.modelValidatedAt;
+        delete info.modelValidatedManually;
+      }
+      await row.update({ entity_info: info }, { transaction });
+      codes.push(row.code);
+    }
+  });
+
+  return { updated: codes.length, codes };
+}
+
+async function updateEntity(id, payload) {  const previewEntity = await BizdataEntity.findByPk(id);
   if (!previewEntity) return null;
 
   const previewNextCode = payload.code !== undefined
@@ -966,6 +1011,7 @@ module.exports = {
   existsScopeByCode,
   createEntity,
   updateEntity,
+  confirmEntitiesModelValidation,
   deleteEntity,
   upsertEntityFields,
   listEnums,

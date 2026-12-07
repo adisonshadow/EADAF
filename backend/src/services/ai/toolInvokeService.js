@@ -1,6 +1,8 @@
 const salesData = require('../demo/salesDataService');
 const materializationService = require('../businessData/materializationService');
 const materializedTableBrowseService = require('../businessData/materializedTableBrowseService');
+const BizdataEntity = require('../../models/bizdata_entity');
+const modelValidationGate = require('../businessData/modelValidationGate');
 const { executeToolWithEnvelope } = require('./executeToolWithEnvelope');
 const { executeHttpRequest } = require('./httpRequestToolService');
 const { queryApiContract } = require('./apiContractToolService');
@@ -35,6 +37,21 @@ function builtinAuditBase(context = {}, overrides = {}) {
     request_summary: { source: 'server_builtin' },
     ...overrides,
   };
+}
+
+/**
+ * 模型 AI 检验门槛：物化前检查目标实体是否都通过了 AI 检验。
+ * 未通过时返回结构化 business_error（带 ask_user 指引），不执行物化；
+ * 用户在确认后要求继续时，调用方带 allowUnvalidated=true 重试即放行。
+ */
+async function checkMaterializationValidationGate({ entityIds, allowUnvalidated }) {
+  if (allowUnvalidated) return null;
+  const ids = Array.isArray(entityIds) ? entityIds.filter(Boolean) : [];
+  const entities = await BizdataEntity.findAll({
+    where: { entity_kind: 'er_table', ...(ids.length ? { id: ids } : {}) },
+  });
+  const unvalidated = modelValidationGate.collectUnvalidatedEntities(entities);
+  return unvalidated.length ? modelValidationGate.buildGatePayload(unvalidated) : null;
 }
 
 const BUILTIN_HANDLERS = {
@@ -85,12 +102,37 @@ const BUILTIN_HANDLERS = {
   bizdata_execute_materialization: async (args, context = {}) => {
     const connectionId = args.connectionId || args.connection_id || '';
     const started = Date.now();
+    const dryRun = args.dryRun ?? args.dry_run ?? false;
+    const allowUnvalidated = args.allowUnvalidated ?? args.allow_unvalidated ?? false;
     try {
+      // 门槛：域未通过模型 AI 检验时先停住，让 Agent ask_user，不直接物化
+      if (!dryRun) {
+        const gate = await checkMaterializationValidationGate({
+          entityIds: args.entityIds || args.entity_ids,
+          allowUnvalidated,
+        });
+        if (gate) {
+          logBuiltinAudit(builtinAuditBase(context, {
+            operation_type: 'EXECUTE',
+            resource_type: 'materialization',
+            resource_id: String(connectionId || ''),
+            status: 'FAILED',
+            error_message: String(gate.error?.message || '').slice(0, 2000) || null,
+            duration_ms: Date.now() - started,
+            request_summary: {
+              source: 'server_builtin',
+              tool: 'bizdata_execute_materialization',
+              gate: modelValidationGate.MODEL_NOT_VALIDATED,
+            },
+          }));
+          return gate;
+        }
+      }
       const result = await materializationService.executeMaterialization({
         entityIds: args.entityIds || args.entity_ids,
         targetSchema: args.targetSchema || args.target_schema,
         connectionId: args.connectionId || args.connection_id,
-        dryRun: args.dryRun ?? args.dry_run ?? false,
+        dryRun,
         expectedVersions: args.expectedVersions || args.expected_versions || {},
         createTargetIfMissing: args.createTargetIfMissing ?? args.create_target_if_missing ?? false
       });

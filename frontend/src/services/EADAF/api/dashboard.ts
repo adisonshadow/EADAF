@@ -50,6 +50,8 @@ export type DashboardOverview = {
     departments: number;
     /** 业务数据库连接数（仅数据库连接可见时展示） */
     databaseConnections: number;
+    /** 模型 AI 检验：只统计可物化的 ER 实体 */
+    modelValidation: { total: number; validated: number; unvalidated: number };
   };
   trend: {
     days: number;

@@ -28,6 +28,15 @@ function truncateString(value) {
   return `${value.slice(0, MAX_STRING_LEN)}…[truncated]`;
 }
 
+/**
+ * Date / Buffer 这类对象没有可枚举自有属性，深拷贝会退化成 `{}`。
+ * 应用列表的 created_at / updated_at 就是这样在响应里变成 `{}`，
+ * 前端 `dayjs({})` 渲染成 “Invalid Date”。脱敏只需要处理普通对象，这类值按原样保留。
+ */
+function isOpaqueValue(value) {
+  return value instanceof Date || Buffer.isBuffer(value);
+}
+
 function getByPath(obj, path) {
   const parts = path.split('.');
   let cur = obj;
@@ -79,6 +88,9 @@ function redactFields(obj, extraKeys = [], pathKeys = []) {
     if (typeof value !== 'object') {
       return value;
     }
+    if (isOpaqueValue(value)) {
+      return value;
+    }
 
     const out = {};
     for (const [key, val] of Object.entries(value)) {
@@ -93,7 +105,10 @@ function redactFields(obj, extraKeys = [], pathKeys = []) {
     return out;
   }
 
-  let result = walk(typeof obj === 'object' && !Array.isArray(obj) ? { ...obj } : obj);
+  const spreadable = typeof obj === 'object'
+    && !Array.isArray(obj)
+    && !isOpaqueValue(obj);
+  let result = walk(spreadable ? { ...obj } : obj);
 
   if (typeof result === 'object' && result != null && !Array.isArray(result)) {
     for (const path of allPathKeys) {

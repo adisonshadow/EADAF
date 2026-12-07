@@ -8,7 +8,7 @@
  *   最近操作只给当前用户自己的日志，不把审计数据混给普通业务用户；
  * - 统计卡片本身不含敏感明细，各卡片是否展示由前端按菜单可见性决定。
  */
-const { Op } = require('sequelize');
+const { Op, literal } = require('sequelize');
 const {
   AiModel,
   Application,
@@ -50,6 +50,8 @@ async function loadStats() {
     users,
     departments,
     databaseConnections,
+    erEntities,
+    validatedErEntities,
   ] = await Promise.all([
     BizdataEntity.count(),
     BizdataApiService.count(),
@@ -65,6 +67,14 @@ async function loadStats() {
     User.count({ where: { status: 'ACTIVE' } }),
     Department.count({ where: { status: 'ACTIVE' } }),
     BizdataDatabaseConnection.count(),
+    // 模型 AI 检验：分母只算可物化的 ER 实体（json_schema 不参与物化门槛）
+    BizdataEntity.count({ where: { entity_kind: 'er_table' } }),
+    BizdataEntity.count({
+      where: {
+        entity_kind: 'er_table',
+        [Op.and]: literal("entity_info->>'modelValidated' = 'true'"),
+      },
+    }),
   ]);
 
   return {
@@ -78,6 +88,11 @@ async function loadStats() {
     users,
     departments,
     databaseConnections,
+    modelValidation: {
+      total: erEntities,
+      validated: validatedErEntities,
+      unvalidated: Math.max(erEntities - validatedErEntities, 0),
+    },
   };
 }
 

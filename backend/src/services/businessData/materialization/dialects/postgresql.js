@@ -66,6 +66,55 @@ function hasField(fields, key) {
 
 const { resolveEntityTableName } = require('../../entityTableName');
 
+/** PostgreSQL 标识符上限 */
+const MAX_IDENT_LEN = 63;
+const SUPPORTED_INDEX_TYPES = new Set(['btree', 'hash', 'gin', 'gist']);
+
+function quoteIdent(name) {
+  return `"${String(name).replace(/"/g, '""')}"`;
+}
+
+function clampIndexName(name) {
+  const value = String(name || '').trim();
+  return value.length > MAX_IDENT_LEN ? value.slice(0, MAX_IDENT_LEN) : value;
+}
+
+/**
+ * 由实体 layout.indexes 生成索引 DDL。
+ *
+ * 物化只发 CREATE TABLE / ADD COLUMN 的话，模型里声明的索引（主键/外键/唯一/常用查询）
+ * 永远落不到物理库，图谱、校验器与真实表就对不上。这里把索引也纳入 DDL，
+ * 用 IF NOT EXISTS 保证重复物化幂等，并跳过字段已不存在的索引。
+ */
+function generateIndexDDL(entity, targetSchema) {
+  const tableName = resolveEntityTableName(entity.code, entity.tableName || entity.table_name);
+  const fieldKeys = new Set((entity.fields || []).map(getFieldKey));
+  const indexes = Array.isArray(entity.layout?.indexes) ? entity.layout.indexes : [];
+  const seen = new Set();
+  const statements = [];
+
+  indexes.forEach((index) => {
+    const name = clampIndexName(index?.name);
+    if (!name || seen.has(name)) return;
+    const columns = (Array.isArray(index?.fields) ? index.fields : [])
+      .map((key) => String(key))
+      .filter((key) => fieldKeys.has(key));
+    if (!columns.length) return;
+
+    seen.add(name);
+    const rawType = String(index?.type || 'btree').toLowerCase();
+    const using = SUPPORTED_INDEX_TYPES.has(rawType) ? rawType : 'btree';
+    const unique = index?.unique === true ? 'UNIQUE ' : '';
+    statements.push(
+      `CREATE ${unique}INDEX IF NOT EXISTS ${quoteIdent(name)} `
+      + `ON ${quoteIdent(targetSchema)}.${quoteIdent(tableName)} `
+      + `USING ${using} (${columns.map(quoteIdent).join(', ')});`
+    );
+  });
+
+  return statements;
+}
+
 function generateEntityDDL(entity, targetSchema) {
   const tableName = resolveEntityTableName(entity.code, entity.tableName || entity.table_name);
   const fields = entity.fields || [];
@@ -110,6 +159,8 @@ function buildPreviewSql(entities, targetSchema) {
     sqlParts.push(generateEntityDDL(entity, targetSchema));
     const alters = generateAddMissingColumnsSql(entity, targetSchema);
     if (alters) sqlParts.push(alters);
+    const indexes = generateIndexDDL(entity, targetSchema);
+    if (indexes.length) sqlParts.push(indexes.join('\n'));
   });
   return sqlParts.join('\n\n');
 }
@@ -127,6 +178,7 @@ module.exports = {
   mapSqlType,
   generateEntityDDL,
   generateAddMissingColumnsSql,
+  generateIndexDDL,
   buildPreviewSql,
   splitStatements,
   shouldSkipStatement

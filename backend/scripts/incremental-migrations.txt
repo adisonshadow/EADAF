@@ -36,3 +36,5 @@ migrate-provider-api-key-storage.sql
 migrate-departments-temporary-group.sql
 migrate-developer-secret.sql
 migrate-integration-keys.sql
+# 模型 AI 检验门槛：域未通过检验时 AI 不得直接物化 / 建 API 服务（补工具说明与 allowUnvalidated 参数）
+migrate-bizdata-model-validation-gate.sql
