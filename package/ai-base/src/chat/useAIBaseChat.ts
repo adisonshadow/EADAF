@@ -37,7 +37,11 @@ import {
 } from '../registry/builtinTools';
 import { isUserChoiceRequestData } from './userChoice';
 import { applyTaskCompleteDelivery } from './emitTaskCompleteDelivery';
-import { appendPlanSnapshot, finalizePlanSnapshots } from './planSegments';
+import {
+  appendPlanSnapshot,
+  finalizePlanSnapshots,
+  resolvePlanCardChrome,
+} from './planSegments';
 import {
   beginTurn,
   getPlan,
@@ -1269,8 +1273,20 @@ export function useAIBaseChat(conversationKey: string, options: UseAIBaseChatOpt
               errorOverride?: string,
             ) => {
               const resultView = presentToolResult(functionName, args, envelope);
-              const title = resultView.title;
-              const subtitle = resultView.subtitle;
+              let { title, subtitle } = resultView;
+              let presentation = resultView.presentation;
+              // 清单卡标题以实时 plan 为准：presentResult 在拿不到成功信封时按 args.mode 回退，
+              // 而 args.mode 既不在 schema 也不在提示词里 —— 参数错误时会把「更新任务清单 (x/y)」
+              // 显示成「生成任务清单 · N项」，让用户误以为清单被重建。
+              if (functionName === UPDATE_PLAN_TOOL) {
+                const chrome = resolvePlanCardChrome(planModeBeforeCall, getPlan(), {
+                  title,
+                  subtitle,
+                });
+                title = chrome.title;
+                subtitle = chrome.subtitle;
+                presentation = { ...presentation, title };
+              }
               const displayName = subtitle ? `${title} · ${subtitle}` : title;
               const stepOutcome = resolveToolStepFromEnvelope(envelope);
               appendToolStep({
@@ -1279,7 +1295,7 @@ export function useAIBaseChat(conversationKey: string, options: UseAIBaseChatOpt
                 displayName,
                 title,
                 subtitle,
-                presentation: resultView.presentation,
+                presentation,
                 args: resultView.args ?? args,
                 status: statusOverride ?? stepOutcome.status,
                 durationMs: envelope.meta?.durationMs,
@@ -1297,6 +1313,25 @@ export function useAIBaseChat(conversationKey: string, options: UseAIBaseChatOpt
               toolOutcomes.push(envelope);
               rememberEnvelope(call.id, envelope);
               recentErrorFingerprints.push(`${functionName}::${parseError.slice(0, 80)}`);
+              // 参数错误在 handler 之前就返回，不经过 executeToolWithEnvelope —— 单独落一条
+              // client 日志，否则线上这类失败在 ai-tool-invoke 日志里完全查不到。
+              logToolInvoke({
+                side: 'client',
+                name: functionName,
+                args,
+                success: false,
+                durationMs: 0,
+                error: parseError,
+                conversationKey,
+                turnId,
+                round,
+                envelope: {
+                  ok: envelope.ok,
+                  verified: envelope.verified,
+                  kind: envelope.kind,
+                  error: envelope.error,
+                },
+              });
               applyResultChrome({ ...envelope, meta: { ...envelope.meta, durationMs: 0 } });
               return {
                 role: 'tool',
@@ -1318,6 +1353,24 @@ export function useAIBaseChat(conversationKey: string, options: UseAIBaseChatOpt
               toolOutcomes.push(envelope);
               rememberEnvelope(call.id, envelope);
               recentErrorFingerprints.push(`${functionName}::${message.slice(0, 80)}`);
+              // 同 parseError 分支：不执行 handler，需要显式记录原始 args 供事后定位。
+              logToolInvoke({
+                side: 'client',
+                name: functionName,
+                args,
+                success: false,
+                durationMs: 0,
+                error: message,
+                conversationKey,
+                turnId,
+                round,
+                envelope: {
+                  ok: envelope.ok,
+                  verified: envelope.verified,
+                  kind: envelope.kind,
+                  error: envelope.error,
+                },
+              });
               applyResultChrome({ ...envelope, meta: { ...envelope.meta, durationMs: 0 } });
               return {
                 role: 'tool',

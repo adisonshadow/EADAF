@@ -475,6 +475,14 @@ import { formatUserChoiceMessage, ASK_USER_TOOL } from '@eadaf/ai-base';
 
 卡片副标题 `(x/y)`：`y` 是清单项数，`x` 是**当前进行中第几项**（没有进行中项时取已完成项数，全部完成即 `y/y`）。
 
+**增量更新（merge）**：`update_plan` 的 `merge` 默认 `true`，按 `id` 合并 —— **已有项只需传 `id` + 要改的字段**（`content` / `status` 省略时沿用原值），新建项必须带 `content` 与 `status`。因此「推进下一步」可以只传：
+
+```json
+{ "plan": [{ "id": "t2", "status": "completed" }, { "id": "t3", "status": "in_progress" }] }
+```
+
+SDK 会先按 `id` 从现有 plan 补齐缺省字段（兼容 `label` / `title` 等别名作为 `content`），再校验合并结果：`id` 必填且唯一、每项有内容与状态、**至多一个 `in_progress`**。违反时返回 `business_error`（`code: 'INVALID_PLAN'`）并给出可执行的修正提示，不会执行半截。
+
 状态样式只有 `✓ 已完成` / `⊙ 进行中` / `〇 待办` 三种，并且约定：
 
 - **对话过程中**：只有**最后一张**卡允许出现 `⊙`（历史卡里的进行中一律冻结成 `✓` 或 `〇`），

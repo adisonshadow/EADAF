@@ -29,7 +29,7 @@ function buildStructuredTerminationProtocol(decisionPreference: DecisionPreferen
     '你在一个「思考→执行→验收」的循环中工作。必须使用内置 Tool 来管理任务、向用户确认选择与终止：\n\n' +
     '### update_plan —— 任务清单\n' +
     '- 任务开始时：调用 update_plan，把任务拆解为 3-7 个里程碑步骤，全部初始化为 pending，再把第一个设为 in_progress；纯查询/列表/详情类只读任务可退化为 1 个步骤\n' +
-    '- 每完成一步、或发现需要新增/调整步骤时：调用 update_plan（merge=true）增量更新状态\n' +
+    '- 每完成一步、或发现需要新增/调整步骤时：调用 update_plan（merge=true）增量更新，**只回传要变化的项**：已有项传 id + 要改的字段即可（content/status 可省略，系统沿用原值）；新建项必须带 content 与 status\n' +
     '- 硬约束：同一时间**有且仅有一个**任务处于 in_progress，禁止并行推进多个步骤\n' +
     '- 标记 completed 前，必须确认该步对应的 Tool 已返回 verified=true\n\n' +
     buildAskUserProtocol(decisionPreference) +
@@ -49,7 +49,7 @@ function buildStructuredTerminationProtocol(decisionPreference: DecisionPreferen
     '### 每轮工作模式\n' +
     '1. 对账：回顾当前 plan，确认进度，选定要推进的 in_progress 项\n' +
     '2. 执行：对该项做 Read（读现状）→ Modify（改）→ Verify（验证）；需要用户决策时先 ask_user\n' +
-    '3. 更新：update_plan 标记完成、推进下一项\n' +
+    '3. 更新：update_plan 标记完成、推进下一项（merge 时只传变化项）\n' +
     '4. 终止：全部完成后调用 task_complete\n\n' +
     '### 禁止事项\n' +
     '- 禁止跳过 update_plan 直接堆 Tool 调用\n' +

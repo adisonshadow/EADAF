@@ -54,6 +54,35 @@ export function planStepProgress(plan: PlanItem[]): {
   return { completed, total, step, label: `(${step}/${total})` };
 }
 
+export interface PlanCardChrome {
+  title: string;
+  subtitle?: string;
+}
+
+/**
+ * 清单卡标题栏（生成/更新 + 副标题）。
+ *
+ * 参数错误等「拿不到成功信封」的场景也要用它：presentResult 只能按 args.mode 猜，
+ * 而 args.mode 既不在 schema 也不在提示词里 —— 会退回「生成任务清单 · N项」，
+ * 让已有 plan 的会话看起来像清单被重建。
+ *
+ * - `create`：`生成任务清单` + `N项`（plan 为空时保留调用方副标题）
+ * - `update`：`更新任务清单` + `(x/y)`
+ */
+export function resolvePlanCardChrome(
+  mode: 'create' | 'update',
+  plan: PlanItem[],
+  fallback?: PlanCardChrome,
+): PlanCardChrome {
+  if (mode === 'create') {
+    return {
+      title: PLAN_CARD_TITLE,
+      subtitle: plan.length ? `${plan.length}项` : fallback?.subtitle,
+    };
+  }
+  return { title: PLAN_CARD_TITLE_UPDATE, subtitle: planStepProgress(plan).label };
+}
+
 /** 是否为「任务清单」卡（update_plan 与自动对账都写 planning 展示） */
 export function isPlanCardSegment(segment: AssistantSegment): segment is PlanCardSegment {
   return segment.kind === 'tool' && segment.step.display?.kind === 'planning';
