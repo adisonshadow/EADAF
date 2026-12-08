@@ -1516,12 +1516,25 @@ class ImportContext {
           payload.trigger_api_service_id = webhook.trigger_api_service_id
             ? (this.idMap.apiServices.get(webhook.trigger_api_service_id) || null)
             : null;
-          // 绑定外部应用 = 本实例签发的集成密钥，跨实例不可映射：清空并提示重新绑定
+          // 绑定外部应用 = 本实例签发的集成密钥：旧字段（平台应用）不迁移；
+          // 新字段按 key_id 保留，目标实例有同名 key_id 时直接沿用（随平台包导入）。
           delete payload.bound_application_ids;
-          delete payload.bound_integration_key_ids;
-          section.notes.push(
-            `出站 Webhook「${webhook.code || webhook.name || ''}」的「绑定外部应用」不随包迁移，导入后需在目标实例重新选择集成密钥`,
-          );
+          const sourceBoundKeyIds = Array.isArray(webhook.bound_integration_key_ids)
+            ? webhook.bound_integration_key_ids.map(String).filter(Boolean)
+            : [];
+          const boundKeys = sourceBoundKeyIds.length
+            ? await models.IntegrationKey.findAll({
+              where: { key_id: { [Op.in]: sourceBoundKeyIds } },
+              attributes: ['key_id'],
+              transaction,
+            })
+            : [];
+          payload.bound_integration_key_ids = boundKeys.map((key) => String(key.key_id));
+          if (payload.bound_integration_key_ids.length !== sourceBoundKeyIds.length) {
+            section.notes.push(
+              `出站 Webhook「${webhook.code || webhook.name || ''}」有 ${sourceBoundKeyIds.length - payload.bound_integration_key_ids.length} 个绑定外部应用在目标实例不存在，已跳过；导入平台数据后重新导入或改用同步脚本`,
+            );
+          }
           delete payload.auth_secret;
            
           const result = await this.upsertMetaRaw(
