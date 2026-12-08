@@ -1428,6 +1428,8 @@ declare namespace API {
   type IntegrationKeyUpdateInput = {
     name?: string;
     remark?: string | null;
+    /** 归属平台应用：换应用不会改动已配置的服务授权（授权按 key_id 引用） */
+    applicationId?: string;
     expiresAt?: string | null;
     rateLimitPerMin?: number;
     isDefault?: boolean;

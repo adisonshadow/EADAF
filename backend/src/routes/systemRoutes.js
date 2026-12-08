@@ -300,13 +300,24 @@ router.post(
  *   put:
  *     tags: [System]
  *     summary: 编辑集成密钥 [需要超级管理员]
- *     description: 只改名称/备注/过期时间/限流/默认标记，不涉及授权（授权在服务侧）。
+ *     description: 改名称/备注/归属平台应用/过期时间/限流/默认标记；不改服务授权（授权在服务侧，按 key_id 引用）。换归属应用不会动已配置的 API 授权。
  *     security: [{ bearerAuth: [] }]
  *     parameters:
  *       - in: path
  *         name: id
  *         required: true
  *         schema: { type: string, format: uuid }
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               name: { type: string }
+ *               remark: { type: string, nullable: true }
+ *               applicationId: { type: string, format: uuid, description: 归属平台应用 }
+ *               expiresAt: { type: string, format: date-time, nullable: true }
+ *               rateLimitPerMin: { type: integer }
  *     responses:
  *       200: { description: 更新成功 }
  *   delete:

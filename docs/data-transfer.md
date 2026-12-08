@@ -74,6 +74,25 @@ node scripts/sync-integration-keys.cjs --app NLAPP --strategy skip
 - 密钥明文经 SSH 传到目标实例临时文件，导入后删除，按涉密操作处理；
 - 目标实例需已部署包含「平台包外部应用与密钥」的版本。
 
+### 1.5 补 API 服务的第三方授权（脚本）
+
+旧版本导入应用包时会跳过 `integration_key` 授权；升级后可用脚本按「服务 code + 密钥 key_id」幂等补回：
+
+```bash
+# 先看会补哪些
+node scripts/sync-api-service-grants.cjs --dry-run
+
+# 全部补（覆盖更新）
+node scripts/sync-api-service-grants.cjs
+
+# 只补某个应用；目标已存在则跳过
+node scripts/sync-api-service-grants.cjs --app NLAPP --strategy skip
+```
+
+- 只补「允许的第三方应用」，不动平台应用授权与内部角色/组织策略；
+- 目标缺服务或密钥的条目会跳过并列出，不会静默写入；
+- 依赖 `.eadaf-sync.env`。
+
 ---
 
 ## 2. 应用数据包
