@@ -9,10 +9,12 @@ export interface ApplicationOption {
 }
 
 /**
- * 应用下拉选项（第三方集成密钥、外部应用访问、推送外部绑定应用共用）。
+ * **平台应用**下拉选项（从 service_provider 应用列表取）：
+ * 外部应用的「归属平台应用」等场景复用它（推送外部的绑定已改为直接选外部应用）。
  *
- * 约定：**只显示应用名**，不显示 code / application_id——这几处都是给业务人员
- * 选「哪个应用能调 / 用哪个应用的密钥」，编码对他们没有意义。
+ * 注意：外部应用（第三方系统）不走这里，用 system/integration-key 的集成密钥。
+ *
+ * 约定：**只显示应用名**，不显示 code / application_id——业务人员只需要认出是哪个应用。
  */
 export function useApplicationOptions() {
   const [applicationOptions, setApplicationOptions] = useState<ApplicationOption[]>([]);

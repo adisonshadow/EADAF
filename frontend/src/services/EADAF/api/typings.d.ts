@@ -1773,13 +1773,15 @@ declare namespace API {
   };
 
   type ApiServiceAccessRestriction = {
-    /** 内部访问策略（三选一）：只作用于登录用户；应用 Token 在 role/department 下会被拒 */
+    /** 内部访问策略（三选一）：只作用于登录用户；平台应用 Token 在 role/department 下会被拒 */
     mode?: 'none' | 'role' | 'department';
     roleIds?: string[];
     departmentIds?: string[];
-    /** 独立维度：允许持第三方集成密钥访问的外部应用（空数组 = 不对外开放） */
+    /** 允许的 EADAF 平台应用（service_provider 里的应用，持应用 Token 调用） */
     applicationIds?: string[];
-    /** 后端派生：是否对外开放（等价于 applicationIds 非空） */
+    /** 允许的第三方应用（system/integration-key 里签发集成密钥的外部系统） */
+    integrationKeyIds?: string[];
+    /** 后端派生：是否对外开放（平台应用或第三方应用任一非空） */
     externalAccess?: boolean;
   };
 
@@ -1992,7 +1994,9 @@ declare namespace API {
     transformScript?: string;
     mockData?: string;
     responseConfig?: OutboundWebhookResponseConfig | null;
-    /** 出站携带我方集成密钥：绑定的应用（空数组 = 不携带） */
+    /** 出站携带我方集成密钥：绑定的外部应用（集成密钥 key_id，空数组 = 不携带） */
+    boundIntegrationKeyIds?: string[];
+    /** @deprecated 旧字段：绑定平台应用；运行时已改用 boundIntegrationKeyIds */
     boundApplicationIds?: string[];
     /** 密钥请求头名，默认 X-API-Key；keyAuthMode=bearer 时忽略 */
     keyHeaderName?: string;
@@ -2035,6 +2039,7 @@ declare namespace API {
       query: Record<string, unknown>;
       body: Record<string, unknown> | null;
       keyApplied: boolean;
+      keyId: string | null;
       keyApplicationId: string | null;
     } | null;
   };

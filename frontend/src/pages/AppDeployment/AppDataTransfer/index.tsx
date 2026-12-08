@@ -696,6 +696,7 @@ const AppTransferPanel: React.FC = () => {
           <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
             关系和模型索引随结构一起恢复；勾选行数据时按连接重新物化（建表 + 建索引），
             目标实例需已部署包含索引 DDL 的版本。未物化过的实体只有逻辑模型。
+            API 服务的「允许的第三方应用」授权按 key_id 保留；外部应用与密钥需随「平台数据导出/导入」一起迁移，先后顺序不限。
           </Typography.Paragraph>
           <Upload.Dragger
             accept=".zip,.json"

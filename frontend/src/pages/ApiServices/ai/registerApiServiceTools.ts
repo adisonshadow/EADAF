@@ -320,7 +320,12 @@ export function registerApiServiceTools() {
             applicationIds: {
               type: 'array',
               items: { type: 'string' },
-              description: '独立维度：允许持第三方集成密钥访问的外部应用；空数组表示不对外开放',
+              description: '允许的 EADAF 平台应用（application_id）；空数组表示不限制平台应用',
+            },
+            integrationKeyIds: {
+              type: 'array',
+              items: { type: 'string' },
+              description: '允许的第三方应用（集成密钥 key_id）；空数组表示不对外开放给外部应用',
             },
           },
         },
@@ -772,7 +777,12 @@ export function registerApiServiceTools() {
             applicationIds: {
               type: 'array',
               items: { type: 'string' },
-              description: '独立维度：允许持第三方集成密钥访问的外部应用；空数组表示不对外开放',
+              description: '允许的 EADAF 平台应用（application_id）；空数组表示不限制平台应用',
+            },
+            integrationKeyIds: {
+              type: 'array',
+              items: { type: 'string' },
+              description: '允许的第三方应用（集成密钥 key_id）；空数组表示不对外开放给外部应用',
             },
           },
         },

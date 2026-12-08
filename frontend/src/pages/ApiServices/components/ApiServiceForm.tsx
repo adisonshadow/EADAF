@@ -3,7 +3,7 @@ import { ProForm, ProFormCheckbox, ProFormRadio, ProFormSelect, ProFormText, Pro
 import { QuestionCircleOutlined } from '@ant-design/icons';
 import { Alert, Button, Card, Checkbox, Col, Form, Popover, Row, Segmented, Select, Spin, Tag, Tooltip, Typography } from 'antd';
 import type { FormInstance } from 'antd';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import TitleWithHelp from '@/components/TitleWithHelp';
 import HandlerSdkHelpModalContent from './HandlerSdkHelpModalContent';
 import AntdTagInput from '@/components/AntdTagInput';
@@ -21,7 +21,7 @@ import {
   suggestServiceSlugFromEntity,
 } from '../ai/apiServiceCodeUtils';
 import { useRoleOptions } from '@/hooks/useRoleOptions';
-import { useApplicationOptions } from '@/hooks/useApplicationOptions';
+import { useApiServiceAccessRuleOptions } from '@/hooks/useApiServiceAccessRuleOptions';
 import { postApiServiceResolveConnection } from '@/services/EADAF/api/apiServices';
 import { getApiData, getApiErrorMessage, isApiSuccess } from '@/utils/apiResponse';
 import {
@@ -191,7 +191,7 @@ export function buildDefaultRequestExample(interfaceText?: string) {
   return result;
 }
 
-/** 内部访问策略（与「外部应用访问」是独立维度，不是四选一） */
+/** 内部访问策略（与「平台应用 / 第三方应用」对外授权是独立维度，不是四选一） */
 export type ApiServiceAccessRestrictionMode = 'none' | 'role' | 'department';
 
 export type ApiServiceFormValues = {
@@ -205,10 +205,12 @@ export type ApiServiceFormValues = {
   accessRestrictionMode?: ApiServiceAccessRestrictionMode;
   roleIds?: string[];
   departmentIds?: string[];
-  /** 独立开关：允许外部应用持集成密钥访问 */
+  /** 独立开关：允许平台应用 / 第三方应用访问 */
   externalAccess?: boolean;
-  /** externalAccess=true 时生效：允许的外部应用（只显示应用名） */
+  /** externalAccess=true 时生效：允许的 EADAF 平台应用（application_id） */
   applicationIds?: string[];
+  /** externalAccess=true 时生效：允许的第三方应用（集成密钥 key_id） */
+  integrationKeyIds?: string[];
   scriptMode?: 'sql' | 'typescript';
   /** 主实体（驱动连接 / Schema 推断） */
   entityId?: string;
@@ -264,7 +266,7 @@ const ApiServiceForm: React.FC<ApiServiceFormProps> = ({
   onResponseExampleTextChange,
 }) => {
   const { roleOptions, roleOptionsLoading } = useRoleOptions();
-  const { applicationOptions, applicationOptionsLoading } = useApplicationOptions();
+  const { accessRuleOptions, accessRuleOptionsLoading } = useApiServiceAccessRuleOptions();
   const scopeCode = Form.useWatch('scopeCode', form);
   const serviceSlug = Form.useWatch('serviceSlug', form);
   const formEntityId = Form.useWatch('entityId', form);
@@ -278,6 +280,55 @@ const ApiServiceForm: React.FC<ApiServiceFormProps> = ({
 
   const entityId = formEntityId || entityIdProp;
   const entityCode = formEntityCode || entityCodeProp;
+
+  const platformApplicationOptions = useMemo(
+    () => accessRuleOptions.platformApplications.map((app) => ({ label: app.name, value: app.id })),
+    [accessRuleOptions.platformApplications],
+  );
+  const thirdPartyApplicationOptions = useMemo(
+    () => accessRuleOptions.thirdPartyApplications.map((app) => ({
+      label: app.name,
+      value: app.id,
+      disabled: app.status !== 'ACTIVE',
+    })),
+    [accessRuleOptions.thirdPartyApplications],
+  );
+
+  /**
+   * 默认选中「当前域对应的平台应用」：域 = scopeCode / entityCode 的第一段，
+   * 命中应用 api_data_scope.domainCodes（或应用 code 等于域）。只回填一次，不覆盖用户选择。
+   */
+  const defaultedDomainRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!externalAccess) return;
+    if (accessRuleOptionsLoading) return;
+    const apps = accessRuleOptions.platformApplications;
+    if (!apps.length) return;
+    const codeSource = String(scopeCode || entityCode || '').trim();
+    const domain = codeSource.split(':')[0];
+    if (!domain || defaultedDomainRef.current === domain) return;
+    const matched = apps
+      .filter(
+        (app) => app.code === domain
+          || app.domainCodes.some(
+            (code) => code === domain || code.startsWith(`${domain}:`) || domain.startsWith(`${code}:`),
+          ),
+      )
+      .map((app) => app.id);
+    if (!matched.length) return;
+    defaultedDomainRef.current = domain;
+    const current = (form.getFieldValue('applicationIds') as string[] | undefined) || [];
+    if (!current.length) {
+      form.setFieldValue('applicationIds', matched);
+    }
+  }, [
+    accessRuleOptions.platformApplications,
+    accessRuleOptionsLoading,
+    entityCode,
+    externalAccess,
+    form,
+    scopeCode,
+  ]);
 
   const entityLookupValue = useMemo<ApiServiceEntityLookupValue | null>(() => {
     if (!entityId) return null;
@@ -878,7 +929,7 @@ const ApiServiceForm: React.FC<ApiServiceFormProps> = ({
             valuePropName="checked"
             style={{ marginBottom: 8 }}
           >
-            <Checkbox>允许外部应用访问（使用第三方集成密钥）</Checkbox>
+            <Checkbox>允许平台应用 / 第三方应用访问</Checkbox>
           </Form.Item>
           {externalAccess ? (
             <>
@@ -886,36 +937,82 @@ const ApiServiceForm: React.FC<ApiServiceFormProps> = ({
                 type="info"
                 showIcon
                 style={{ marginBottom: 16 }}
-                message="外部应用必须携带第三方集成密钥才能调用"
-                description="与上面的内部策略相互独立：即使内部是「无限制」，也要在这里勾选并配置应用，外部应用才调得动；不勾选即完全不对外开放。"
+                message="平台应用持应用 Token 调用；第三方应用必须携带集成密钥"
+                description={(
+                  <span>
+                    两个列表相互独立：<b>平台应用</b>是 service_provider 里基于 EADAF 开发的应用；
+                    <b>第三方应用</b>是「系统运维 → 外部应用」里登记、与平台技术栈无关的外部系统。
+                    不勾选任何一项即完全不对外开放。
+                  </span>
+                )}
               />
-              <Form.Item
-                name="applicationIds"
-                label="允许的外部应用"
-                rules={[
-                  {
-                    validator: (_, value) => (Array.isArray(value) && value.length
-                      ? Promise.resolve()
-                      : Promise.reject(new Error('请选择至少一个应用'))),
-                  },
-                ]}
-                extra="下拉只显示应用名；被允许的应用需在「系统运维 → 第三方密钥」里签发密钥后才能调用"
-              >
-                <Select
-                  mode="multiple"
-                  showSearch
-                  allowClear
-                  loading={applicationOptionsLoading}
-                  placeholder="选择允许访问该 API 的外部应用"
-                  options={applicationOptions}
-                  filterOption={(input, option) => String(option?.label ?? '')
-                    .toLowerCase()
-                    .includes(input.toLowerCase())}
-                />
-              </Form.Item>
+              <Row gutter={16}>
+                <Col xs={24} lg={12}>
+                  <Form.Item
+                    name="applicationIds"
+                    label="允许的 EADAF 平台应用"
+                    extra="默认选中当前域对应的应用"
+                    rules={[
+                      {
+                        validator: (_, value) => {
+                          const keys = form.getFieldValue('integrationKeyIds') as string[] | undefined;
+                          const hasAny = (Array.isArray(value) && value.length > 0)
+                            || (Array.isArray(keys) && keys.length > 0);
+                          return hasAny
+                            ? Promise.resolve()
+                            : Promise.reject(new Error('请至少选择一个平台应用或第三方应用'));
+                        },
+                      },
+                    ]}
+                  >
+                    <Select
+                      mode="multiple"
+                      showSearch
+                      allowClear
+                      loading={accessRuleOptionsLoading}
+                      placeholder="选择允许调用该 API 的平台应用"
+                      options={platformApplicationOptions}
+                      filterOption={(input, option) => String(option?.label ?? '')
+                        .toLowerCase()
+                        .includes(input.toLowerCase())}
+                    />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} lg={12}>
+                  <Form.Item
+                    name="integrationKeyIds"
+                    label="允许的第三方应用"
+                    extra="外部系统需在「系统运维 → 外部应用」签发集成密钥后才能调用"
+                    rules={[
+                      {
+                        validator: (_, value) => {
+                          const apps = form.getFieldValue('applicationIds') as string[] | undefined;
+                          const hasAny = (Array.isArray(value) && value.length > 0)
+                            || (Array.isArray(apps) && apps.length > 0);
+                          return hasAny
+                            ? Promise.resolve()
+                            : Promise.reject(new Error('请至少选择一个平台应用或第三方应用'));
+                        },
+                      },
+                    ]}
+                  >
+                    <Select
+                      mode="multiple"
+                      showSearch
+                      allowClear
+                      loading={accessRuleOptionsLoading}
+                      placeholder="选择允许调用该 API 的第三方应用"
+                      options={thirdPartyApplicationOptions}
+                      filterOption={(input, option) => String(option?.label ?? '')
+                        .toLowerCase()
+                        .includes(input.toLowerCase())}
+                    />
+                  </Form.Item>
+                </Col>
+              </Row>
+              <Text type="secondary">平台应用与第三方应用可以同时授权；测试页发送测试请求时默认绕过访问限制</Text>
             </>
           ) : null}
-          <Text type="secondary">测试页发送测试请求时默认绕过访问限制</Text>
         </Card>
 
         <Card
@@ -1143,13 +1240,14 @@ export default ApiServiceForm;
 
 export function buildAccessRestrictionPayload(values: ApiServiceFormValues): API.ApiServiceAccessRestriction {
   const mode = values.accessRestrictionMode || 'none';
-  // 外部应用访问是独立维度：内部策略是什么都保留它；未勾选则不提交任何应用授权
+  // 对外访问是独立维度：内部策略是什么都保留它；未勾选则不提交任何对外授权
   const applicationIds = values.externalAccess ? (values.applicationIds || []) : [];
+  const integrationKeyIds = values.externalAccess ? (values.integrationKeyIds || []) : [];
   if (mode === 'role') {
-    return { mode: 'role', roleIds: values.roleIds || [], departmentIds: [], applicationIds };
+    return { mode: 'role', roleIds: values.roleIds || [], departmentIds: [], applicationIds, integrationKeyIds };
   }
   if (mode === 'department') {
-    return { mode: 'department', roleIds: [], departmentIds: values.departmentIds || [], applicationIds };
+    return { mode: 'department', roleIds: [], departmentIds: values.departmentIds || [], applicationIds, integrationKeyIds };
   }
-  return { mode: 'none', roleIds: [], departmentIds: [], applicationIds };
+  return { mode: 'none', roleIds: [], departmentIds: [], applicationIds, integrationKeyIds };
 }

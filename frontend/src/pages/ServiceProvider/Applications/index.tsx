@@ -761,7 +761,7 @@ const Page: React.FC = () => {
     }}>
       <UrlSyncedProTable<ApplicationRecord, API.getApplicationsParams, API.Application>
         defaultPageSize={PAGE_SIZE}
-        headerTitle="应用接入"
+        headerTitle="平台应用"
         actionRef={actionRef}
         rowKey="application_id"
         scroll={{ x: 'max-content' }}

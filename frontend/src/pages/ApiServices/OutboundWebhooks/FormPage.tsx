@@ -15,7 +15,7 @@ import {
   postOutboundWebhook,
 } from '@/services/EADAF/api/outboundWebhooks';
 import { getApiServices } from '@/services/EADAF/api/apiServices';
-import { useApplicationOptions } from '@/hooks/useApplicationOptions';
+import { useApiServiceAccessRuleOptions } from '@/hooks/useApiServiceAccessRuleOptions';
 import { isApiSuccess, getApiData } from '@/utils/apiResponse';
 import { buildDefaultRequestExample } from '../components/ApiServiceForm';
 import { buildOutboundWebhookGeneratePrompt } from '../ai/buildOutboundWebhookGeneratePrompt';
@@ -105,7 +105,7 @@ const OutboundWebhookFormPage: React.FC<FormPageProps> = ({ mode }) => {
   const targetUrl = Form.useWatch('targetUrl', form);
   const triggerApiServiceId = Form.useWatch('triggerApiServiceId', form);
   const selectedApiLabel = apiServiceOptions.find((o) => o.value === triggerApiServiceId)?.label;
-  const { applicationOptions, applicationOptionsLoading } = useApplicationOptions();
+  const { accessRuleOptions, accessRuleOptionsLoading } = useApiServiceAccessRuleOptions();
 
   const { references, addReference } = useChatReference();
   const chatPrompts = useMemo(
@@ -171,7 +171,7 @@ const OutboundWebhookFormPage: React.FC<FormPageProps> = ({ mode }) => {
               authSendMode: data.authSendMode || 'header',
               authKeyName: data.authKeyName || undefined,
               authSecret: undefined,
-              boundApplicationIds: data.boundApplicationIds || [],
+              boundIntegrationKeyIds: data.boundIntegrationKeyIds || [],
               keyHeaderName: data.keyHeaderName || 'X-API-Key',
               keyAuthMode: data.keyAuthMode || 'header',
             });
@@ -184,7 +184,7 @@ const OutboundWebhookFormPage: React.FC<FormPageProps> = ({ mode }) => {
               targetUrl: data.targetUrl,
               httpMethod: data.httpMethod || 'POST',
               authType: data.authType || 'none',
-              boundApplicationIds: data.boundApplicationIds || [],
+              boundIntegrationKeyIds: data.boundIntegrationKeyIds || [],
               keyHeaderName: data.keyHeaderName || 'X-API-Key',
               keyAuthMode: data.keyAuthMode || 'header',
             };
@@ -305,7 +305,7 @@ const OutboundWebhookFormPage: React.FC<FormPageProps> = ({ mode }) => {
         transformScript,
         mockData,
         responseConfig,
-        boundApplicationIds: values.boundApplicationIds || [],
+        boundIntegrationKeyIds: values.boundIntegrationKeyIds || [],
         keyHeaderName: values.keyAuthMode === 'bearer' ? undefined : (values.keyHeaderName || 'X-API-Key'),
         keyAuthMode: values.keyAuthMode || 'header',
       };
@@ -408,7 +408,7 @@ const OutboundWebhookFormPage: React.FC<FormPageProps> = ({ mode }) => {
             httpMethod: 'POST',
             authType: 'none',
             authSendMode: 'header',
-            boundApplicationIds: [],
+            boundIntegrationKeyIds: [],
             keyAuthMode: 'header',
             keyHeaderName: 'X-API-Key',
           }}
@@ -577,21 +577,25 @@ const OutboundWebhookFormPage: React.FC<FormPageProps> = ({ mode }) => {
 
             <Card title="携带集成密钥（可选）" style={{ marginBottom: 16 }}>
               <Paragraph type="secondary" style={{ marginBottom: 12 }}>
-                绑定应用后，本推送会在请求头带上该应用的第三方集成密钥，供外部系统校验
-                「请求确实来自我方」。留空表示不携带。
+                绑定外部应用后，本推送会在请求头带上该外部应用的集成密钥，供对方校验「请求确实来自我方」。
+                留空表示不携带。外部应用在「系统运维 → 外部应用和密钥」里登记并签发密钥。
               </Paragraph>
               <Form.Item
-                name="boundApplicationIds"
-                label="绑定应用"
-                extra="下拉只显示应用名；多选时按「触发来源应用 → 绑定列表里第一个有默认密钥的应用」取密钥"
+                name="boundIntegrationKeyIds"
+                label="绑定外部应用（集成密钥）"
+                extra="下拉只显示外部应用名；多选时优先用触发来源应用名下的密钥，其次按选择顺序取第一把可用密钥"
               >
                 <Select
                   mode="multiple"
                   showSearch
                   allowClear
-                  loading={applicationOptionsLoading}
-                  placeholder="选择要携带哪把密钥的应用（可空）"
-                  options={applicationOptions}
+                  loading={accessRuleOptionsLoading}
+                  placeholder="选择要携带哪个外部应用的集成密钥（可空）"
+                  options={accessRuleOptions.thirdPartyApplications.map((app) => ({
+                    label: app.name,
+                    value: app.id,
+                    disabled: app.status !== 'ACTIVE',
+                  }))}
                   filterOption={(input, option) => String(option?.label ?? '')
                     .toLowerCase()
                     .includes(input.toLowerCase())}
