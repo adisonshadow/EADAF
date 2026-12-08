@@ -285,6 +285,7 @@ class SystemController {
       const data = await integrationKeyService.updateKey(ctx.params.id, {
         name: body.name,
         remark: body.remark,
+        applicationId: body.applicationId ?? body.application_id,
         expiresAt: body.expiresAt ?? body.expires_at,
         rateLimitPerMin: body.rateLimitPerMin ?? body.rate_limit_per_min,
         isDefault: body.isDefault ?? body.is_default,

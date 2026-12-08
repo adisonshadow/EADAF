@@ -78,6 +78,7 @@ interface CreateFormValues {
 
 interface EditFormValues {
   name: string;
+  applicationId: string;
   remark?: string;
   expiresAt?: Dayjs | null;
   rateLimitPerMin?: number;
@@ -304,6 +305,7 @@ const IntegrationKeyPage: React.FC = () => {
     if (!item) return;
     editForm.setFieldsValue({
       name: item.name,
+      applicationId: item.applicationId,
       remark: item.remark || undefined,
       expiresAt: item.expiresAt ? dayjs(item.expiresAt) : null,
       rateLimitPerMin: item.rateLimitPerMin ?? 600,
@@ -319,6 +321,7 @@ const IntegrationKeyPage: React.FC = () => {
       setEditing(true);
       const res = await putIntegrationKey(item.id, {
         name: values.name.trim(),
+        applicationId: values.applicationId,
         remark: values.remark?.trim() || null,
         expiresAt: values.expiresAt ? values.expiresAt.toISOString() : null,
         rateLimitPerMin: values.rateLimitPerMin,
@@ -635,7 +638,7 @@ const IntegrationKeyPage: React.FC = () => {
             <Card size="small" title="基本信息">
               <Descriptions column={1} size="small" colon={false}>
                 <Descriptions.Item label="名称">{detailItem.name || '-'}</Descriptions.Item>
-                <Descriptions.Item label="归属应用">
+                <Descriptions.Item label="归属平台应用">
                   {detailItem.applicationId
                     ? appNameOf.get(detailItem.applicationId) || detailItem.applicationId
                     : '-'}
@@ -772,6 +775,19 @@ const IntegrationKeyPage: React.FC = () => {
         destroyOnHidden
       >
         <Form form={editForm} layout="vertical">
+          <Form.Item
+            name="applicationId"
+            label="归属平台应用"
+            rules={[{ required: true, message: '请选择归属平台应用' }]}
+            extra="换归属平台应用不会改动已配置的 API 授权（授权按这把密钥本身引用）"
+          >
+            <Select
+              showSearch
+              loading={applicationOptionsLoading}
+              options={applicationOptions}
+              filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
+            />
+          </Form.Item>
           <Form.Item
             name="name"
             label="名称"

@@ -259,24 +259,46 @@ async function updateKey(id, payload = {}) {
   await assertFeatureEnabled();
   const row = await getKeyRow(id);
   const patch = {};
+  const previousApplicationId = String(row.application_id);
+  let nextApplication = null;
 
   if (payload.name !== undefined) patch.name = normalizeName(payload.name);
   if (payload.remark !== undefined) patch.remark = normalizeRemark(payload.remark);
   if (payload.expiresAt !== undefined) patch.expires_at = normalizeExpiresAt(payload.expiresAt);
   if (payload.rateLimitPerMin !== undefined) patch.rate_limit_per_min = normalizeRateLimit(payload.rateLimitPerMin);
+  if (payload.applicationId !== undefined && payload.applicationId !== null && payload.applicationId !== '') {
+    nextApplication = await requireApplication(payload.applicationId);
+    patch.application_id = nextApplication.application_id;
+  }
 
   const wantsDefault = payload.isDefault === undefined ? null : Boolean(payload.isDefault);
   if (!Object.keys(patch).length && wantsDefault === null) throw httpError('没有需要更新的字段');
+
+  const movingApplication = patch.application_id
+    && String(patch.application_id) !== previousApplicationId;
 
   const updated = await sequelize.transaction(async (transaction) => {
     if (wantsDefault === true) {
       await IntegrationKey.update(
         { is_default: false },
-        { where: { application_id: row.application_id, is_default: true }, transaction },
+        { where: { application_id: patch.application_id || row.application_id, is_default: true }, transaction },
       );
       patch.is_default = true;
     } else if (wantsDefault === false) {
       patch.is_default = false;
+    }
+    // 换归属应用时：目标应用已有默认密钥就把本密钥降为非默认，避免一个应用两把默认
+    if (movingApplication && row.is_default && wantsDefault !== true) {
+      const targetDefault = await IntegrationKey.findOne({
+        where: {
+          application_id: patch.application_id,
+          is_default: true,
+          key_id: { [Op.ne]: row.key_id },
+        },
+        attributes: ['key_id'],
+        transaction,
+      });
+      if (targetDefault) patch.is_default = false;
     }
     if (Object.keys(patch).length) {
       await row.update(patch, { transaction });
@@ -284,6 +306,7 @@ async function updateKey(id, payload = {}) {
     return row;
   });
 
+  resolveCache.delete(previousApplicationId);
   resolveCache.delete(String(updated.application_id));
   return formatKey(updated);
 }
