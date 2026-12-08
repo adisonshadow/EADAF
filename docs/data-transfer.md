@@ -53,6 +53,27 @@
 
 外部应用与密钥按 `key_id` 覆盖更新，不会删除目标实例里的其他密钥；若目标实例已存在同 `code` 但不同 `key_id` 的密钥，会跳过并在导入结果里报错。
 
+### 1.4 只同步外部应用与密钥（脚本）
+
+如果只想把本地的外部应用 / 集成密钥补到另一套实例，不必整包导出，用仓库脚本走目标实例的平台导入逻辑：
+
+```bash
+# 先看会同步哪些，不连机器
+node scripts/sync-integration-keys.cjs --dry-run
+
+# 全部同步（覆盖更新，保留 key_id）
+node scripts/sync-integration-keys.cjs
+
+# 只同步某个应用下的密钥；目标已存在则跳过
+node scripts/sync-integration-keys.cjs --app NLAPP --strategy skip
+```
+
+- 依赖 `.eadaf-sync.env`（`pnpm sync:init` 生成）里的 SSH 配置；
+- 保留 `key_id`，API 服务的「允许的第三方应用」授权不用重配；
+- 不会删除目标实例已有密钥；同 `code` 不同 `key_id` 会跳过；
+- 密钥明文经 SSH 传到目标实例临时文件，导入后删除，按涉密操作处理；
+- 目标实例需已部署包含「平台包外部应用与密钥」的版本。
+
 ---
 
 ## 2. 应用数据包
