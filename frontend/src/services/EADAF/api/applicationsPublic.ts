@@ -34,10 +34,22 @@ export interface ApplicationApiCatalogService {
   version?: number;
   requestParameterInterface?: string;
   operations?: ApplicationApiCatalogOperation[];
-  /** 是否已开放外部应用访问（第三方可持集成密钥调用） */
+  /** 是否已对外开放（平台应用或第三方应用任一非空） */
   externalAccess?: boolean;
-  /** 已获准访问该服务的外部应用 ID 列表 */
+  /** 允许的第三方应用（集成密钥）ID 列表（历史字段，等价 integrationKeyIds） */
   externalApplicationIds?: string[];
+  /** 允许的 EADAF 平台应用 ID 列表 */
+  platformApplicationIds?: string[];
+  /** 允许的第三方应用（文档页用名称做标签） */
+  externalApplications?: {
+    id: string;
+    code?: string;
+    name: string;
+    /** 归属平台应用（用于排除「自己」） */
+    applicationId?: string;
+  }[];
+  /** 允许的 EADAF 平台应用（详情页展示） */
+  platformApplications?: { id: string; code?: string; name: string }[];
 }
 
 export interface ApplicationApiCatalogTreeNode {
@@ -102,6 +114,10 @@ export interface OutboundWebhookCatalogItem {
   requestStructure?: string | null;
   requestExample?: string | null;
   responseConfig?: API.OutboundWebhookResponseConfig | null;
+  /** 出站携带的集成密钥（外部应用） */
+  boundIntegrationKeyIds?: string[];
+  /** 上述密钥对应的外部应用（文档树标签用） */
+  boundExternalApplications?: { id: string; code?: string; name: string }[];
   version?: number;
   publishedAt?: string;
 }

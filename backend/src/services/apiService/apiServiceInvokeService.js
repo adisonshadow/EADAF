@@ -110,13 +110,21 @@ function emitApiInvokeEvents(service, result, ctx, transport, operation) {
 }
 
 function buildAuthContext(ctx) {
-  // 第三方集成密钥：授权判定只用 applicationId（密钥只标识「我是哪个应用」）
+  // 第三方集成密钥：keyId 是「第三方应用」身份，applicationId 只用于历史授权兼容
   const key = ctx.state?.integrationKey;
   if (key) {
     return {
       kind: 'integration_key',
       keyId: key.key_id,
       applicationId: String(key.application_id || ''),
+    };
+  }
+  // 平台应用令牌：按 application_id 匹配「允许的 EADAF 平台应用」
+  const appToken = ctx.state?.application;
+  if (appToken && ctx.state?.isApplicationToken) {
+    return {
+      kind: 'application',
+      applicationId: String(appToken.application_id || ''),
     };
   }
   const user = ctx.state?.user;

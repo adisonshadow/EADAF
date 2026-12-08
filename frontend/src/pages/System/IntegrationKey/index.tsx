@@ -4,7 +4,6 @@ import {
   EyeOutlined,
   PlusOutlined,
   ReloadOutlined,
-  WarningOutlined,
 } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import {
@@ -22,7 +21,6 @@ import {
   Select,
   Space,
   Spin,
-  Switch,
   Table,
   Tag,
   Tooltip,
@@ -37,12 +35,12 @@ import {
   getIntegrationKeySecret,
   getIntegrationKeys,
   postIntegrationKey,
-  postIntegrationKeyRotate,
+  postIntegrationKeyRegenerate,
   postIntegrationKeyStatus,
   putIntegrationKey,
 } from '@/services/EADAF/api/integrationKeys';
 import { getApiData, isApiSuccess } from '@/utils/apiResponse';
-import { message, modal } from '@/utils/antdAppApis';
+import { message } from '@/utils/antdAppApis';
 import { isSuperAdmin } from '@/utils/auth';
 import { useApplicationOptions } from '@/hooks/useApplicationOptions';
 import { useInitialState } from '@/providers/InitialStateProvider';
@@ -75,7 +73,6 @@ interface CreateFormValues {
   code?: string;
   expiresAt?: Dayjs | null;
   rateLimitPerMin?: number;
-  isDefault?: boolean;
   remark?: string;
 }
 
@@ -84,10 +81,9 @@ interface EditFormValues {
   remark?: string;
   expiresAt?: Dayjs | null;
   rateLimitPerMin?: number;
-  isDefault?: boolean;
 }
 
-/** 明文密钥弹窗：创建与轮换共用 */
+/** 明文密钥弹窗：创建与重新生成共用 */
 interface SecretDialogState {
   title: string;
   name: string;
@@ -96,10 +92,10 @@ interface SecretDialogState {
 }
 
 /**
- * 系统运维 → 第三方密钥。
+ * 系统运维 → 外部应用。
  *
  * 外部厂商持 `eadaf_pk_…` 调用我方 API；授权不在这把密钥上，而在
- * API 服务的「访问限制 = 外部应用访问」里勾选应用。所以详情页只读展示
+ * API 服务的「允许的第三方应用」里勾选该外部应用。所以详情页只读展示
  * 「该应用当前可调用的服务」，引导去服务侧配置。
  *
  * 明文仅超级管理员可见（默认展开、可隐藏），关闭抽屉即丢弃，不落 localStorage。
@@ -133,7 +129,7 @@ const IntegrationKeyPage: React.FC = () => {
   const [detail, setDetail] = useState<API.IntegrationKeyDetail | null>(null);
   const [revealedSecret, setRevealedSecret] = useState('');
   const [secretVisible, setSecretVisible] = useState(false);
-  const [rotating, setRotating] = useState(false);
+  const [regenerating, setRegenerating] = useState(false);
 
   // 编辑
   const [editOpen, setEditOpen] = useState(false);
@@ -150,7 +146,7 @@ const IntegrationKeyPage: React.FC = () => {
         setEnabled(data?.enabled !== false);
         setItems(data?.items || []);
       } else {
-        message.error(res.message || '加载第三方密钥失败');
+        message.error(res.message || '加载外部应用失败');
       }
     } finally {
       setLoading(false);
@@ -214,7 +210,7 @@ const IntegrationKeyPage: React.FC = () => {
 
   const openCreate = () => {
     createForm.resetFields();
-    createForm.setFieldsValue({ rateLimitPerMin: 600, isDefault: false });
+    createForm.setFieldsValue({ rateLimitPerMin: 600 });
     setCreateOpen(true);
   };
 
@@ -228,8 +224,6 @@ const IntegrationKeyPage: React.FC = () => {
         code: values.code?.trim() || undefined,
         expiresAt: values.expiresAt ? values.expiresAt.toISOString() : null,
         rateLimitPerMin: values.rateLimitPerMin,
-        // 只在勾选时传 true；不勾选则省略，让后端在该应用还没有默认密钥时自动置为默认
-        isDefault: values.isDefault ? true : undefined,
         remark: values.remark?.trim() || undefined,
       });
       if (isApiSuccess(res)) {
@@ -237,7 +231,7 @@ const IntegrationKeyPage: React.FC = () => {
         setCreateOpen(false);
         await load();
         setSecretDialog({
-          title: '请立即保存第三方密钥',
+          title: '请立即保存集成密钥',
           name: data?.name || values.name,
           secret: data?.secret || '',
           hint: '关闭窗口后仍可在详情里查看明文（仅超级管理员），但请勿通过聊天、邮件等渠道明文外发。',
@@ -271,38 +265,38 @@ const IntegrationKeyPage: React.FC = () => {
     }
   };
 
-  const handleRotate = (record: API.IntegrationKeyItem) => {
-    if (!record.id) return;
+  const handleRegenerate = async (record: API.IntegrationKeyItem) => {
     const keyId = record.id;
-    modal.confirm({
-      title: '轮换这把密钥？',
-      icon: <WarningOutlined style={{ color: '#faad14' }} />,
-      content:
-        '将签发一把同配置的新密钥并设为默认，旧密钥保留 7 天宽限期后过期。请把新密钥发给对方，并确认对方已切换。',
-      okText: '轮换',
-      cancelText: '取消',
-      onOk: async () => {
-        setRotating(true);
-        try {
-          const res = await postIntegrationKeyRotate(keyId);
-          if (!isApiSuccess(res)) {
-            message.error(res.message || '轮换失败');
-            return;
-          }
-          const data = getApiData<API.IntegrationKeyRotated>(res);
-          await load();
-          if (record.id) await reloadDetail(record.id);
-          setSecretDialog({
-            title: '新密钥已生成',
-            name: data?.name || record.name || '',
-            secret: data?.secret || '',
-            hint: '旧密钥保留 7 天宽限期，到期后自动失效。',
-          });
-        } finally {
-          setRotating(false);
-        }
-      },
-    });
+    if (!keyId) {
+      message.error('缺少密钥标识，无法重新生成');
+      return;
+    }
+    setRegenerating(true);
+    try {
+      const res = await postIntegrationKeyRegenerate(keyId);
+      if (!isApiSuccess(res)) {
+        message.error(res.message || '重新生成失败');
+        return;
+      }
+      const data = getApiData<API.IntegrationKeyItem & { secret: string }>(res);
+      const secret = data?.secret || '';
+      setRevealedSecret(secret);
+      setSecretVisible(true);
+      setDetail((prev) => (prev?.item
+        ? { ...prev, item: { ...prev.item, ...(data || {}) } }
+        : prev));
+      setSecretDialog({
+        title: '密钥已重新生成',
+        name: data?.name || record.name || '',
+        secret,
+        hint: '旧密钥已立即失效，请把新密钥发给对方并确认切换。',
+      });
+      await load();
+    } catch {
+      message.error('重新生成失败');
+    } finally {
+      setRegenerating(false);
+    }
   };
 
   const openEdit = () => {
@@ -313,7 +307,6 @@ const IntegrationKeyPage: React.FC = () => {
       remark: item.remark || undefined,
       expiresAt: item.expiresAt ? dayjs(item.expiresAt) : null,
       rateLimitPerMin: item.rateLimitPerMin ?? 600,
-      isDefault: Boolean(item.isDefault),
     });
     setEditOpen(true);
   };
@@ -329,7 +322,6 @@ const IntegrationKeyPage: React.FC = () => {
         remark: values.remark?.trim() || null,
         expiresAt: values.expiresAt ? values.expiresAt.toISOString() : null,
         rateLimitPerMin: values.rateLimitPerMin,
-        isDefault: Boolean(values.isDefault),
       });
       if (isApiSuccess(res)) {
         message.success('已保存');
@@ -353,7 +345,7 @@ const IntegrationKeyPage: React.FC = () => {
     try {
       const res = await deleteIntegrationKey(record.id);
       if (isApiSuccess(res)) {
-        message.success('密钥已删除');
+        message.success('集成密钥已删除');
         if (detail?.item?.id === record.id) closeDetail();
         await load();
       } else {
@@ -366,7 +358,7 @@ const IntegrationKeyPage: React.FC = () => {
 
   const columns: ColumnsType<API.IntegrationKeyItem> = [
     {
-      title: '名称',
+      title: '外部应用',
       dataIndex: 'name',
       width: 180,
       render: (value?: string, record?: API.IntegrationKeyItem) => (
@@ -374,7 +366,7 @@ const IntegrationKeyPage: React.FC = () => {
       ),
     },
     {
-      title: '归属应用',
+      title: '归属平台应用',
       dataIndex: 'applicationId',
       width: 180,
       render: (value?: string) => (
@@ -390,12 +382,6 @@ const IntegrationKeyPage: React.FC = () => {
           <Text code>{formatMaskedKey(record)}</Text>
         </Tooltip>
       ),
-    },
-    {
-      title: '默认',
-      dataIndex: 'isDefault',
-      width: 80,
-      render: (value?: boolean) => (value ? <Tag color="gold">默认</Tag> : <Text type="secondary">-</Text>),
     },
     {
       title: '状态',
@@ -434,6 +420,19 @@ const IntegrationKeyPage: React.FC = () => {
           >
             {record.status === 'ACTIVE' ? '禁用' : '启用'}
           </Button>
+          {superAdmin ? (
+            <Popconfirm
+              title="删除后立即失效，确定删除？"
+              okText="删除"
+              okButtonProps={{ danger: true }}
+              cancelText="取消"
+              onConfirm={() => void handleDelete(record)}
+            >
+              <Button size="small" danger loading={busyId === record.id}>
+                删除
+              </Button>
+            </Popconfirm>
+          ) : null}
         </Space>
       ),
     },
@@ -441,12 +440,12 @@ const IntegrationKeyPage: React.FC = () => {
 
   if (!canManage) {
     return (
-      <PageContainer title="第三方密钥">
+      <PageContainer title="外部应用和密钥">
         <Alert
           type="error"
           showIcon
-          message="无权管理第三方密钥"
-          description="只有超级管理员，或启用三员后的系统管理员，可以签发 / 禁用第三方密钥。查看完整明文仅超级管理员可用。"
+          message="无权管理外部应用"
+          description="只有超级管理员，或启用三员后的系统管理员，可以签发 / 禁用集成密钥；删除与查看完整明文仅超级管理员可用。"
         />
       </PageContainer>
     );
@@ -455,13 +454,13 @@ const IntegrationKeyPage: React.FC = () => {
   const detailItem = detail?.item;
 
   return (
-    <PageContainer title="第三方密钥">
+    <PageContainer title="外部应用和密钥">
       <Space orientation="vertical" size={16} style={{ width: '100%' }}>
         <Alert
           type="info"
           showIcon
-          message="第三方密钥用于「外部厂商调用我方 API」与「我方推送外部时自报身份」"
-          description="密钥绑定一个应用，只能调用访问限制为「外部应用访问」且允许该应用的服务。授权配置在 API 服务详情里，不在这把密钥上；同一应用可以有多把密钥用于轮换。"
+          message="外部应用 = 与 EADAF 技术栈无关、只通过 API 交互的第三方系统"
+          description="每个外部应用用一把集成密钥调用我方 API（也用于我方推送外部时自报身份）。区别于「平台应用」——后者是基于 EADAF 开发、在平台应用里登记的应用。外部应用只能调用 API 服务里勾选了「允许的第三方应用」的服务；授权在服务侧配置，不在这把密钥上；同一外部应用可签发多把密钥（如测试 / 生产分开）。"
         />
 
         {!enabled && (
@@ -474,14 +473,14 @@ const IntegrationKeyPage: React.FC = () => {
         )}
 
         <Card
-          title="已签发的密钥"
+          title="已签发的集成密钥"
           extra={(
             <Space>
               <Button icon={<ReloadOutlined />} onClick={() => void load()}>
                 刷新
               </Button>
               <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-                签发密钥
+                签发集成密钥
               </Button>
             </Space>
           )}
@@ -493,15 +492,15 @@ const IntegrationKeyPage: React.FC = () => {
             columns={columns}
             dataSource={items}
             pagination={false}
-            scroll={{ x: 1260 }}
-            locale={{ emptyText: '还没有第三方密钥，点击右上角签发' }}
+            scroll={{ x: 1280 }}
+            locale={{ emptyText: '还没有外部应用，点击右上角签发集成密钥' }}
           />
         </Card>
       </Space>
 
       {/* 签发 */}
       <Modal
-        title="签发第三方密钥"
+        title="签发集成密钥"
         open={createOpen}
         onCancel={() => setCreateOpen(false)}
         onOk={() => void handleCreate()}
@@ -514,9 +513,9 @@ const IntegrationKeyPage: React.FC = () => {
         <Form form={createForm} layout="vertical" initialValues={{ rateLimitPerMin: 600 }}>
           <Form.Item
             name="applicationId"
-            label="归属应用"
-            rules={[{ required: true, message: '请选择归属应用' }]}
-            extra="密钥只能调用「允许该应用」的服务；下拉只显示应用名"
+            label="归属平台应用"
+            rules={[{ required: true, message: '请选择归属平台应用' }]}
+            extra="集成密钥以该平台应用的身份调用 API；下拉只显示平台应用名"
           >
             <Select
               showSearch
@@ -529,7 +528,8 @@ const IntegrationKeyPage: React.FC = () => {
           <Form.Item
             name="name"
             label="名称"
-            rules={[{ required: true, message: '请输入密钥名称' }]}
+            rules={[{ required: true, message: '请输入外部应用名称' }]}
+            extra="请尽量在前3个文字中表达系统的主要功能或特征"
           >
             <Input placeholder="如：生产物流-顺丰" maxLength={100} showCount />
           </Form.Item>
@@ -551,14 +551,6 @@ const IntegrationKeyPage: React.FC = () => {
             </Form.Item>
             <Form.Item name="rateLimitPerMin" label="每分钟上限">
               <InputNumber min={1} max={100000} style={{ width: 160 }} />
-            </Form.Item>
-            <Form.Item
-              name="isDefault"
-              label="设为默认"
-              valuePropName="checked"
-              tooltip="该应用的默认密钥：推送外部与手工测试取这一把"
-            >
-              <Switch />
             </Form.Item>
           </Space>
           <Form.Item name="remark" label="备注（可选）">
@@ -596,7 +588,7 @@ const IntegrationKeyPage: React.FC = () => {
               || '建议通过密码管理器或对方的安全通道传递；超管可随时在详情里再次查看。'}
           />
           <div>
-            <Text strong>{secretDialog?.name || '第三方密钥'}</Text>
+            <Text strong>{secretDialog?.name || '外部应用'}</Text>
           </div>
           <Input.TextArea
             readOnly
@@ -622,17 +614,18 @@ const IntegrationKeyPage: React.FC = () => {
         width={720}
         extra={detailItem ? (
           <Space>
-            <Button loading={rotating} onClick={() => handleRotate(detailItem)}>轮换</Button>
             <Button onClick={openEdit}>编辑</Button>
-            <Popconfirm
-              title="删除后立即失效，确定删除？"
-              okText="删除"
-              okButtonProps={{ danger: true }}
-              cancelText="取消"
-              onConfirm={() => void handleDelete(detailItem)}
-            >
-              <Button danger>删除</Button>
-            </Popconfirm>
+            {superAdmin ? (
+              <Popconfirm
+                title="删除后立即失效，确定删除？"
+                okText="删除"
+                okButtonProps={{ danger: true }}
+                cancelText="取消"
+                onConfirm={() => void handleDelete(detailItem)}
+              >
+                <Button danger loading={busyId === detailItem.id}>删除</Button>
+              </Popconfirm>
+            ) : null}
           </Space>
         ) : null}
       >
@@ -652,7 +645,6 @@ const IntegrationKeyPage: React.FC = () => {
                   {detailItem.status === 'ACTIVE'
                     ? <Tag color="success">启用</Tag>
                     : <Tag>已禁用</Tag>}
-                  {detailItem.isDefault ? <Tag color="gold">默认密钥</Tag> : null}
                 </Descriptions.Item>
                 <Descriptions.Item label="每分钟上限">{detailItem.rateLimitPerMin ?? '-'}</Descriptions.Item>
                 <Descriptions.Item label="过期时间">
@@ -672,6 +664,19 @@ const IntegrationKeyPage: React.FC = () => {
               title="密钥"
               extra={(
                 <Space>
+                  {superAdmin ? (
+                    <Popconfirm
+                      title="重新生成后旧密钥立即失效，确定？"
+                      okText="重新生成"
+                      okButtonProps={{ danger: true }}
+                      cancelText="取消"
+                      onConfirm={() => void handleRegenerate(detailItem)}
+                    >
+                      <Button size="small" loading={regenerating} icon={<ReloadOutlined />}>
+                        重新生成
+                      </Button>
+                    </Popconfirm>
+                  ) : null}
                   {superAdmin && revealedSecret ? (
                     <Button
                       size="small"
@@ -745,7 +750,7 @@ const IntegrationKeyPage: React.FC = () => {
                   type="info"
                   showIcon
                   message="该应用还没有被任何服务放开"
-                  description="请先到「API 服务 → 编辑 → API 访问限制」把访问策略改为「外部应用访问」并勾选该应用，这把密钥才有接口可调。"
+                  description="请先到「API 服务 → 编辑 → 访问限制」在「允许的第三方应用」里勾选这个外部应用，这把集成密钥才有接口可调。"
                 />
               )}
             </Card>
@@ -756,7 +761,7 @@ const IntegrationKeyPage: React.FC = () => {
 
       {/* 编辑 */}
       <Modal
-        title="编辑第三方密钥"
+        title="编辑外部应用"
         open={editOpen}
         onCancel={() => setEditOpen(false)}
         onOk={() => void handleEdit()}
@@ -767,7 +772,12 @@ const IntegrationKeyPage: React.FC = () => {
         destroyOnHidden
       >
         <Form form={editForm} layout="vertical">
-          <Form.Item name="name" label="名称" rules={[{ required: true, message: '请输入密钥名称' }]}>
+          <Form.Item
+            name="name"
+            label="名称"
+            rules={[{ required: true, message: '请输入外部应用名称' }]}
+            extra="请尽量在前3个文字中表达系统的主要功能或特征"
+          >
             <Input maxLength={100} showCount />
           </Form.Item>
           <Space size={16} style={{ display: 'flex' }} align="start">
@@ -776,9 +786,6 @@ const IntegrationKeyPage: React.FC = () => {
             </Form.Item>
             <Form.Item name="rateLimitPerMin" label="每分钟上限">
               <InputNumber min={1} max={100000} style={{ width: 160 }} />
-            </Form.Item>
-            <Form.Item name="isDefault" label="设为默认" valuePropName="checked">
-              <Switch />
             </Form.Item>
           </Space>
           <Form.Item name="remark" label="备注">

@@ -60,13 +60,13 @@ export async function postIntegrationKeyStatus(id: string, status: API.Integrati
   }>(`${BASE}/${id}/status`, { method: 'POST', data: { status } });
 }
 
-/** 轮换：新密钥设默认，旧密钥保留 7 天宽限期 */
-export async function postIntegrationKeyRotate(id: string) {
+/** 重新生成同一把密钥的明文（key_id 与授权不变，旧明文立即失效；仅超级管理员） */
+export async function postIntegrationKeyRegenerate(id: string) {
   return request<{
     code: number;
     message: string;
-    data: API.IntegrationKeyRotated;
-  }>(`${BASE}/${id}/rotate`, { method: 'POST' });
+    data: API.IntegrationKeyItem & { secret: string };
+  }>(`${BASE}/${id}/regenerate`, { method: 'POST' });
 }
 
 /** 删除（立即失效） */

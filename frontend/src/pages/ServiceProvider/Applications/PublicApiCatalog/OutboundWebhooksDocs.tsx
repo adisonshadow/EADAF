@@ -1,13 +1,18 @@
 import { ApiOutlined, PartitionOutlined } from '@ant-design/icons';
 import { Alert, Collapse, Spin, Tag, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   getApplicationsPublicApiCatalog,
   type ApplicationApiCatalogTreeNode,
   type OutboundWebhookCatalogItem,
 } from '@/services/EADAF/api/applicationsPublic';
 import { getApiData, getApiErrorMessage, isApiSuccess } from '@/utils/apiResponse';
+import {
+  ExternalAppTags,
+  buildExternalAppColorMap,
+  type ExternalAppTagItem,
+} from './ExternalAppTags';
 import './index.css';
 
 const { Text, Paragraph } = Typography;
@@ -28,12 +33,18 @@ function collectApiCodes(nodes: ApplicationApiCatalogTreeNode[]): string[] {
   return codes;
 }
 
-function toTreeNodes(items: ApplicationApiCatalogTreeNode[]): DataNode[] {
+function toTreeNodes(
+  items: ApplicationApiCatalogTreeNode[],
+  externalApps?: Map<string, ExternalAppTagItem[]>,
+  colorOf?: (appId: string) => string,
+): DataNode[] {
   return items.map((item) => ({
     key: item.code,
     title: item.isApiNode ? (
       <span>
         <ApiOutlined style={{ marginRight: 6, color: '#1677ff' }} />
+        {/* 与业务 API 同款：绑定的外部应用标签（最多 3 个字，不同应用不同颜色） */}
+        <ExternalAppTags apps={externalApps?.get(item.code)} colorOf={colorOf || (() => 'green')} />
         {item.name}
       </span>
     ) : (
@@ -49,7 +60,9 @@ function toTreeNodes(items: ApplicationApiCatalogTreeNode[]): DataNode[] {
     ),
     selectable: !!item.isApiNode,
     isLeaf: !!item.isApiNode,
-    children: item.children?.length ? toTreeNodes(item.children) : undefined,
+    children: item.children?.length
+      ? toTreeNodes(item.children, externalApps, colorOf)
+      : undefined,
   }));
 }
 
@@ -168,7 +181,11 @@ function OutboundWebhookDetail({ item }: { item: OutboundWebhookCatalogItem }) {
  * 嵌进应用 API 文档页的「推送外部」分类（URL `/api-docs/outbound-webhooks`），
  * 分类切换条与页头由父页面提供，这里只渲染左侧树 + 右侧明细。
  */
-export const OutboundWebhooksDocsContent: React.FC<{ code: string }> = ({ code }) => {
+export const OutboundWebhooksDocsContent: React.FC<{
+  code: string;
+  /** 与业务 API 共用同一套外部应用配色（父页面按整个目录分配） */
+  externalAppColorOf?: (appId: string) => string;
+}> = ({ code, externalAppColorOf }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [webhooks, setWebhooks] = useState<OutboundWebhookCatalogItem[]>([]);
@@ -207,7 +224,33 @@ export const OutboundWebhooksDocsContent: React.FC<{ code: string }> = ({ code }
     };
   }, [code]);
 
-  const treeNodes = useMemo(() => toTreeNodes(tree), [tree]);
+  // 每条推送绑定的外部应用（集成密钥）→ 树节点标签
+  const externalAppsByCode = useMemo(() => {
+    const map = new Map<string, ExternalAppTagItem[]>();
+    webhooks.forEach((webhook) => {
+      const apps = (webhook.boundExternalApplications || [])
+        .map((app) => ({ id: String(app.id), name: String(app.name || '').trim() }))
+        .filter((app) => app.name);
+      if (apps.length) map.set(webhook.code, apps);
+    });
+    return map;
+  }, [webhooks]);
+
+  // 单独渲染时（没有父页面配色）本地兜底，保证同一外部应用颜色稳定
+  const localColorMap = useMemo(() => {
+    const ordered: ExternalAppTagItem[] = [];
+    externalAppsByCode.forEach((apps) => ordered.push(...apps));
+    return buildExternalAppColorMap(ordered);
+  }, [externalAppsByCode]);
+  const colorOf = useCallback(
+    (appId: string) => (externalAppColorOf ? externalAppColorOf(appId) : (localColorMap.get(appId) || 'green')),
+    [externalAppColorOf, localColorMap],
+  );
+
+  const treeNodes = useMemo(
+    () => toTreeNodes(tree, externalAppsByCode, colorOf),
+    [tree, externalAppsByCode, colorOf],
+  );
   const selected = useMemo(
     () => webhooks.find((w) => w.code === selectedCode),
     [webhooks, selectedCode],

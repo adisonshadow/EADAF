@@ -23,7 +23,7 @@ test('请求头名称：缺省 X-API-Key，非法名称直接拒绝', () => {
   assert.throws(() => normalizeKeyHeaderName('h'.repeat(65)), (error) => error.status === 400);
 });
 
-test('绑定应用去重、去空、保序', () => {
+test('绑定外部应用（集成密钥）去重、去空、保序', () => {
   assert.deepEqual(
     normalizeBoundApplicationIds(['a1', 'a1', '', null, 'a2']),
     ['a1', 'a2'],

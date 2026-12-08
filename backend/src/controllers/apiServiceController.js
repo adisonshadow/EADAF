@@ -1,6 +1,7 @@
 const apiServiceService = require('../services/apiService/apiServiceService');
 const apiServiceExecutionService = require('../services/apiService/apiServiceExecutionService');
 const apiServiceTestProfileService = require('../services/apiService/apiServiceTestProfileService');
+const { listAccessRuleOptions } = require('../services/apiService/apiServicePermissionService');
 const logger = require('../utils/logger');
 const { formatApiError } = require('../utils/formatApiError');
 
@@ -38,8 +39,20 @@ class ApiServiceController {
     }
   }
 
-  static async tree(ctx) {
+  /**
+   * 访问规则可选项：允许的 EADAF 平台应用 + 允许的第三方应用（集成密钥）。
+   * 平台应用带 api_data_scope，前端据此把「当前域对应的应用」默认勾选。
+   */
+  static async accessRuleOptions(ctx) {
     try {
+      const data = await listAccessRuleOptions();
+      ctx.body = { code: 200, message: '获取访问规则选项成功', data };
+    } catch (error) {
+      sendError(ctx, error, { fallbackStatus: 500 });
+    }
+  }
+
+  static async tree(ctx) {    try {
       const data = await apiServiceService.getServiceTree({ codePrefix: ctx.query.codePrefix });
       ctx.body = { code: 200, message: '获取 API 服务域树成功', data };
     } catch (error) {

@@ -248,7 +248,7 @@ const integrationKeyRevealAdmin = requireIntegrationKeyAdmin({ reveal: true });
  *     summary: 签发第三方集成密钥 [需要超级管理员]
  *     description: |
  *       为某个应用签发一把可直接作为 Bearer 使用的集成密钥。
- *       密钥只能调用访问限制为「外部应用访问」且允许该应用的服务。
+ *       密钥只能调用「允许的第三方应用」包含这把密钥的 API 服务。
  *       明文在本次响应中返回，之后仍可由超管随时查看。
  *     security: [{ bearerAuth: [] }]
  *     requestBody:
@@ -335,7 +335,8 @@ router.put(
 );
 router.delete(
   '/integration-keys/:id',
-  integrationKeyAdmin,
+  // 删除不可恢复，且会连带清理 API 授权：只允许超级管理员
+  integrationKeyRevealAdmin,
   operationAudit({
     domain: 'system',
     operationType: 'DELETE',
@@ -416,6 +417,34 @@ router.post(
 
 /**
  * @swagger
+ * /api/v1/system/integration-keys/{id}/regenerate:
+ *   post:
+ *     tags: [System]
+ *     summary: 重新生成集成密钥明文 [需要超级管理员]
+ *     description: key_id 与授权不变，仅替换密钥明文；旧明文立即失效，新明文只在本次响应返回。
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string, format: uuid }
+ *     responses:
+ *       200: { description: 返回新明文 data.secret 与更新后的记录 }
+ */
+router.post(
+  '/integration-keys/:id/regenerate',
+  integrationKeyRevealAdmin,
+  operationAudit({
+    domain: 'system',
+    operationType: 'UPDATE',
+    resourceType: 'integration_key',
+    resourceId: (ctx) => ctx.params.id,
+  }),
+  SystemController.regenerateIntegrationKeySecret,
+);
+
+/**
+ * @swagger
  * /api/v1/system/integration-keys/{id}/rotate:
  *   post:
  *     tags: [System]
@@ -437,7 +466,7 @@ router.post(
     domain: 'system',
     operationType: 'CREATE',
     resourceType: 'integration_key',
-    resourceId: (ctx) => ctx.body?.data?.id,
+    resourceId: (ctx) => ctx.params.id,
   }),
   SystemController.rotateIntegrationKey,
 );

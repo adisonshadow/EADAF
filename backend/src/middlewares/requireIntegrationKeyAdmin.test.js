@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { createGuard } = require('./requireIntegrationKeyAdmin');
 
 /**
- * 回归：第三方密钥管理接口必须「先认证、再鉴权」。
+ * 回归：外部应用（集成密钥）管理接口必须「先认证、再鉴权」。
  *
  * 历史 bug：直接挂 requireDutyOrSuperAdmin 而没有 auth，它读不到 ctx.state.user，
  * 直接回 401「未认证」——前端把 401 当会话失效，一进页面就被踢下线。
@@ -64,7 +64,7 @@ test('应用令牌被拒 403，且不进入鉴权', async () => {
   await createGuard(authFn, async () => { guardCalled = true; })(ctx, () => {});
 
   assert.equal(ctx.status, 403);
-  assert.match(ctx.body.message, /无权管理第三方密钥/);
+  assert.match(ctx.body.message, /无权管理外部应用/);
   assert.equal(guardCalled, false);
 });
 

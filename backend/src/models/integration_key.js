@@ -6,7 +6,7 @@ const SCHEMA = require('./schemaName');
  * 第三方集成密钥（Integration Key）。
  *
  * 面向外部厂商/第三方系统的长效凭据：绑定一个应用（application_id 为授权枢轴），
- * 只能调「外部应用访问」模式的 API 服务与允许列表内的采集管道。
+ * 只能调「允许的第三方应用」包含该密钥的 API 服务与来源白名单内的采集管道。
  *
  * 双份存储：
  * - key_hash：SHA-256，鉴权高频路径使用，鉴权时不解密；

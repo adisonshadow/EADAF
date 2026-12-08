@@ -110,7 +110,7 @@ export const EADAF_MENU: MenuNode[] = [
   },
   {
     key: 'app',
-    label: '应用接入',
+    label: '平台应用',
     icon: 'PartitionOutlined',
     menuCode: 'service_provider:manage',
     path: '/service_provider',
@@ -208,7 +208,7 @@ export const EADAF_MENU: MenuNode[] = [
       },
       {
         key: 'ops.integrationKey',
-        label: '第三方密钥',
+        label: '外部应用和密钥',
         path: '/system/integration-key',
         duty: ['system_admin', 'security_admin'],
       },

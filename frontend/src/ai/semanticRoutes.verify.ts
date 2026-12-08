@@ -216,7 +216,7 @@ const menu = buildMenuData();
 assert.deepEqual(menu.map((m) => m.key), ['home', 'data', 'api', 'app', 'files', 'ai', 'iam', 'ops']);
 assert.deepEqual(
   menu.map((m) => m.name),
-  ['工作台', '数据开发', 'API 与集成', '应用接入', '文件存储', 'AI 能力', '身份与权限', '系统运维'],
+  ['工作台', '数据开发', 'API 与集成', '平台应用', '文件存储', 'AI 能力', '身份与权限', '系统运维'],
 );
 assert.equal(menu.find((m) => m.key === 'home')?.path, '/dashboard');
 assert.equal(menu.find((m) => m.key === 'app')?.path, '/service_provider');
@@ -264,11 +264,13 @@ assert.deepEqual(childPaths('ops'), [
   '/system/settings',
   '/system/developer-secret',
   '/system/integration-key',
+  '/app_deployment/platform-data',
+  '/app_deployment/app-data',
+  '/app_deployment/publish-platform',
+  '/app_deployment/publish-app',
   '/system/backup',
   '/system/operation-logs',
   '/system/health',
-  '/app_deployment/platform-data',
-  '/app_deployment/app-data',
 ]);
 
 // metadata 开启 → 数据标准 / 元数据追加到末尾
@@ -286,10 +288,12 @@ assert.deepEqual(
   ],
 );
 
-// devMode 开启 → 打包两项出现；默认（未传）隐藏
+// 打包两项：devMode 开关目前注释掉，默认也出现（顺序固定在导出/导入之后）
 const withDev = buildMenuData({ devMode: true } as Parameters<typeof buildMenuData>[0]);
 assert.deepEqual(
-  (withDev.find((m) => m.key === 'ops')?.children ?? []).map((c) => c.path).slice(-2),
+  (withDev.find((m) => m.key === 'ops')?.children ?? [])
+    .filter((c) => String(c.path).startsWith('/app_deployment/publish-'))
+    .map((c) => c.path),
   ['/app_deployment/publish-platform', '/app_deployment/publish-app'],
 );
 

@@ -17,6 +17,11 @@ import OperationParameterPanel, { isQueryOnlyMethod } from '@/components/Operati
 import { ResponseExampleViewer } from '@/components/ResponseDocumentPanel/ResponseSchemaViewer';
 import { OutboundWebhooksDocsContent } from './OutboundWebhooksDocs';
 import {
+  ExternalAppTags,
+  buildExternalAppColorMap,
+  type ExternalAppTagItem,
+} from './ExternalAppTags';
+import {
   buildApiDocsTabPath,
   buildApplicationApiDocsPath,
   buildExceptionResponsesDocsPath,
@@ -101,19 +106,19 @@ function collectApiCodes(nodes: ApplicationApiCatalogTreeNode[]): string[] {
   return codes;
 }
 
-function toTreeNodes(items: ApplicationApiCatalogTreeNode[], externalCodes?: Set<string>): DataNode[] {
+function toTreeNodes(
+  items: ApplicationApiCatalogTreeNode[],
+  externalApps?: Map<string, ExternalAppTagItem[]>,
+  colorOf?: (appId: string) => string,
+): DataNode[] {
   return items.map((item) => ({
     key: item.code,
     title: item.isApiNode ? (
       <span>
         <ApiOutlined style={{ marginRight: 6, color: '#1677ff' }} />
+        {/* 绑定了其他外部应用的 API：名称前展示应用标签（最多 3 个字，颜色区分应用） */}
+        <ExternalAppTags apps={externalApps?.get(item.code)} colorOf={colorOf || (() => 'green')} />
         {item.name}
-        {/* 入站接口若已开放外部应用访问，在业务 API 里打「对外」标识（不另开分类） */}
-        {externalCodes?.has(item.code) ? (
-          <Tag color="gold" style={{ marginLeft: 6 }}>
-            对外
-          </Tag>
-        ) : null}
       </span>
     ) : (
       <span>
@@ -128,7 +133,9 @@ function toTreeNodes(items: ApplicationApiCatalogTreeNode[], externalCodes?: Set
     ),
     selectable: !!item.isApiNode,
     isLeaf: !!item.isApiNode,
-    children: item.children?.length ? toTreeNodes(item.children, externalCodes) : undefined,
+    children: item.children?.length
+      ? toTreeNodes(item.children, externalApps, colorOf)
+      : undefined,
   }));
 }
 
@@ -497,11 +504,27 @@ function OperationBlock({
 function ServiceDetail({
   service,
   applicationKey,
+  selfApplicationId,
+  externalAppColorOf,
 }: {
   service: ApplicationApiCatalogService;
   applicationKey: string;
+  /** 当前文档所属应用：自己不算「外部应用」，不展示标签 */
+  selfApplicationId?: string;
+  externalAppColorOf?: (appId: string) => string;
 }) {
   const navigate = useNavigate();
+  // 第三方应用（集成密钥）：它们本身就是外部系统，即使归属平台应用是自己也照常展示
+  const externalApps = (service.externalApplications || [])
+    .filter((app) => Boolean(app.id))
+    .map((app) => ({ id: String(app.id), name: String(app.name || '').trim() }))
+    .filter((app) => app.name);
+  const externalAppNames = externalApps.map((app) => app.name);
+  // 允许的 EADAF 平台应用：详情里一并列出（自己不算）
+  const platformAppNames = (service.platformApplications || [])
+    .filter((app) => app.id && app.id !== selfApplicationId)
+    .map((app) => String(app.name || '').trim())
+    .filter(Boolean);
   return (
     <div className="application-api-catalog__detail">
       <h1 className="application-api-catalog__service-title">{service.name || service.code}</h1>
@@ -519,9 +542,17 @@ function ServiceDetail({
           ) : null}
           {service.version != null ? <Tag style={{ marginLeft: 8 }}>v{service.version}</Tag> : null}
           {service.externalAccess ? (
-            <Tag color="gold" style={{ marginLeft: 8 }}>
-              对外
-            </Tag>
+            externalApps.length ? (
+              externalApps.map((app) => (
+                <Tag key={app.id} color={externalAppColorOf?.(app.id) || 'green'} style={{ marginLeft: 8 }}>
+                  {app.name}
+                </Tag>
+              ))
+            ) : (
+              <Tag color="gold" style={{ marginLeft: 8 }}>
+                对外
+              </Tag>
+            )
           ) : null}
           {normalizeTransportProtocols(service.transportProtocols).map((p) => (
             <Tag key={p} style={{ marginLeft: 4 }}>
@@ -530,9 +561,18 @@ function ServiceDetail({
           ))}
         </div>
         {service.externalAccess ? (
-          <Text type="secondary" style={{ display: 'block', marginTop: 8 }}>
-            已开放外部应用访问（{(service.externalApplicationIds || []).length} 个应用，可用第三方集成密钥调用）
-          </Text>
+          <div style={{ marginTop: 8 }}>
+            {platformAppNames.length ? (
+              <Text type="secondary" style={{ display: 'block' }}>
+                允许的 EADAF 平台应用：{platformAppNames.join('、')}
+              </Text>
+            ) : null}
+            {externalAppNames.length ? (
+              <Text type="secondary" style={{ display: 'block' }}>
+                允许的第三方应用：{externalAppNames.join('、')}（需携带集成密钥调用）
+              </Text>
+            ) : null}
+          </div>
         ) : null}
         {service.description ? <Paragraph style={{ marginTop: 8 }}>{service.description}</Paragraph> : null}
         {service.status === 'draft' ? (
@@ -725,13 +765,41 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
     return () => window.removeEventListener('popstate', onPopState);
   }, [catalog, code, syncSelectionFromUrl]);
 
-  const externalServiceCodes = useMemo(
-    () => new Set((catalog?.services || []).filter((item) => item.externalAccess).map((item) => item.code)),
-    [catalog?.services],
+  // 文档所属应用自身不算「外部应用」：绑定到自己（归属平台应用=自己）不展示标签
+  const selfApplicationId = catalog?.application?.application_id;
+
+  const externalAppsByCode = useMemo(() => {
+    const map = new Map<string, ExternalAppTagItem[]>();
+    (catalog?.services || []).forEach((item) => {
+      const apps = (item.externalApplications || [])
+        .filter((app) => Boolean(app.id))
+        .map((app) => ({ id: String(app.id), name: String(app.name || '').trim() }))
+        .filter((app) => app.name);
+      if (apps.length) map.set(item.code, apps);
+    });
+    return map;
+  }, [catalog?.services, selfApplicationId]);
+
+  // 不同外部应用用不同颜色：业务 API 与推送外部的绑定应用一起分配，保证两个分类颜色一致
+  const externalAppColorMap = useMemo(() => {
+    const ordered: ExternalAppTagItem[] = [];
+    externalAppsByCode.forEach((apps) => ordered.push(...apps));
+    (catalog?.outboundWebhooks || []).forEach((webhook) => {
+      (webhook.boundExternalApplications || []).forEach((app) => {
+        ordered.push({ id: String(app.id), name: String(app.name || '') });
+      });
+    });
+    return buildExternalAppColorMap(ordered);
+  }, [externalAppsByCode, catalog?.outboundWebhooks]);
+
+  const externalAppColorOf = useCallback(
+    (appId: string) => externalAppColorMap.get(appId) || 'green',
+    [externalAppColorMap],
   );
+
   const treeNodes = useMemo(
-    () => (catalog?.tree ? toTreeNodes(catalog.tree, externalServiceCodes) : []),
-    [catalog?.tree, externalServiceCodes],
+    () => (catalog?.tree ? toTreeNodes(catalog.tree, externalAppsByCode, externalAppColorOf) : []),
+    [catalog?.tree, externalAppsByCode, externalAppColorOf],
   );
   const builtinTreeNodes = useMemo(
     () => (catalog?.builtinApiTree ? toBuiltinTreeNodes(catalog.builtinApiTree) : []),
@@ -911,7 +979,7 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
           <div style={{ padding: '0 16px 8px', color: 'rgba(0, 0, 0, 0.45)', fontSize: 13, flexShrink: 0 }}>
             EADAF 在业务 API 成功后主动调用的外部接口契约（出站，不进入 apis.json）
           </div>
-          <OutboundWebhooksDocsContent code={code!} />
+          <OutboundWebhooksDocsContent code={code!} externalAppColorOf={externalAppColorOf} />
         </>
       ) : (
       <div className="application-api-catalog__body">
@@ -970,7 +1038,12 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
         <main className="application-api-catalog__content">
           {tab === 'business' ? (
             selectedService ? (
-              <ServiceDetail service={selectedService} applicationKey={code!} />
+              <ServiceDetail
+                service={selectedService}
+                applicationKey={code!}
+                selfApplicationId={selfApplicationId}
+                externalAppColorOf={externalAppColorOf}
+              />
             ) : (
               <div className="application-api-catalog__detail application-api-catalog__empty">
                 请从左侧选择一个 API 服务查看明细

@@ -708,7 +708,16 @@ async function buildExportContext(app, options) {
       physicalTables,
     },
     apiServicesSection: {
-      items: apiServices.map((r) => pickModelFields(models.BizdataApiService, r)),
+      // 对外授权以 permissions 节为准；security_config.accessRestriction 里可能残留
+      // 集成密钥 id（跨实例不存在），导出时剥掉，避免导入后出现悬空授权
+      items: apiServices.map((r) => {
+        const picked = pickModelFields(models.BizdataApiService, r);
+        if (picked.security_config && typeof picked.security_config === 'object') {
+          const { accessRestriction: _omit, ...rest } = picked.security_config;
+          picked.security_config = rest;
+        }
+        return picked;
+      }),
       operations: apiServiceOperations.map((r) => pickModelFields(models.BizdataApiServiceOperation, r)),
       permissions: apiServicePermissions.map((r) => pickModelFields(models.BizdataApiServicePermission, r)),
     },

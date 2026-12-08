@@ -314,8 +314,25 @@ class SystemController {
     }
   }
 
-  static async rotateIntegrationKey(ctx) {
+  /**
+   * 重新生成同一把密钥的明文（key_id 不变，旧明文立即失效）。
+   * 返回一次明文，仅超级管理员可调（路由用 reveal 守卫）。
+   */
+  static async regenerateIntegrationKeySecret(ctx) {
     try {
+      const data = await integrationKeyService.regenerateSecret(ctx.params.id);
+      ctx.set('Cache-Control', 'no-store');
+      ctx.body = {
+        code: 200,
+        message: '集成密钥已重新生成：旧密钥立即失效，请把新密钥发给对方',
+        data: { ...data.item, secret: data.secret },
+      };
+    } catch (error) {
+      sendError(ctx, error, 400);
+    }
+  }
+
+  static async rotateIntegrationKey(ctx) {    try {
       const data = await integrationKeyService.rotateKey(ctx.params.id, {
         createdBy: ctx.state.user?.user_id || null,
         createdByName: ctx.state.user?.name || ctx.state.user?.username || null,

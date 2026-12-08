@@ -94,6 +94,15 @@ const OutboundWebhook = sequelize.define('OutboundWebhook', {
     allowNull: false,
     defaultValue: [],
   },
+  /**
+   * 出站携带的「外部应用」集成密钥（third-party app key id）。
+   * 旧字段 bound_application_ids（平台应用）仅保留兼容，运行时不再使用。
+   */
+  bound_integration_key_ids: {
+    type: DataTypes.JSONB,
+    allowNull: false,
+    defaultValue: [],
+  },
   /** 集密钥放置的请求头名（key_auth_mode=header 时生效），默认 X-API-Key */
   key_header_name: {
     type: DataTypes.STRING(64),

@@ -34,6 +34,7 @@ const EXPORT_CONTENT_ITEMS = [
   '数据标准目录(bizdata.data_standards)',
   '系统功能开关(system_features)',
   'EADAF 权限目录(权限码,不含用户 / 部门 / 角色授权)',
+  '外部应用与集成密钥(保留 key_id,密钥重新加密;归属平台应用按 code 映射)',
 ];
 
 const SECTION_LABELS: Record<string, string> = {
@@ -42,6 +43,7 @@ const SECTION_LABELS: Record<string, string> = {
   dataStandards: '数据标准',
   systemFeatures: '系统开关',
   eadafPermissions: 'EADAF 权限目录',
+  integrationKeys: '外部应用与密钥',
   storageBuckets: '存储桶',
   storageObjects: '存储文件',
   aborted: '导入中止',

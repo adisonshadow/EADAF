@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const { Op } = require('sequelize');
 const sequelize = require('../../config/database');
-const { IntegrationKey, Application } = require('../../models');
+const { IntegrationKey, Application, BizdataApiServicePermission } = require('../../models');
 const { encryptApiKey, decryptApiKey } = require('../../utils/encryption');
 
 /**
@@ -301,14 +301,38 @@ async function setStatus(id, status) {
 async function deleteKey(id) {
   const row = await getKeyRow(id);
   const applicationId = String(row.application_id);
+  // 清掉引用这把密钥的 API 授权，避免留下指向已删除第三方应用的悬空 grant
+  await BizdataApiServicePermission.destroy({
+    where: { grant_type: 'integration_key', grant_id: String(row.key_id) },
+  });
   await row.destroy();
   resolveCache.delete(applicationId);
   return { id, applicationId };
 }
 
 /**
+ * 重新生成同一把密钥的明文：key_id / 归属应用 / 状态 / 过期时间 / 额度 / 授权都不变，
+ * 只换哈希与密文，旧明文立即失效。
+ * @returns {{secret: string, item: object}}
+ */
+async function regenerateSecret(id) {
+  await assertFeatureEnabled();
+  const row = await getKeyRow(id);
+  const token = generateSecret();
+  await row.update({
+    key_hash: hashSecret(token),
+    key_enc: encryptApiKey(token),
+    key_prefix: secretPrefixOf(token),
+    key_suffix: secretSuffixOf(token),
+  });
+  resolveCache.delete(String(row.application_id));
+  return { secret: token, item: formatKey(row) };
+}
+
+/**
  * 轮换：新建一把同配置密钥，旧密钥保留 7 天宽限期后过期。
  * 不做「原地换哈希」，避免调用方在无感切换期内被打断。
+ * 新密钥继承旧密钥的 API 授权（授权挂在 key_id 上，不继承就会在轮换后失去访问权）。
  */
 async function rotateKey(id, { createdBy, createdByName } = {}) {
   await assertFeatureEnabled();
@@ -325,6 +349,10 @@ async function rotateKey(id, { createdBy, createdByName } = {}) {
     createdBy,
     createdByName,
   });
+  await BizdataApiServicePermission.update(
+    { grant_id: String(created.key_id) },
+    { where: { grant_type: 'integration_key', grant_id: String(row.key_id) } },
+  );
   const graceUntil = new Date(Date.now() + ROTATE_GRACE_MS);
   // 已过宽限期的不再延长
   const currentExpiry = row.expires_at ? new Date(row.expires_at).getTime() : null;
@@ -380,6 +408,30 @@ async function authenticateIntegrationKey(token, { ip } = {}) {
 
   touchLastUsed(row, ip);
   return { ok: true, key: buildKeyPrincipal(row) };
+}
+
+/**
+ * 按密钥 id 直接取密钥明文（出站推送绑定外部应用用）。
+ * 只返回 ACTIVE 且未过期的密钥；不存在/失效返回 null。
+ * @returns {Promise<{secret: string, key: object}|null>}
+ */
+async function resolveKeyById(keyId) {
+  const id = String(keyId || '').trim();
+  if (!id) return null;
+  const now = new Date();
+  const row = await IntegrationKey.findOne({
+    where: {
+      key_id: id,
+      status: 'ACTIVE',
+      [Op.or]: [{ expires_at: null }, { expires_at: { [Op.gt]: now } }],
+    },
+  });
+  if (!row) return null;
+  try {
+    return { secret: decryptApiKey(row.key_enc), key: formatKey(row) };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -474,8 +526,10 @@ module.exports = {
   setStatus,
   deleteKey,
   rotateKey,
+  regenerateSecret,
   revealSecret,
   authenticateIntegrationKey,
+  resolveKeyById,
   resolveKeyForApplication,
   clearResolveCache,
   listAllowedServices,
