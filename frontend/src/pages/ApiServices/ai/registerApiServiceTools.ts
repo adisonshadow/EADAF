@@ -42,6 +42,7 @@ import {
   resolveEntityForRequestInterface,
   shouldAutoSuggestRequestExample,
 } from './buildRequestParameterInterface';
+import { planRefreshRequestInterface } from './requestInterfaceLogic';
 import { ensureResponseOverridesForOperation } from '../utils/responseOverrides';
 import { assertEntitiesModelValidated } from '@/pages/BusinessData/utils/entityValidation';
 
@@ -75,6 +76,31 @@ const TOOL_NAMES = [
   'apiservice_update_exception_response',
   'apiservice_delete_exception_response',
 ] as const;
+
+/**
+ * `refreshRequestParameterInterface: true` 的实现：
+ * 读取服务主 operation + 实体最新字段，按与「创建时自动生成」相同的模板重建请求结构。
+ * 仅 sql 模式生效（typescript 自定义接口不覆盖）；无法刷新时返回原因，由调用方回传模型。
+ */
+async function buildRefreshRequestInterfacePatch(
+  service: API.ApiService | undefined,
+): Promise<{ requestParameterInterface: string; operation: string } | { skipReason: string }> {
+  if (!service) return { skipReason: '服务不存在' };
+  const operation = String(service.enabledOperations?.[0] || '').trim();
+  if (!operation) return { skipReason: '服务没有主 operation，无法按实体生成参数结构' };
+  if (String(service.scriptMode || 'sql').trim() !== 'sql') {
+    return { skipReason: 'typescript 模式使用自定义请求接口，不自动覆盖' };
+  }
+  const entity = await resolveEntityForRequestInterface({
+    entityId: service.entity?.id,
+    entityCodes: service.entityCode ? [service.entityCode] : undefined,
+  });
+  return planRefreshRequestInterface({
+    scriptMode: service.scriptMode,
+    operation,
+    fields: entity?.fields || [],
+  });
+}
 
 export function registerApiServiceTools() {
   registerFunctionCall({
@@ -709,7 +735,7 @@ export function registerApiServiceTools() {
   registerFunctionCall({
     name: 'apiservice_update_service',
     description:
-      '更新 API 服务。定位优先 serviceId，或 code，或 scopeCode+serviceSlug（勿用实体 code）。补请求结构须传非空 requestParameterInterface',
+      '更新 API 服务。定位优先 serviceId，或 code，或 scopeCode+serviceSlug（勿用实体 code）。补请求结构须传非空 requestParameterInterface；实体字段改名/新增后可用 refreshRequestParameterInterface=true 按当前实体重新生成请求结构（免手写 interface，保存后转 draft，需再发布）',
     parameters: {
       type: 'object',
       properties: {
@@ -727,6 +753,11 @@ export function registerApiServiceTools() {
         requestParameterInterface: {
           type: 'string',
           description: '设计期 TS interface；编辑页「请求参数结构」来源，须非空才算补全',
+        },
+        refreshRequestParameterInterface: {
+          type: 'boolean',
+          description:
+            '按当前实体字段重新生成请求参数结构（实体字段改名/新增后刷新文档用，免手写 interface）。仅 sql 模式且有实体的服务生效；typescript 自定义接口不覆盖；与显式 requestParameterInterface 同传时以显式值为准。保存后服务会转 draft，需再 apiservice_publish_service 发布',
         },
         accessRestriction: {
           type: 'object',
@@ -787,8 +818,18 @@ export function registerApiServiceTools() {
         }
         if (args.definitionScript !== undefined) body.definitionScript = String(args.definitionScript);
         if (args.handlerScript !== undefined) body.handlerScript = String(args.handlerScript);
+        let refreshedRequestParameterInterface = false;
+        let refreshSkipReason: string | undefined;
         if (args.requestParameterInterface !== undefined) {
           body.requestParameterInterface = String(args.requestParameterInterface);
+        } else if (args.refreshRequestParameterInterface === true) {
+          const refresh = await buildRefreshRequestInterfacePatch(before || undefined);
+          if ('requestParameterInterface' in refresh) {
+            body.requestParameterInterface = refresh.requestParameterInterface;
+            refreshedRequestParameterInterface = true;
+          } else {
+            refreshSkipReason = refresh.skipReason;
+          }
         }
         if (args.accessRestriction !== undefined) {
           body.accessRestriction = args.accessRestriction as API.ApiServiceAccessRestriction;
@@ -836,13 +877,21 @@ export function registerApiServiceTools() {
 
         const docs = assessRequestParameterInterface(data);
         const paginationDocs = assessFindPaginationResponseDocs(data, data.enabledOperations?.[0]);
-        const touchedIface = args.requestParameterInterface !== undefined;
+        const touchedIface =
+          args.requestParameterInterface !== undefined || refreshedRequestParameterInterface;
         const requirePagination = (data.enabledOperations?.[0] || primaryOp) === 'find';
         const verifiedOk =
           (!touchedIface || docs.requestDocsComplete)
           && (!requirePagination || paginationDocs.hasPaginationDocs);
+        const refreshNote = refreshedRequestParameterInterface
+          ? '；已按实体字段刷新请求参数结构（服务已转 draft，请发布后生效）'
+          : refreshSkipReason
+            ? `；请求参数结构未刷新：${refreshSkipReason}`
+            : '';
         return {
           ...data,
+          refreshedRequestParameterInterface,
+          ...(refreshSkipReason ? { refreshSkipReason } : {}),
           _verification: {
             verified: verifiedOk,
             id: data.id,
@@ -850,10 +899,11 @@ export function registerApiServiceTools() {
             hasRequestParameterInterface: docs.hasRequestParameterInterface,
             requestDocsComplete: docs.requestDocsComplete,
             hasPaginationDocs: paginationDocs.hasPaginationDocs,
-            message: verifiedOk
-              ? `已更新服务「${data.code}」`
-              : [docs.message, paginationDocs.message].filter(Boolean).join('；')
-                || `已更新服务「${data.code}」但文档不完整`,
+            message:
+              (verifiedOk
+                ? `已更新服务「${data.code}」`
+                : [docs.message, paginationDocs.message].filter(Boolean).join('；')
+                  || `已更新服务「${data.code}」但文档不完整`) + refreshNote,
           },
         };
       },
@@ -863,7 +913,7 @@ export function registerApiServiceTools() {
   registerFunctionCall({
     name: 'apiservice_publish_service',
     description:
-      '发布 API 服务（draft→published）。成功后信封须 verified=true 且 status=published；禁止用 run_test 代替本 Tool',
+      '发布 API 服务（draft→published）。成功后信封须 verified=true 且 status=published；禁止用 run_test 代替本 Tool。字段改名后可用 refreshRequestParameterInterface=true 发布前按当前实体刷新请求参数结构（仅 sql 模式；已发布服务也可用，会重新走一次 draft→published、版本 +1）',
     requiresVerification: true,
         parameters: {
       type: 'object',
@@ -872,6 +922,11 @@ export function registerApiServiceTools() {
         code: { type: 'string' },
         scopeCode: { type: 'string' },
         serviceSlug: { type: 'string' },
+        refreshRequestParameterInterface: {
+          type: 'boolean',
+          description:
+            '发布前先按当前实体字段重新生成请求参数结构（实体字段改名/新增后批量刷新文档用）。仅 sql 模式生效，typescript 自定义接口不覆盖；无实体字段时跳过并在结果里给出 refreshSkipReason',
+        },
       },
     },
     handler: createMutatingHandler({
@@ -882,14 +937,35 @@ export function registerApiServiceTools() {
       handler: async (args) => {
         const serviceId = await resolveApiServiceId(args as Record<string, unknown>);
         const code = args.code ? String(args.code).trim() : undefined;
-        const before = await verifyApiServiceById(serviceId, { expectedCode: code });
+        let before = await verifyApiServiceById(serviceId, { expectedCode: code });
+
+        // 发布前按实体刷新请求参数结构：patch 后服务会转 draft，再走正常发布（版本 +1）
+        let refreshedRequestParameterInterface = false;
+        let refreshSkipReason: string | undefined;
+        if (args.refreshRequestParameterInterface === true) {
+          // verification 结果只带校验字段，刷新需要完整服务（实体/主 operation/scriptMode）
+          const serviceRes = await getApiService(serviceId);
+          const serviceFull = getApiData<API.ApiService>(serviceRes);
+          const refresh = await buildRefreshRequestInterfacePatch(serviceFull || undefined);
+          if ('requestParameterInterface' in refresh) {
+            await patchApiService(serviceId, {
+              requestParameterInterface: refresh.requestParameterInterface,
+            });
+            refreshedRequestParameterInterface = true;
+            before = await verifyApiServiceById(serviceId, { expectedCode: code });
+          } else {
+            refreshSkipReason = refresh.skipReason;
+          }
+        }
 
         if (before.status === 'published') {
           return {
             success: false,
             verified: false,
             alreadyPublished: true,
-            error: `服务「${before.code}」已是 published，未产生 draft→published 变更。请用 apiservice_list_draft_services 获取待发布列表`,
+            error:
+              `服务「${before.code}」已是 published，未产生 draft→published 变更。请用 apiservice_list_draft_services 获取待发布列表` +
+              (refreshSkipReason ? `（请求参数结构未刷新：${refreshSkipReason}）` : ''),
             serviceId,
             code: before.code,
             status: before.status,
@@ -913,18 +989,25 @@ export function registerApiServiceTools() {
           if (!data?.id) throw new Error('发布失败：接口未返回服务');
           const verified = await verifyApiServicePublished(data.id, code || data.code);
           const listed = await verifyApiServiceListed(verified.code, { expectedStatus: 'published' });
+          const refreshNote = refreshedRequestParameterInterface
+            ? '；已按实体刷新请求参数结构'
+            : refreshSkipReason
+              ? `；请求参数结构未刷新：${refreshSkipReason}`
+              : '';
           return {
             ...data,
             previousStatus: before.status || 'draft',
+            refreshedRequestParameterInterface,
+            ...(refreshSkipReason ? { refreshSkipReason } : {}),
             _verification: {
               ...verified,
               listedInApiList: listed.verified,
               verified: verified.verified && listed.verified,
               statusTransition: `${before.status || 'draft'}→published`,
               message:
-                verified.verified && listed.verified
+                (verified.verified && listed.verified
                   ? verified.message
-                  : listed.message || verified.message,
+                  : listed.message || verified.message) + refreshNote,
             },
           };
         } catch (err) {
