@@ -45,6 +45,7 @@ async function previewImportFile(filePath) {
   const aiModelItems = Array.isArray(ai.models) ? ai.models : [];
   const dataStandards = Array.isArray(file.dataStandards) ? file.dataStandards : [];
   const eadafPermissions = Array.isArray(transferCompat.readSection(file, 'eadafPermissions')) ? transferCompat.readSection(file, 'eadafPermissions') : [];
+  const integrationKeyItems = Array.isArray(file.integrationKeys?.items) ? file.integrationKeys.items : [];
   const buckets = Array.isArray(file.storageBuckets) ? file.storageBuckets : [];
   const storageObjects = Array.isArray(file.storageObjects) ? file.storageObjects : [];
   const systemFeatures = file.systemFeatures && typeof file.systemFeatures === 'object'
@@ -155,6 +156,7 @@ async function previewImportFile(filePath) {
       dataStandards: dataStandards.length,
       systemFeatures: Object.keys(systemFeatures).length,
       eadafPermissions: eadafPermissions.length,
+      integrationKeys: integrationKeyItems.length,
       storageBuckets: buckets.length,
       storageObjects: storageObjects.length,
     },

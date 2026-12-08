@@ -204,6 +204,8 @@ router.get('/handler-sdk-dts', auth, ApiServiceController.handlerSdkDts);
  */
 router.get('/by-code/:code', auth, ApiServiceController.getByCode);
 
+router.get('/access-rule-options', auth, ApiServiceController.accessRuleOptions);
+
 /**
  * @swagger
  * /api/v1/admin/api-services/{id}:

@@ -139,12 +139,19 @@ const router = new Router({ prefix: '/api/v1/admin/outbound-webhooks' });
  *           type: string
  *         responseConfig:
  *           type: object
+ *         boundIntegrationKeyIds:
+ *           type: array
+ *           items:
+ *             type: string
+ *             format: uuid
+ *           description: 出站携带我方集成密钥的「外部应用」（集成密钥 key_id，多选）；为空表示不携带
  *         boundApplicationIds:
  *           type: array
  *           items:
  *             type: string
  *             format: uuid
- *           description: 出站携带我方集成密钥的绑定应用（多选）；为空表示不携带
+ *           deprecated: true
+ *           description: 旧字段（绑定平台应用）；运行时已改用 boundIntegrationKeyIds
  *         keyHeaderName:
  *           type: string
  *           description: 集成密钥放在哪个请求头，默认 X-API-Key

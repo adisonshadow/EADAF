@@ -508,7 +508,7 @@ async function getPublicApiOpenApi(applicationKey) {
         integrationKey: {
           type: 'http',
           scheme: 'bearer',
-          description: '第三方集成密钥 eadaf_pk_…（平台「系统运维 → 第三方密钥」签发）；仅对已开放外部应用访问的服务有效',
+          description: '第三方集成密钥 eadaf_pk_…（平台「系统运维 → 外部应用」签发）；仅对「允许的第三方应用」包含这把密钥的服务有效',
         },
       },
     },

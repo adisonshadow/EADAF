@@ -140,6 +140,42 @@ async function buildPlatformExport(rawOptions = {}) {
   };
 
   const warnings = [];
+  // 外部应用与集成密钥：属于平台级安全凭据，不随业务应用包走。
+  // 导出保留 key_id（API 服务的「允许的第三方应用」授权按 key_id 引用），
+  // 明文密钥随包携带，导入时重新加密；归属平台应用按 code 映射。
+  const integrationKeyRows = await models.IntegrationKey.findAll({
+    raw: true,
+    order: [['created_at', 'ASC']],
+  });
+  const keyAppIds = [...new Set(integrationKeyRows.map((row) => String(row.application_id || '')))].filter(Boolean);
+  const keyApps = keyAppIds.length
+    ? await models.Application.findAll({
+      where: { application_id: { [Op.in]: keyAppIds } },
+      attributes: ['application_id', 'code'],
+      raw: true,
+    })
+    : [];
+  const appCodeById = new Map(keyApps.map((app) => [String(app.application_id), app.code]));
+  const integrationKeys = [];
+  for (const row of integrationKeyRows) {
+    let secret = null;
+    try {
+      secret = row.key_enc ? decryptApiKey(row.key_enc) : null;
+    } catch (error) {
+      warnings.push(`外部应用「${row.name || row.code}」密钥解密失败，已跳过：${error.message}`);
+      continue;
+    }
+    if (!secret) {
+      warnings.push(`外部应用「${row.name || row.code}」缺少密钥密文，已跳过`);
+      continue;
+    }
+    const item = pickModelFields(models.IntegrationKey, row);
+    delete item.key_hash;
+    delete item.key_enc;
+    item.secret = secret;
+    item.application_code = appCodeById.get(String(row.application_id)) || null;
+    integrationKeys.push(item);
+  }
   const {
     storageBuckets,
     storageObjects,
@@ -167,6 +203,7 @@ async function buildPlatformExport(rawOptions = {}) {
       ioTags: aiSection.ioTags.length,
       dataStandards: dataStandards.length,
       eadafPermissions: eadafPermissions.length,
+      integrationKeys: integrationKeys.length,
       storageBuckets: storageBuckets.length,
       // 与 payload 保持一致:未携带文件时导出 0 个对象记录
       storageObjects: options.includeFiles ? storageObjects.length : 0,
@@ -192,6 +229,7 @@ async function buildPlatformExport(rawOptions = {}) {
     dataStandards,
     systemFeatures,
     eadafPermissions,
+    integrationKeys: { items: integrationKeys },
     storageBuckets,
     // 同 app 导出:未携带文件时不导出会悬空的对象记录(见 #20)
     storageObjects: options.includeFiles ? storageObjects : [],

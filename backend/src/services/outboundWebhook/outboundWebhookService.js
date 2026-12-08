@@ -8,7 +8,6 @@ const {
   normalizeKeyHeaderName,
   normalizeBoundApplicationIds,
   isInsecureUrl,
-  orderBoundApplications,
   applyIntegrationKeyAuth,
 } = require('./outboundIntegrationKeyAuth');
 const { encryptApiKey, decryptApiKey } = require('../../utils/encryption');
@@ -85,8 +84,9 @@ function formatWebhook(row) {
     transformScript: data.transform_script,
     mockData: data.mock_data,
     responseConfig: data.response_config || null,
-    // 出站携带我方集成密钥：绑定的应用决定用哪把密钥
+    // 出站携带我方集成密钥：绑定的外部应用（集成密钥）决定用哪把密钥
     boundApplicationIds: normalizeBoundApplicationIds(data.bound_application_ids),
+    boundIntegrationKeyIds: normalizeBoundApplicationIds(data.bound_integration_key_ids),
     keyHeaderName: data.key_header_name || 'X-API-Key',
     keyAuthMode: normalizeKeyAuthMode(data.key_auth_mode),
     // 非 HTTPS 只警告不拦截：仅用于前端提示与运行记录标记
@@ -138,25 +138,36 @@ function buildAuthOptions(row) {
 }
 
 /**
- * 绑定应用决定「用哪把集成密钥」。多选时 header 只能带一个值，先定序：
- * 触发来源应用优先（按 api_data_scope 反查），其余按绑定顺序。
- * @returns {{applicationId: string, secret: string, key: object}|{missing: true, ordered: string[]}|null}
+ * 绑定外部应用（集成密钥）决定「用哪把密钥」。多选时 header 只能带一个值，先定序：
+ * 触发来源应用名下的密钥优先（按 api_data_scope 反查），其余按绑定顺序。
+ * @returns {{keyId: string, applicationId: string|null, secret: string, key: object}|{missing: true, ordered: string[]}|null}
  */
 async function resolveDispatchIntegrationKey(row) {
-  const bound = normalizeBoundApplicationIds(row.bound_application_ids);
+  const bound = normalizeBoundApplicationIds(row.bound_integration_key_ids);
   if (!bound.length) return null;
 
   const triggerApplicationIds = await resolveTriggerApplicationIds(row.trigger_api_service_code);
-  const ordered = orderBoundApplications(bound, triggerApplicationIds);
-
   const integrationKeyService = require('../system/integrationKeyService');
-  for (const applicationId of ordered) {
-    const resolved = await integrationKeyService.resolveKeyForApplication(applicationId);
+  const resolvedList = [];
+  for (const keyId of bound) {
+    const resolved = await integrationKeyService.resolveKeyById(keyId);
     if (resolved?.secret) {
-      return { applicationId, secret: resolved.secret, key: resolved.key };
+      resolvedList.push({ keyId, secret: resolved.secret, key: resolved.key });
     }
   }
-  return { missing: true, ordered };
+  if (!resolvedList.length) return { missing: true, ordered: bound };
+
+  const preferred = resolvedList.find((item) => {
+    const appId = item.key?.applicationId ? String(item.key.applicationId) : '';
+    return appId && triggerApplicationIds.includes(appId);
+  });
+  const chosen = preferred || resolvedList[0];
+  return {
+    keyId: chosen.keyId,
+    applicationId: chosen.key?.applicationId ? String(chosen.key.applicationId) : null,
+    secret: chosen.secret,
+    key: chosen.key,
+  };
 }
 
 /**
@@ -190,8 +201,8 @@ async function resolveTriggerApplicationIds(serviceCode) {
 /**
  * 构造即将发出的 HTTP 请求（不发网络）。
  * 「发起测试」与真实推送共用这一段，保证测试看到的请求就是会发出去的请求。
- * 绑定应用但取不到密钥时不抛错，而是带 keyMissing 标记返回，便于测试页展示"缺哪一步"。
- * @returns {{method,url,headers,query,keyApplicationId,keyApplied,keyMissing,skippedReason}}
+ * 绑定了外部应用但取不到可用集成密钥时不抛错，而是带 keyMissing 标记返回，便于测试页展示"缺哪一步"。
+ * @returns {{method,url,headers,query,keyId,keyApplicationId,keyApplied,keyMissing,skippedReason}}
  */
 async function buildOutboundRequest(row, transformedBody) {
   const { headers, query } = buildAuthOptions(row);
@@ -204,6 +215,7 @@ async function buildOutboundRequest(row, transformedBody) {
       headers,
       query,
       body: transformedBody,
+      keyId: null,
       keyApplicationId: null,
       keyApplied: false,
       keyMissing: true,
@@ -234,6 +246,7 @@ async function buildOutboundRequest(row, transformedBody) {
     headers: authApplied.headers,
     query,
     body: transformedBody,
+    keyId: keyResolution?.keyId || null,
     keyApplicationId: keyResolution?.applicationId || null,
     keyApplied: Boolean(authApplied.applied),
     keyMissing: false,
@@ -251,6 +264,7 @@ async function dispatchOutbound(row, transformedBody) {
       resp: { ok: false, status: 0, body: null, error: message },
       status: 'failed',
       errorMessage: message,
+      keyId: null,
       keyApplicationId: null,
       keyApplied: false,
       evaluation: { ok: false, matchedRules: [], httpFailed: true, errorMessage: message },
@@ -275,6 +289,7 @@ async function dispatchOutbound(row, transformedBody) {
       resp,
       status: 'failed',
       errorMessage: resp.error,
+      keyId: request.keyId,
       keyApplicationId: request.keyApplicationId,
       keyApplied: request.keyApplied,
       evaluation: {
@@ -290,6 +305,7 @@ async function dispatchOutbound(row, transformedBody) {
     resp,
     status: evaluation.ok ? 'success' : 'failed',
     errorMessage: evaluation.ok ? null : (evaluation.errorMessage || resp.error || null),
+    keyId: request.keyId,
     keyApplicationId: request.keyApplicationId,
     keyApplied: request.keyApplied,
     evaluation,
@@ -340,6 +356,13 @@ function pickWritableFields(body) {
   if (body.boundApplicationIds !== undefined || body.bound_application_ids !== undefined) {
     updates.bound_application_ids = normalizeBoundApplicationIds(
       body.boundApplicationIds !== undefined ? body.boundApplicationIds : body.bound_application_ids,
+    );
+  }
+  if (body.boundIntegrationKeyIds !== undefined || body.bound_integration_key_ids !== undefined) {
+    updates.bound_integration_key_ids = normalizeBoundApplicationIds(
+      body.boundIntegrationKeyIds !== undefined
+        ? body.boundIntegrationKeyIds
+        : body.bound_integration_key_ids,
     );
   }
   if (body.keyHeaderName !== undefined) {
@@ -547,6 +570,7 @@ async function previewWebhookRequest(id, { mockData } = {}) {
       query: maskSensitiveMap(built.query),
       body: built.body,
       keyApplied: built.keyApplied,
+      keyId: built.keyId || null,
       keyApplicationId: built.keyApplicationId,
     };
     if (built.keyMissing) {

@@ -1392,10 +1392,27 @@ class ImportContext {
           if (perm.grant_type === 'application') {
             if (perm.grant_id !== this.sourceAppId) {
               section.counts.skipped += 1;
-              section.errors.push(`API 授权(application)指向未导出的其他应用,已跳过`);
+              section.errors.push(
+                'API 授权(application)指向未导出的其他平台应用,已跳过（导入后请在 API 服务里重新勾选「允许的 EADAF 平台应用」）',
+              );
               continue;
             }
             grantId = this.targetAppId;
+          } else if (perm.grant_type === 'integration_key') {
+            // 外部应用（集成密钥）随「平台数据导出/导入」迁移，并保留 key_id。
+            // 这里先保留授权：目标实例若还没导入对应密钥，授权暂不生效；
+            // 之后导入平台数据（同名 key_id）即自动生效，不依赖导入顺序。
+            grantId = String(perm.grant_id);
+            const key = await models.IntegrationKey.findOne({
+              where: { key_id: grantId },
+              attributes: ['key_id'],
+              transaction,
+            });
+            if (!key) {
+              section.notes.push(
+                `API 授权(integration_key)指向的外部应用 ${grantId} 尚未导入；授权已保留，导入平台数据后自动生效`,
+              );
+            }
           } else if (perm.grant_type === 'role') {
             grantId = this.idMap.roles.get(perm.grant_id) || null;
             if (!grantId) {
@@ -1499,6 +1516,12 @@ class ImportContext {
           payload.trigger_api_service_id = webhook.trigger_api_service_id
             ? (this.idMap.apiServices.get(webhook.trigger_api_service_id) || null)
             : null;
+          // 绑定外部应用 = 本实例签发的集成密钥，跨实例不可映射：清空并提示重新绑定
+          delete payload.bound_application_ids;
+          delete payload.bound_integration_key_ids;
+          section.notes.push(
+            `出站 Webhook「${webhook.code || webhook.name || ''}」的「绑定外部应用」不随包迁移，导入后需在目标实例重新选择集成密钥`,
+          );
           delete payload.auth_secret;
            
           const result = await this.upsertMetaRaw(

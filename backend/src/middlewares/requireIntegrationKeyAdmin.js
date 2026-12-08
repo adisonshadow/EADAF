@@ -27,7 +27,7 @@ function createGuard(authFn, dutyGuard, options = {}) {
       // 应用令牌与集成密钥本身都不能管理密钥：前者只是业务凭据，后者是被管理的对象
       if (ctx.state.application || ctx.state.isApplicationToken || ctx.state.isIntegrationKey) {
         ctx.status = 403;
-        ctx.body = { code: 403, message: '应用令牌或集成密钥无权管理第三方密钥', data: null };
+        ctx.body = { code: 403, message: '应用令牌或集成密钥无权管理外部应用', data: null };
         return;
       }
 

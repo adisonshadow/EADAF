@@ -38,3 +38,7 @@ migrate-developer-secret.sql
 migrate-integration-keys.sql
 # 模型 AI 检验门槛：域未通过检验时 AI 不得直接物化 / 建 API 服务（补工具说明与 allowUnvalidated 参数）
 migrate-bizdata-model-validation-gate.sql
+# API 服务对外访问拆成「平台应用 / 第三方应用（集成密钥）」两个多选，放开 grant_type 约束
+migrate-apiservice-integration-key-grants.sql
+# 出站推送改为直接绑定外部应用（集成密钥 key_id），历史绑定平台应用回填为对应密钥
+migrate-outbound-webhook-bound-integration-keys.sql

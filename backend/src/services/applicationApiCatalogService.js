@@ -6,6 +6,7 @@ const {
   BizdataEntity,
   BizdataCollectionPipeline,
   BizdataCollectionPipelineApplication,
+  IntegrationKey,
   OutboundWebhook,
 } = require('../models');
 const { Op } = require('sequelize');
@@ -287,6 +288,10 @@ function formatOutboundWebhookForCatalog(row) {
     triggerType: data.trigger_type,
     triggerApiServiceId: data.trigger_api_service_id,
     triggerApiServiceCode: data.trigger_api_service_code,
+    // 出站携带的集成密钥（外部应用）——文档树里用名称做标签
+    boundIntegrationKeyIds: Array.isArray(data.bound_integration_key_ids)
+      ? data.bound_integration_key_ids.map(String)
+      : [],
     targetUrl: data.target_url,
     httpMethod: data.http_method || 'POST',
     authType: data.auth_type || 'none',
@@ -316,6 +321,25 @@ async function buildOutboundWebhookCatalog(scope) {
     .filter((row) => matchesOutboundWebhookScope(row.code, scope))
     .map(formatOutboundWebhookForCatalog)
     .filter(Boolean);
+
+  // 出站记录绑定的外部应用（集成密钥）→ 带上名称，文档树里与业务 API 用同款标签
+  const boundKeyIds = [...new Set(
+    outboundWebhooks.flatMap((item) => item.boundIntegrationKeyIds || []),
+  )];
+  const boundKeys = boundKeyIds.length
+    ? await IntegrationKey.findAll({
+      where: { key_id: { [Op.in]: boundKeyIds } },
+      attributes: ['key_id', 'code', 'name'],
+      raw: true,
+    })
+    : [];
+  const boundKeyMap = new Map(boundKeys.map((key) => [String(key.key_id), key]));
+  outboundWebhooks.forEach((item) => {
+    item.boundExternalApplications = (item.boundIntegrationKeyIds || [])
+      .map((id) => boundKeyMap.get(id))
+      .filter(Boolean)
+      .map((key) => ({ id: String(key.key_id), code: key.code, name: key.name }));
+  });
 
   const tree = buildCatalogDomainTree(domainCodes, outboundWebhooks.map((w) => ({
     code: w.code,
@@ -375,21 +399,29 @@ function buildOperationForCatalog(service, operationRow, entity, enumMap = null)
 }
 
 /**
- * 服务的「外部应用访问」授权：grant_type='application' 的行。
- * 返回 Map<serviceId, applicationIds[]>，供业务 API 打「对外」标识。
+ * 服务的「对外访问」授权：
+ * - grant_type='application'     → 允许的 EADAF 平台应用（application_id）
+ * - grant_type='integration_key' → 允许的第三方应用（集成密钥 key_id）
+ * 返回 Map<serviceId, { applicationIds, integrationKeyIds }>。
  */
 async function loadExternalGrants(serviceIds = []) {
   const ids = (serviceIds || []).map(String).filter(Boolean);
   if (!ids.length) return new Map();
   const rows = await BizdataApiServicePermission.findAll({
-    where: { api_service_id: { [Op.in]: ids }, grant_type: 'application' },
-    attributes: ['api_service_id', 'grant_id'],
+    where: {
+      api_service_id: { [Op.in]: ids },
+      grant_type: { [Op.in]: ['application', 'integration_key'] },
+    },
+    attributes: ['api_service_id', 'grant_type', 'grant_id'],
   });
   const map = new Map();
   for (const row of rows) {
     const key = String(row.api_service_id);
-    if (!map.has(key)) map.set(key, []);
-    if (row.grant_id) map.get(key).push(String(row.grant_id));
+    if (!map.has(key)) map.set(key, { applicationIds: [], integrationKeyIds: [] });
+    const entry = map.get(key);
+    if (!row.grant_id) continue;
+    if (row.grant_type === 'integration_key') entry.integrationKeyIds.push(String(row.grant_id));
+    else entry.applicationIds.push(String(row.grant_id));
   }
   return map;
 }
@@ -487,13 +519,59 @@ async function getPublicApiCatalog(applicationKey) {
     await Promise.all(scopedRows.map((row) => buildServiceForCatalog(row, entityCache, enumMapCache)))
   ).filter(Boolean);
 
-  // 标注「已开放外部应用访问」的服务：入站接口要在业务 API 里可辨识，
+  // 标注「已对外开放」的服务：入站接口要在业务 API 里可辨识，
   // 而不是另开一个「外部接口」分类（外部接口 = 出站推送，见 catalog.outboundWebhooks）。
+  // 同时带上被授权对象的名字：
+  // - 第三方应用（集成密钥）在 API 名称前用标签展示（截断 3 个字）；
+  // - EADAF 平台应用在详情里列出，供调用方辨认。
   const externalGrants = await loadExternalGrants(services.map((service) => service.id));
+  const grantedAppIds = [...new Set(
+    [...externalGrants.values()].flatMap((entry) => entry.applicationIds),
+  )];
+  const grantedKeyIds = [...new Set(
+    [...externalGrants.values()].flatMap((entry) => entry.integrationKeyIds),
+  )];
+  const [grantedApps, grantedKeys] = await Promise.all([
+    grantedAppIds.length
+      ? Application.findAll({
+        where: { application_id: { [Op.in]: grantedAppIds } },
+        attributes: ['application_id', 'code', 'name'],
+        raw: true,
+      })
+      : [],
+    grantedKeyIds.length
+      ? IntegrationKey.findAll({
+        where: { key_id: { [Op.in]: grantedKeyIds } },
+        attributes: ['key_id', 'code', 'name', 'application_id'],
+        raw: true,
+      })
+      : [],
+  ]);
+  const grantedAppMap = new Map(grantedApps.map((app) => [String(app.application_id), app]));
+  const grantedKeyMap = new Map(grantedKeys.map((key) => [String(key.key_id), key]));
   services.forEach((service) => {
-    const applicationIds = externalGrants.get(String(service.id)) || [];
-    service.externalAccess = applicationIds.length > 0;
-    service.externalApplicationIds = applicationIds;
+    const grant = externalGrants.get(String(service.id)) || { applicationIds: [], integrationKeyIds: [] };
+    const applicationIds = grant.applicationIds;
+    const integrationKeyIds = grant.integrationKeyIds;
+    service.externalAccess = applicationIds.length > 0 || integrationKeyIds.length > 0;
+    // 第三方应用（集成密钥）——文档页标签用
+    service.integrationKeyIds = integrationKeyIds;
+    service.externalApplicationIds = integrationKeyIds;
+    service.externalApplications = integrationKeyIds
+      .map((id) => grantedKeyMap.get(id))
+      .filter(Boolean)
+      .map((key) => ({
+        id: String(key.key_id),
+        code: key.code,
+        name: key.name,
+        applicationId: String(key.application_id || ''),
+      }));
+    // 允许的 EADAF 平台应用——详情页展示
+    service.platformApplicationIds = applicationIds;
+    service.platformApplications = applicationIds
+      .map((id) => grantedAppMap.get(id))
+      .filter(Boolean)
+      .map((app) => ({ id: String(app.application_id), code: app.code, name: app.name }));
   });
 
   const tree = buildCatalogDomainTree(domainCodes, services);

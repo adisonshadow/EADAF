@@ -8,6 +8,7 @@ const logger = require('../../utils/logger');
 const { pickModelFields } = require('../appTransfer/appExportService');
 const { parsePlatformExportFile } = require('./platformPreviewService');
 const { resolveEadafApplication } = require('./platformExportService');
+const { hashSecret, secretPrefixOf, secretSuffixOf } = require('../system/integrationKeyService');
 const transferCompat = require('../appTransfer/transferCompat');
 const {
   importStorageBucketsSection,
@@ -438,6 +439,101 @@ class ImportContext {
     });
   }
 
+  /**
+   * 外部应用与集成密钥：保留 key_id（API 服务授权按 key_id 引用），
+   * 归属平台应用按 code 映射到目标实例，密钥明文重新加密落库。
+   * 目标实例已有的其他密钥不会被删除。
+   */
+  async importIntegrationKeys() {
+    const section = this.beginSection('integrationKeys');
+    const items = Array.isArray(this.file.integrationKeys?.items)
+      ? this.file.integrationKeys.items
+      : [];
+    if (!items.length) {
+      return this.skipSection(section, '导出文件不含外部应用与密钥');
+    }
+    try {
+      await this.withSectionTransaction(async (transaction) => {
+        for (const source of items) {
+          const label = `外部应用「${source.name || source.code || source.key_id || ''}」`;
+          try {
+            const keyId = source.key_id || source.keyId;
+            const secret = source.secret;
+            if (!keyId || !secret) {
+              section.counts.skipped += 1;
+              section.errors.push(`${label}缺少 key_id 或密钥明文，已跳过`);
+              continue;
+            }
+            const applicationCode = source.application_code || source.applicationCode;
+            const app = applicationCode
+              ? await models.Application.findOne({
+                where: { code: applicationCode },
+                attributes: ['application_id'],
+                transaction,
+              })
+              : null;
+            if (!app) {
+              section.counts.skipped += 1;
+              section.errors.push(
+                `${label}归属平台应用「${applicationCode || '(空)'}」在目标实例不存在，已跳过（请先导入该应用）`,
+              );
+              continue;
+            }
+            const payload = {
+              application_id: app.application_id,
+              code: source.code,
+              name: source.name,
+              key_hash: hashSecret(secret),
+              key_enc: encryptApiKey(secret),
+              key_prefix: secretPrefixOf(secret),
+              key_suffix: secretSuffixOf(secret),
+              status: source.status === 'DISABLED' ? 'DISABLED' : 'ACTIVE',
+              is_default: Boolean(source.is_default),
+              expires_at: source.expires_at ? new Date(source.expires_at) : null,
+              rate_limit_per_min: source.rate_limit_per_min || 600,
+              remark: source.remark || null,
+              created_by: source.created_by || null,
+              created_by_name: source.created_by_name || null,
+            };
+
+            const existing = await models.IntegrationKey.findByPk(String(keyId), {
+              transaction,
+              paranoid: false,
+            });
+            if (existing) {
+              if (this.strategy !== 'overwrite') {
+                section.counts.skipped += 1;
+                continue;
+              }
+              await existing.update(payload, { transaction });
+              section.counts.updated += 1;
+              continue;
+            }
+            const codeConflict = await models.IntegrationKey.findOne({
+              where: { code: source.code },
+              attributes: ['key_id'],
+              transaction,
+            });
+            if (codeConflict) {
+              section.counts.skipped += 1;
+              section.errors.push(
+                `${label}的 code「${source.code}」已被目标实例另一把密钥（${codeConflict.key_id}）占用，未导入`,
+              );
+              continue;
+            }
+            await models.IntegrationKey.create({ key_id: String(keyId), ...payload }, { transaction });
+            section.counts.created += 1;
+          } catch (error) {
+            this.itemFailed(section, label, error);
+          }
+        }
+      });
+    } catch (error) {
+      this.markFailed(section, error.message);
+    }
+    return section;
+  }
+
   async importStorageObjects() {
     return importStorageObjectsSection(this, {
       defaultApplicationId: this.defaultStorageApplicationId,
@@ -482,6 +578,7 @@ async function importPlatformFile(filePath, strategy = 'overwrite') {
     ['dataStandards', () => ctx.importDataStandards()],
     ['systemFeatures', () => ctx.importSystemFeatures()],
     ['eadafPermissions', () => ctx.importEadafPermissions()],
+    ['integrationKeys', () => ctx.importIntegrationKeys()],
     ['storageBuckets', () => ctx.importStorageBuckets()],
     ['storageObjects', () => ctx.importStorageObjects()],
   ];
