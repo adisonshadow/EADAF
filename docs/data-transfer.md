@@ -93,6 +93,20 @@ node scripts/sync-api-service-grants.cjs --app NLAPP --strategy skip
 - 目标缺服务或密钥的条目会跳过并列出，不会静默写入；
 - 依赖 `.eadaf-sync.env`。
 
+### 1.6 同步推送外部的「绑定外部应用」（脚本）
+
+应用包导入现在会在目标存在同 `key_id` 时保留 outbound 的「绑定外部应用」；旧包导入过的记录可用脚本按 webhook code 补：
+
+```bash
+node scripts/sync-outbound-webhook-keys.cjs --dry-run
+node scripts/sync-outbound-webhook-keys.cjs
+node scripts/sync-outbound-webhook-keys.cjs --app NLAPP --strategy skip
+```
+
+- 只保留目标实例真实存在的 `key_id`，缺失的会跳过并提示；
+- 同步绑定方式（Header / Bearer）与请求头名；
+- 依赖 `.eadaf-sync.env`。
+
 ---
 
 ## 2. 应用数据包
@@ -108,6 +122,7 @@ node scripts/sync-api-service-grants.cjs --app NLAPP --strategy skip
 - 实体行数据（仅 PostgreSQL / MySQL 物化表，保留原主键；受数据模式控制）
 - API 服务、采集管道、Outbound Webhook、指标与卡片、命中本应用的钩子
   - 「允许的第三方应用」授权按 `key_id` 保留：即使目标实例还没导入对应密钥也先保留，导入平台包后自动生效
+  - Outbound Webhook 的「绑定外部应用」同样按 `key_id` 保留（目标缺密钥时跳过并提示）
 - 该应用专用 Skill / Tools / AI Scope（不含全局 / 平台 Skill）
 - 可选：EADAF（用户 / 部门 / 授权）；可选：该应用相关存储对象文件
 
