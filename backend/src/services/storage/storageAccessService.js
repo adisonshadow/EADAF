@@ -4,11 +4,40 @@ const User = require('../../models/user');
 const Role = require('../../models/role');
 
 function normalizeRestrictions(raw = {}) {
+  const idList = (value) => (Array.isArray(value)
+    ? value
+      .filter((item) => item !== null && item !== undefined && String(item).trim() !== '')
+      .map((item) => String(item).trim())
+    : []);
   return {
     same_application: !!raw.same_application,
-    role_ids: Array.isArray(raw.role_ids) ? raw.role_ids.map(String) : [],
-    scope_codes: Array.isArray(raw.scope_codes) ? raw.scope_codes.map(String) : [],
+    role_ids: idList(raw.role_ids),
+    scope_codes: idList(raw.scope_codes),
+    // 第三方应用（集成密钥）白名单：只有列出的密钥才能上传/读取该桶。
+    // 为空表示不对任何第三方应用开放（默认收紧）。
+    integration_key_ids: idList(raw.integration_key_ids),
   };
+}
+
+/** 集成密钥是否被该桶显式授权（第三方应用访问桶的唯一入口） */
+function isIntegrationKeyAllowedForBucket(bucket, keyId) {
+  if (!keyId) return false;
+  const restrictions = normalizeRestrictions(bucket?.access_restrictions);
+  return restrictions.integration_key_ids.includes(String(keyId));
+}
+
+/**
+ * 上传前校验：集成密钥只能上传到「桶的第三方应用白名单」内的桶。
+ * 用户令牌 / 应用令牌保持原有行为（不额外限制上传目标桶）。
+ */
+function assertUploadAccess({ bucket, authContext }) {
+  if (authContext?.kind !== 'integration_key') return;
+  if (!isIntegrationKeyAllowedForBucket(bucket, authContext.keyId)) {
+    const err = new Error('无权上传：该桶未开放给此第三方应用');
+    err.status = 403;
+    err.error_code = 'BUCKET_NOT_ALLOWED';
+    throw err;
+  }
 }
 
 function hasScopeOverlap(appScopes = [], requiredScopes = []) {
@@ -20,6 +49,8 @@ function hasScopeOverlap(appScopes = [], requiredScopes = []) {
 async function resolveRequestApplicationId(authContext) {
   if (!authContext) return null;
   if (authContext.kind === 'application') return authContext.applicationId;
+  // 第三方应用（集成密钥）归属某个平台应用：same_application 等策略按归属应用比较
+  if (authContext.kind === 'integration_key') return authContext.applicationId || null;
   return config.systemApplication.applicationId || null;
 }
 
@@ -49,6 +80,20 @@ async function assertObjectAccess({ bucket, object, authContext }) {
     const err = new Error('需要授权访问');
     err.status = 401;
     throw err;
+  }
+
+  // 第三方应用：只看桶的「第三方应用白名单」；配额/角色/scope 对它们没有意义
+  if (authContext.kind === 'integration_key') {
+    if (!isIntegrationKeyAllowedForBucket(bucket, authContext.keyId)) {
+      const err = new Error('无权访问：该桶未开放给此第三方应用');
+      err.status = 403;
+      err.error_code = 'BUCKET_NOT_ALLOWED';
+      throw err;
+    }
+    return {
+      requestApplicationId: authContext.applicationId || null,
+      enabledPolicies: ['integration_key'],
+    };
   }
 
   const restrictions = normalizeRestrictions(bucket.access_restrictions);
@@ -97,6 +142,7 @@ async function assertObjectAccess({ bucket, object, authContext }) {
 function resolveUploadApplicationId(authContext, explicitApplicationId) {
   if (explicitApplicationId) return explicitApplicationId;
   if (authContext?.kind === 'application') return authContext.applicationId;
+  if (authContext?.kind === 'integration_key') return authContext.applicationId || null;
   return config.systemApplication.applicationId || null;
 }
 
@@ -107,6 +153,8 @@ function resolveUploadUserId(authContext) {
 
 module.exports = {
   normalizeRestrictions,
+  isIntegrationKeyAllowedForBucket,
+  assertUploadAccess,
   assertObjectAccess,
   resolveRequestApplicationId,
   resolveUploadApplicationId,

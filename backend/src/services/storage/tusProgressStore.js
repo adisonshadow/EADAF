@@ -112,6 +112,11 @@ function isOwner(session, authContext) {
     return session.ownerKind === 'application'
       && String(session.applicationId || '') === String(authContext.applicationId || '');
   }
+  // 第三方应用（集成密钥）：同一归属应用下的密钥可续传同一会话
+  if (authContext.kind === 'integration_key') {
+    return session.ownerKind === 'integration_key'
+      && String(session.applicationId || '') === String(authContext.applicationId || '');
+  }
   return false;
 }
 

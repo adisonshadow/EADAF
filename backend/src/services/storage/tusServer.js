@@ -11,7 +11,7 @@ const {
 } = require('./tusProgressStore');
 const { enqueueFinalize } = require('./finalizeTusUpload');
 const { getTusDir, sanitizeStorageFilename } = require('./storageService');
-const { resolveUploadApplicationId, resolveUploadUserId } = require('./storageAccessService');
+const { resolveUploadApplicationId, resolveUploadUserId, assertUploadAccess } = require('./storageAccessService');
 const fileStorageSettings = require('./fileStorageSettings');
 
 const TUS_PATH = '/api/v1/storage/tus';
@@ -85,6 +85,12 @@ async function onUploadCreate(req, upload) {
   if (!bucket) {
     throw tusError(400, 'Bucket 不存在或已停用');
   }
+  // 第三方应用（集成密钥）只能上传到桶的「第三方应用白名单」内
+  try {
+    assertUploadAccess({ bucket, authContext });
+  } catch (error) {
+    throw tusError(error.status || 403, error.message);
+  }
   const maxSize = config.storage.tus.maxSize;
   if (upload.size != null && Number(upload.size) > maxSize) {
     throw tusError(413, `文件超过上限 ${maxSize} 字节`);
@@ -108,7 +114,9 @@ async function onUploadCreate(req, upload) {
     mimeType: metadata.contentType || metadata.filetype || 'application/octet-stream',
     uploadLength: upload.size || 0,
     expectedMd5,
-    ownerKind: authContext.kind === 'application' ? 'application' : 'user',
+    ownerKind: authContext.kind === 'application'
+      ? 'application'
+      : (authContext.kind === 'integration_key' ? 'integration_key' : 'user'),
     applicationId: resolveUploadApplicationId(authContext, metadata.applicationId || null),
     createdBy: resolveUploadUserId(authContext),
   });

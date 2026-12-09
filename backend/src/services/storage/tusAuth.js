@@ -1,4 +1,4 @@
-const { parseBearerToken, verifyStorageToken } = require('../../middlewares/storageAuth');
+const { parseBearerToken, verifyIngestToken } = require('../../middlewares/storageAuth');
 
 function getHeader(req, name) {
   if (!req?.headers) return '';
@@ -26,7 +26,7 @@ async function authFromTusRequest(req) {
   const token = String(header).replace(/^Bearer\s+/i, '').trim();
   if (!token) throw tusError(401, '未提供认证令牌');
   try {
-    const authContext = await verifyStorageToken(token);
+    const authContext = await verifyIngestToken(token);
     if (!authContext) throw tusError(401, '无效的令牌');
     return authContext;
   } catch (error) {
@@ -40,6 +40,13 @@ function ownerFromAuth(authContext, explicitApplicationId) {
     return {
       ownerKind: 'application',
       applicationId: authContext.applicationId,
+      createdBy: null,
+    };
+  }
+  if (authContext.kind === 'integration_key') {
+    return {
+      ownerKind: 'integration_key',
+      applicationId: authContext.applicationId || explicitApplicationId || null,
       createdBy: null,
     };
   }

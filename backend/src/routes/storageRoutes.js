@@ -7,7 +7,11 @@ const StorageController = require('../controllers/storageController');
 const auth = require('../middlewares/auth');
 const authWithBuiltinApiGuard = require('../middlewares/withBuiltinApiGuard');
 
-const { operationAudit } = require('../middlewares/operationAudit');const { authRequired, authOptional } = require('../middlewares/storageAuth');
+const { operationAudit } = require('../middlewares/operationAudit');
+const {
+  authRequiredWithIntegrationKey,
+  authOptionalWithIntegrationKey,
+} = require('../middlewares/storageAuth');
 const fileStorageSettings = require('../services/storage/fileStorageSettings');
 const router = new Router({ prefix: '/api/v1/storage' });
 
@@ -233,7 +237,7 @@ router.get('/objects', authWithBuiltinApiGuard, StorageController.listObjects);
  *             schema:
  *               $ref: '#/components/schemas/EnvelopeStorageObject'
  */
-router.post('/objects/upload', authRequired, uploadMiddleware, StorageController.uploadObject);
+router.post('/objects/upload', authRequiredWithIntegrationKey, uploadMiddleware, StorageController.uploadObject);
 
 /**
  * @swagger
@@ -260,7 +264,7 @@ router.post('/objects/upload', authRequired, uploadMiddleware, StorageController
  *             schema:
  *               $ref: '#/components/schemas/EnvelopeStorageDedup'
  */
-router.post('/objects/dedup-check', authRequired, StorageController.dedupCheck);
+router.post('/objects/dedup-check', authRequiredWithIntegrationKey, StorageController.dedupCheck);
 
 /**
  * @swagger
@@ -387,7 +391,7 @@ router.post('/objects/dedup-check', authRequired, StorageController.dedupCheck);
  *             schema:
  *               $ref: '#/components/schemas/EnvelopeStorageTusResult'
  */
-router.get('/tus/:id/result', authRequired, StorageController.getTusResult);
+router.get('/tus/:id/result', authRequiredWithIntegrationKey, StorageController.getTusResult);
 
 /**
  * @swagger
@@ -450,7 +454,7 @@ router.delete('/objects/:id', authWithBuiltinApiGuard, operationAudit({
  *             schema: { type: string }
  *             description: attachment; filename=...
  */
-router.get('/objects/:id/download', authOptional, StorageController.downloadObject);
+router.get('/objects/:id/download', authOptionalWithIntegrationKey, StorageController.downloadObject);
 
 /**
  * @swagger
@@ -477,7 +481,7 @@ router.get('/objects/:id/download', authOptional, StorageController.downloadObje
  *           Content-Disposition:
  *             schema: { type: string, example: 'inline' }
  */
-router.get('/objects/:id/preview', authOptional, StorageController.previewObject);
+router.get('/objects/:id/preview', authOptionalWithIntegrationKey, StorageController.previewObject);
 
 /**
  * @swagger
@@ -549,6 +553,6 @@ router.get('/objects/:id/preview', authOptional, StorageController.previewObject
  *             schema:
  *               $ref: '#/components/schemas/EnvelopeError'
  */
-router.get('/objects/:id/crop', authOptional, StorageController.cropObject);
+router.get('/objects/:id/crop', authOptionalWithIntegrationKey, StorageController.cropObject);
 
 module.exports = router;

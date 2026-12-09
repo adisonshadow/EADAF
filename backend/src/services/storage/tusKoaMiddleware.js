@@ -1,4 +1,4 @@
-const { authRequired } = require('../../middlewares/storageAuth');
+const { authRequiredWithIntegrationKey } = require('../../middlewares/storageAuth');
 const { getTusServer, isTusProtocolPath } = require('./tusServer');
 
 function createTusKoaMiddleware() {
@@ -9,7 +9,7 @@ function createTusKoaMiddleware() {
     }
     if (ctx.method !== 'OPTIONS') {
       let authed = false;
-      await authRequired(ctx, async () => {
+      await authRequiredWithIntegrationKey(ctx, async () => {
         authed = true;
       });
       if (!authed) return;

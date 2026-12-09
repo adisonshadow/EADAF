@@ -1672,6 +1672,8 @@ declare namespace API {
     same_application?: boolean;
     role_ids?: string[];
     scope_codes?: string[];
+    /** 允许的第三方应用（集成密钥 key_id）；为空表示不对第三方应用开放 */
+    integration_key_ids?: string[];
   };
 
   type StorageBucket = {
