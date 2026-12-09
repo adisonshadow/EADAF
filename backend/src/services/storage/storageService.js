@@ -332,7 +332,9 @@ async function uploadObject({ bucketCode, file, authContext, applicationId }) {
   const bucketRow = await StorageBucket.findOne({ where: { code: bucketCode, status: 'ACTIVE' } });
   if (!bucketRow) throw new Error('Bucket 不存在或已停用');
 
-  const { resolveUploadApplicationId, resolveUploadUserId } = require('./storageAccessService');
+  const { resolveUploadApplicationId, resolveUploadUserId, assertUploadAccess } = require('./storageAccessService');
+  // 第三方应用（集成密钥）只能上传到桶的「第三方应用白名单」内；用户/应用令牌行为不变
+  assertUploadAccess({ bucket: bucketRow, authContext });
   const resolvedAppId = resolveUploadApplicationId(authContext, applicationId);
   const createdBy = resolveUploadUserId(authContext);
 

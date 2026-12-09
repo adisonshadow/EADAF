@@ -146,10 +146,25 @@ async function authOptional(ctx, next) {
   await next();
 }
 
+/** 下载/预览专用：在 authOptional 基础上也接受第三方集成密钥（桶白名单决定能否访问） */
+async function authOptionalWithIntegrationKey(ctx, next) {
+  const token = parseBearerToken(ctx);
+  if (token) {
+    try {
+      const authContext = await verifyIngestToken(token);
+      if (authContext) ctx.state.authContext = authContext;
+    } catch {
+      // 公开访问场景忽略无效 token
+    }
+  }
+  await next();
+}
+
 module.exports = {
   authRequired,
   authRequiredWithIntegrationKey,
   authOptional,
+  authOptionalWithIntegrationKey,
   parseBearerToken,
   verifyStorageToken,
   verifyIngestToken,

@@ -23,6 +23,7 @@ import { BizdataScopePickerModal } from '@/components/BizdataScopePicker';
 import { TableActionButton, TableActions, TABLE_ACTION_COLUMN_BASE } from '@/components/TableActions';
 import { getApplications } from '@/services/EADAF/api/applications';
 import { getRoles } from '@/services/EADAF/api/roles';
+import { getApiServiceAccessRuleOptions } from '@/services/EADAF/api/apiServiceAccessRules';
 import {
   deleteStorageBucket,
   getStorageBuckets,
@@ -48,6 +49,9 @@ const BucketsPage: React.FC = () => {
   const [policySameApp, setPolicySameApp] = useState(false);
   const [policyRoles, setPolicyRoles] = useState(false);
   const [policyScope, setPolicyScope] = useState(false);
+  const [policyIntegrationKeys, setPolicyIntegrationKeys] = useState(false);
+  const [integrationKeyIds, setIntegrationKeyIds] = useState<string[]>([]);
+  const [thirdPartyOptions, setThirdPartyOptions] = useState<Array<{ label: string; value: string }>>([]);
   const [roleIds, setRoleIds] = useState<string[]>([]);
   const [roleOptions, setRoleOptions] = useState<Array<{ label: string; value: string }>>([]);
   const [form] = Form.useForm();
@@ -55,6 +59,25 @@ const BucketsPage: React.FC = () => {
   const chatPrompts = useMemo(() => buildStorageBucketPrompts(references), [references]);
   useAIChatPrompts(chatPrompts);
   const search = useProTableSearchCollapse('file-storage.buckets');
+
+  // 第三方应用（集成密钥）选项：供「允许的第三方应用」白名单选择
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await getApiServiceAccessRuleOptions();
+        if (!isApiSuccess(res)) return;
+        const apps = res.data?.thirdPartyApplications || [];
+        setThirdPartyOptions(
+          apps.map((app) => ({
+            label: app.applicationName ? `${app.name}（${app.applicationName}）` : app.name,
+            value: String(app.id),
+          })),
+        );
+      } catch {
+        setThirdPartyOptions([]);
+      }
+    })();
+  }, []);
 
   useEffect(() => {
     if (!policyRoles) return;
@@ -70,8 +93,10 @@ const BucketsPage: React.FC = () => {
     setPolicySameApp(false);
     setPolicyRoles(false);
     setPolicyScope(false);
+    setPolicyIntegrationKeys(false);
     setRoleIds([]);
     setScopeCodes([]);
+    setIntegrationKeyIds([]);
     form.resetFields();
     form.setFieldsValue({ accessMode: 'authenticated', status: 'ACTIVE' });
     setModalOpen(true);
@@ -87,8 +112,10 @@ const BucketsPage: React.FC = () => {
     setPolicySameApp(!!restrictions.same_application);
     setPolicyRoles(!!restrictions.role_ids?.length);
     setPolicyScope(!!restrictions.scope_codes?.length);
+    setPolicyIntegrationKeys(!!restrictions.integration_key_ids?.length);
     setRoleIds(restrictions.role_ids || []);
     setScopeCodes(restrictions.scope_codes || []);
+    setIntegrationKeyIds((restrictions.integration_key_ids || []).map(String));
     form.setFieldsValue({
       code: record.code,
       name: record.name,
@@ -104,6 +131,7 @@ const BucketsPage: React.FC = () => {
     same_application: policySameApp,
     role_ids: policyRoles ? roleIds : [],
     scope_codes: policyScope ? scopeCodes : [],
+    integration_key_ids: policyIntegrationKeys ? integrationKeyIds : [],
   });
 
   const validatePolicies = () => {
@@ -115,6 +143,10 @@ const BucketsPage: React.FC = () => {
     }
     if (policyScope && !scopeCodes.length) {
       message.error('已启用 Scope 限制但未选择 Scope');
+      return false;
+    }
+    if (policyIntegrationKeys && !integrationKeyIds.length) {
+      message.error('已启用第三方应用白名单但未选择应用');
       return false;
     }
     return true;
@@ -293,6 +325,22 @@ const BucketsPage: React.FC = () => {
                         选择 Scope
                       </Button>
                     </Space>
+                  )}
+                  <Checkbox
+                    checked={policyIntegrationKeys}
+                    onChange={(e) => setPolicyIntegrationKeys(e.target.checked)}
+                  >
+                    允许第三方应用（集成密钥）上传/读取
+                  </Checkbox>
+                  {policyIntegrationKeys && (
+                    <Select
+                      mode="multiple"
+                      style={{ width: '100%' }}
+                      placeholder="选择外部应用"
+                      value={integrationKeyIds}
+                      onChange={setIntegrationKeyIds}
+                      options={thirdPartyOptions}
+                    />
                   )}
                 </Space>
               </Form.Item>
