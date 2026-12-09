@@ -1,6 +1,7 @@
 import {
   DeleteOutlined,
   EditOutlined,
+  FolderOpenOutlined,
   PlusOutlined,
 } from '@ant-design/icons';
 import {
@@ -17,6 +18,7 @@ import { UrlSyncedProTable } from '@/components/UrlSyncedProTable';
 import { Button, Checkbox, Form, Select, Space, Tag } from 'antd';
 import { message, modal } from '@/utils/antdAppApis';
 import React, { useEffect, useRef, useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAIChatPrompts, useChatReference } from '@eadaf/ai-base';
 import { buildStorageBucketPrompts } from '@/ai/pageChatPrompts';
 import { BizdataScopePickerModal } from '@/components/BizdataScopePicker';
@@ -55,6 +57,11 @@ const BucketsPage: React.FC = () => {
   const [roleIds, setRoleIds] = useState<string[]>([]);
   const [roleOptions, setRoleOptions] = useState<Array<{ label: string; value: string }>>([]);
   const [form] = Form.useForm();
+  const navigate = useNavigate();
+  const openBucketFiles = (record: BucketRecord) => {
+    if (!record.bucketId) return;
+    navigate(`/file_storage/browser?bucketId=${encodeURIComponent(record.bucketId)}`);
+  };
   const { references } = useChatReference();
   const chatPrompts = useMemo(() => buildStorageBucketPrompts(references), [references]);
   useAIChatPrompts(chatPrompts);
@@ -225,38 +232,44 @@ const BucketsPage: React.FC = () => {
           },
           {
             ...TABLE_ACTION_COLUMN_BASE,
-            width: 70,
-            render: (_, record) =>
-              record.isSystem ? (
-                <TableActions>
+            width: 120,
+            render: (_, record) => (
+              <TableActions>
+                <TableActionButton
+                  title="查看文件"
+                  icon={<FolderOpenOutlined />}
+                  onClick={() => openBucketFiles(record)}
+                />
+                {record.isSystem ? (
                   <Tag color="purple">系统内置</Tag>
-                </TableActions>
-              ) : (
-                <TableActions>
-                  <TableActionButton
-                    title="编辑"
-                    icon={<EditOutlined />}
-                    onClick={() => openEdit(record)}
-                  />
-                  <TableActionButton
-                    title="删除"
-                    danger
-                    icon={<DeleteOutlined />}
-                    onClick={() => {
-                      modal.confirm({
-                        title: '确认删除该 Bucket？',
-                        onOk: async () => {
-                          const res = await deleteStorageBucket(record.bucketId!);
-                          if (isApiSuccess(res)) {
-                            message.success('已删除');
-                            actionRef.current?.reload();
-                          }
-                        },
-                      });
-                    }}
-                  />
-                </TableActions>
-              ),
+                ) : (
+                  <>
+                    <TableActionButton
+                      title="编辑"
+                      icon={<EditOutlined />}
+                      onClick={() => openEdit(record)}
+                    />
+                    <TableActionButton
+                      title="删除"
+                      danger
+                      icon={<DeleteOutlined />}
+                      onClick={() => {
+                        modal.confirm({
+                          title: '确认删除该 Bucket？',
+                          onOk: async () => {
+                            const res = await deleteStorageBucket(record.bucketId!);
+                            if (isApiSuccess(res)) {
+                              message.success('已删除');
+                              actionRef.current?.reload();
+                            }
+                          },
+                        });
+                      }}
+                    />
+                  </>
+                )}
+              </TableActions>
+            ),
           },
         ]}
       />
