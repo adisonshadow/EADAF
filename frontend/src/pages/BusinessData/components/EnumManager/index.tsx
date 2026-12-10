@@ -18,6 +18,7 @@ import {
   message,
 } from 'antd';
 import React, { useMemo, useState } from 'react';
+import { AppIcon } from '@/components/AppIcon';
 import { deleteBusinessDataEnum } from '@/services/EADAF/api/businessData';
 import { useInitialState } from '@/providers/InitialStateProvider';
 import MetadataEditor from '../MetadataEditor';
@@ -118,9 +119,14 @@ const EnumManager: React.FC<EnumManagerProps> = ({ enums, open, onClose, onRefre
             <Button type="link" size="small" icon={<EditOutlined />} onClick={() => openEdit(r)} />
           </Tooltip>
           {metadataEnabled ? (
-            <Button type="link" size="small" onClick={() => setMetadataEnum(r)}>
-              元数据
-            </Button>
+            <Tooltip title="元数据">
+              <Button
+                type="link"
+                size="small"
+                icon={<AppIcon icon="ant-design:book-outlined" />}
+                onClick={() => setMetadataEnum(r)}
+              />
+            </Tooltip>
           ) : null}
           <Popconfirm title="确定删除该枚举？" onConfirm={() => handleDelete(r.id!)}>
             <Button type="link" size="small" danger icon={<DeleteOutlined />} />
@@ -170,9 +176,14 @@ const EnumManager: React.FC<EnumManagerProps> = ({ enums, open, onClose, onRefre
               <Button type="link" size="small" icon={<EditOutlined />} onClick={() => openEdit(r)} />
             </Tooltip>
             {metadataEnabled ? (
-              <Button type="link" size="small" onClick={() => setMetadataEnum(r)}>
-                元数据
-              </Button>
+              <Tooltip title="元数据">
+                <Button
+                  type="link"
+                  size="small"
+                  icon={<AppIcon icon="ant-design:book-outlined" />}
+                  onClick={() => setMetadataEnum(r)}
+                />
+              </Tooltip>
             ) : null}
             <Popconfirm title="确定删除该枚举？" onConfirm={() => handleDelete(r.id!)}>
               <Button type="link" size="small" danger icon={<DeleteOutlined />} />

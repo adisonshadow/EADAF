@@ -1,31 +1,12 @@
 import type { ReactNode } from 'react';
-import {
-  ApiOutlined,
-  AuditOutlined,
-  BuildOutlined,
-  CloudSyncOutlined,
-  CloudUploadOutlined,
-  DatabaseOutlined,
-  DeploymentUnitOutlined,
-  FolderOutlined,
-  HeartOutlined,
-  HomeOutlined,
-  PartitionOutlined,
-  RobotOutlined,
-  SettingOutlined,
-  SafetyCertificateOutlined,
-  SwapOutlined,
-  TeamOutlined,
-  UserOutlined,
-  CloseCircleFilled,
-  ExclamationCircleFilled,
-} from '@ant-design/icons';
+import { CloseCircleFilled, ExclamationCircleFilled } from '@ant-design/icons';
 import type { MenuDataItem } from '@ant-design/pro-components';
 import { ProLayout } from '@ant-design/pro-components';
 import { Badge, Result, theme } from 'antd';
 import { cloneElement, isValidElement, Suspense, useCallback, useEffect, useMemo, type ReactElement } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import AnimatedOutlet from '@/components/AnimatedOutlet';
+import { AppIcon } from '@/components/AppIcon';
 import { AvatarDropdown, Footer } from '@/components';
 import defaultSettings from '../../config/defaultSettings';
 import {
@@ -34,31 +15,12 @@ import {
   findRouteMeta,
   menuContainsPath,
 } from '@/routes/config';
+import type { MenuIconName } from '@/routes/menuTree';
 import { useInitialState } from '@/providers/InitialStateProvider';
 import { useUiTheme } from '@/theme/uiTheme';
 import { useSystemHealth } from '@/hooks/useSystemHealth';
 import { recordRecentVisit } from '@/utils/recentVisits';
 import { pathAllowedWhenThreeMember } from '@/utils/threeMember';
-
-const iconMap: Record<string, ReactNode> = {
-  HomeOutlined: <HomeOutlined />,
-  TeamOutlined: <TeamOutlined />,
-  AuditOutlined: <AuditOutlined />,
-  PartitionOutlined: <PartitionOutlined />,
-  FolderOutlined: <FolderOutlined />,
-  HeartOutlined: <HeartOutlined />,
-  DatabaseOutlined: <DatabaseOutlined />,
-  ApiOutlined: <ApiOutlined />,
-  DeploymentUnitOutlined: <DeploymentUnitOutlined />,
-  RobotOutlined: <RobotOutlined />,
-  SettingOutlined: <SettingOutlined />,
-  SafetyCertificateOutlined: <SafetyCertificateOutlined />,
-  UserOutlined: <UserOutlined />,
-  CloudSyncOutlined: <CloudSyncOutlined />,
-  SwapOutlined: <SwapOutlined />,
-  CloudUploadOutlined: <CloudUploadOutlined />,
-  BuildOutlined: <BuildOutlined />,
-};
 
 type DecoratedMenuItem = MenuDataItem & { menuLevel?: number };
 
@@ -74,12 +36,13 @@ function decorateMenu(
 ): DecoratedMenuItem[] {
   return items.map((item) => {
     const isHealth = item.path === '/system/health';
-    const baseIcon = typeof item.icon === 'string' ? iconMap[item.icon] : item.icon;
+    const baseIcon =
+      typeof item.icon === 'string' ? <AppIcon icon={item.icon as MenuIconName} /> : item.icon;
     // 系统健康有异常时，把角标挂在菜单图标上（不占用 name，name 保持 string）
     const icon =
       isHealth && health?.severity && health.count > 0 ? (
         <Badge count={health.count} size="small" color={health.color}>
-          {health.icon ?? <HeartOutlined />}
+          {health.icon ?? <AppIcon icon="ant-design:heart-outlined" />}
         </Badge>
       ) : (
         baseIcon

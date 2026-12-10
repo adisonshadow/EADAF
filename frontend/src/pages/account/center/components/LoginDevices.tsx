@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Empty, Popconfirm, Space, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Empty, Popconfirm, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
+import { AppIcon } from '@/components/AppIcon';
 import { message } from '@/utils/antdAppApis';
 import { history } from '@/utils/navigation';
 import { clearAuth, clearSsoSid } from '@/utils/auth';
@@ -186,7 +187,11 @@ const LoginDevices: React.FC = () => {
             key: 'action',
             render: (_: unknown, record) =>
               record.current ? (
-                <Typography.Text type="secondary">当前会话请用"退出"</Typography.Text>
+                <Tooltip title="当前会话请用右上角「退出」">
+                  <Typography.Text type="secondary">
+                    <AppIcon icon="ant-design:lock-outlined" />
+                  </Typography.Text>
+                </Tooltip>
               ) : (
                 <Popconfirm
                   title="撤销该设备的登录态？"
@@ -195,9 +200,14 @@ const LoginDevices: React.FC = () => {
                   cancelText="取消"
                   onConfirm={() => void revokeOne(record.sid)}
                 >
-                  <Button type="link" danger loading={revoking === record.sid}>
-                    撤销
-                  </Button>
+                  <Tooltip title="撤销登录态">
+                    <Button
+                      type="link"
+                      danger
+                      loading={revoking === record.sid}
+                      icon={<AppIcon icon="ant-design:logout-outlined" />}
+                    />
+                  </Tooltip>
                 </Popconfirm>
               ),
           },

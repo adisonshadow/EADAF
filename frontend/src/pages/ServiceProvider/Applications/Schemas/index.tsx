@@ -77,7 +77,6 @@ const baseFields: MixedFieldType[] = [
     ifShowInTable: true,
     ifShowInDetail: true,
     ifShowInForm: true,
-    width: 150,
   },
   {
     title: "缩写简称",
@@ -91,7 +90,7 @@ const baseFields: MixedFieldType[] = [
     ifShowInTable: true,
     ifShowInDetail: true,
     ifShowInForm: true,
-    width: 120,
+    width: 140,
   },
   {
     title: "应用 Logo",

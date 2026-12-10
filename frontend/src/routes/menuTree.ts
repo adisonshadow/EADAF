@@ -1,3 +1,5 @@
+import type { IconName } from '@/components/AppIcon';
+
 /**
  * 全站导航菜单树 —— 菜单的唯一事实源。
  *
@@ -11,25 +13,11 @@
  * 注意：改这里必须同步页头文案与 docs（方案 3.6「改名不是只改菜单」）。
  */
 
-/** 菜单图标名 → AppLayout 的 iconMap（字符串便于本文件保持纯数据、可被 node 脚本引用） */
-export type MenuIconName =
-  | 'HomeOutlined'
-  | 'TeamOutlined'
-  | 'AuditOutlined'
-  | 'PartitionOutlined'
-  | 'FolderOutlined'
-  | 'HeartOutlined'
-  | 'DatabaseOutlined'
-  | 'ApiOutlined'
-  | 'DeploymentUnitOutlined'
-  | 'RobotOutlined'
-  | 'SettingOutlined'
-  | 'SafetyCertificateOutlined'
-  | 'UserOutlined'
-  | 'CloudSyncOutlined'
-  | 'SwapOutlined'
-  | 'CloudUploadOutlined'
-  | 'BuildOutlined';
+/**
+ * 菜单图标名 = Iconify 图标名（见 components/AppIcon/icons.json）。
+ * 收窄成已收录图标的联合类型：名字写错编译期就报，不会静默渲染成空白。
+ */
+export type MenuIconName = IconName;
 
 /** 依赖的系统功能 / 环境；不满足时整项不渲染 */
 export type MenuFeature = 'metadataEnabled' | 'threeMemberEnabled' | 'devMode';
@@ -60,7 +48,7 @@ export const EADAF_MENU: MenuNode[] = [
   {
     key: 'home',
     label: '工作台',
-    icon: 'HomeOutlined',
+    icon: 'ant-design:dashboard-filled',
     path: '/dashboard',
     // 四种身份（含三员）都可见；工作台内容按权限裁剪
     duty: ['business', 'system_admin', 'security_admin', 'auditor'],
@@ -68,7 +56,7 @@ export const EADAF_MENU: MenuNode[] = [
   {
     key: 'data',
     label: '数据开发',
-    icon: 'DatabaseOutlined',
+    icon: 'lucide-extended:graph-star-filled',
     menuCode: 'business_data:manage',
     children: [
       { key: 'data.model', label: '数据模型', path: '/business_data/model-design' },
@@ -99,7 +87,7 @@ export const EADAF_MENU: MenuNode[] = [
   {
     key: 'api',
     label: 'API 与集成',
-    icon: 'ApiOutlined',
+    icon: 'ant-design:api-filled',
     menuCode: 'api_services:manage',
     children: [
       { key: 'api.services', label: 'API 服务', path: '/api_services/list' },
@@ -111,14 +99,14 @@ export const EADAF_MENU: MenuNode[] = [
   {
     key: 'app',
     label: '平台应用',
-    icon: 'PartitionOutlined',
+    icon: 'ri:function-ai-fill',
     menuCode: 'service_provider:manage',
     path: '/service_provider',
   },
   {
     key: 'files',
     label: '文件存储',
-    icon: 'FolderOutlined',
+    icon: 'material-symbols:home-storage',
     menuCode: 'file_storage:manage',
     children: [
       { key: 'files.buckets', label: '存储桶', path: '/file_storage/buckets' },
@@ -128,7 +116,7 @@ export const EADAF_MENU: MenuNode[] = [
   {
     key: 'ai',
     label: 'AI 能力',
-    icon: 'RobotOutlined',
+    icon: 'ri:chat-ai-fill',
     menuCode: 'ai_management:manage',
     children: [
       { key: 'ai.providers', label: '模型服务商', path: '/ai_management/providers' },
@@ -142,7 +130,7 @@ export const EADAF_MENU: MenuNode[] = [
   {
     key: 'iam',
     label: '身份与权限',
-    icon: 'TeamOutlined',
+    icon: 'fa7-solid:user-group',
     children: [
       {
         key: 'iam.users',
@@ -191,7 +179,7 @@ export const EADAF_MENU: MenuNode[] = [
   {
     key: 'ops',
     label: '系统运维',
-    icon: 'SettingOutlined',
+    icon: 'tabler:settings-2-filled',
     menuCode: 'system:manage',
     children: [
       {
@@ -217,25 +205,26 @@ export const EADAF_MENU: MenuNode[] = [
       // 平台数据导出/导入 → 应用数据导出/导入 → 平台打包 → 应用打包。
       // 二级菜单的 icon 会被 ProLayout 默认丢掉，由 AppLayout.menuItemRender 补渲染；
       // 顺序与图标回归见 ai/semanticRoutes.verify.ts。
+      // 图标名必须在 components/AppIcon/icons.json 收录，新增/改名后跑 pnpm icons:sync。
       {
         key: 'ops.platformData',
         label: '平台数据导出/导入',
         path: '/app_deployment/platform-data',
-        icon: 'CloudSyncOutlined',
+        icon: 'hugeicons:database',
         menuCode: 'app_deployment:manage',
       },
       {
         key: 'ops.appData',
         label: '应用数据导出/导入',
         path: '/app_deployment/app-data',
-        icon: 'SwapOutlined',
+        icon: 'hugeicons:database-01',
         menuCode: 'app_deployment:manage',
       },
       {
         key: 'ops.packPlatform',
         label: '平台打包',
         path: '/app_deployment/publish-platform',
-        icon: 'CloudUploadOutlined',
+        icon: 'stash:pack',
         menuCode: 'app_deployment:manage',
         // requiresFeature: 'devMode',
       },
@@ -243,7 +232,7 @@ export const EADAF_MENU: MenuNode[] = [
         key: 'ops.packApp',
         label: '应用打包',
         path: '/app_deployment/publish-app',
-        icon: 'BuildOutlined',
+        icon: 'uix-sharp:case-pack',
         menuCode: 'app_deployment:manage',
        // requiresFeature: 'devMode',
       },
@@ -261,7 +250,7 @@ export const EADAF_MENU: MenuNode[] = [
   {
     key: 'three',
     label: '三员',
-    icon: 'SafetyCertificateOutlined',
+    icon: 'fa6-solid:user-secret',
     menuCode: 'three_member:manage',
     requiresFeature: 'threeMemberEnabled',
     children: [

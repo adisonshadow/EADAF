@@ -133,3 +133,28 @@ html[data-theme='dark'] .ant-menu-submenu-popup .ant-menu {
 .ant-menu-submenu-popup .ant-pro-base-menu-vertical-item-title {
     align-items: center !important;
 }
+
+/* 一级导航（顶部 / 左侧）文字与图标放大一档。
+   图标是 AppIcon 的 1em，跟随 item 字号，所以只改字号就能一起放大。
+   顶部：菜单根节点带 ant-pro-base-menu-horizontal；
+   左侧：ProLayout 展开时内部模式叫 inline（收起才是 vertical），所以锚定侧栏容器 + 菜单根节点，
+   避免再按模式写死。只选中菜单根节点的直接子项，二级菜单、下拉项不放大。 */
+.ant-menu.ant-pro-base-menu-horizontal > .ant-menu-item,
+.ant-menu.ant-pro-base-menu-horizontal > .ant-menu-submenu > .ant-menu-submenu-title,
+.ant-pro-sider .ant-menu-root > .ant-menu-item,
+.ant-pro-sider .ant-menu-root > .ant-menu-submenu > .ant-menu-submenu-title {
+    font-size: 16px !important;
+}
+
+/* 表格操作列按钮（components/TableActions）图标统一 14px。
+   这是操作列的唯一尺寸出口：页面里不要再单独传 size。
+   按钮本身仍是 antd small 的 24px 热区，图标尺寸不改变列宽；
+   @ant-design/icons 的 .anticon 与 AppIcon 的 svg 都按这个尺寸渲染。 */
+.table-action-btn .anticon {
+    font-size: 14px !important;
+}
+
+.table-action-btn > .ant-btn-icon > svg {
+    width: 14px !important;
+    height: 14px !important;
+}

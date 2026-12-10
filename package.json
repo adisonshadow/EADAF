@@ -1,6 +1,6 @@
 {
   "name": "EADAF-monorepo",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "scripts": {
     "dev": "node scripts/dev.cjs",
@@ -23,6 +23,7 @@
     "sync:off": "node scripts/sync.cjs off",
     "sync:status": "node scripts/sync.cjs status",
     "sync:help": "node scripts/sync.cjs help",
+    "icons:sync": "node scripts/sync-iconify-icons.mjs",
     "check:ai-bundle": "node scripts/check-ai-bundle.cjs"
   },
   "devDependencies": {

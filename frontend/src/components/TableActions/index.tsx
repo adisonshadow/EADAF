@@ -23,12 +23,19 @@ type TableActionButtonProps = ButtonProps & {
   title: string;
 };
 
-export function TableActionButton({ title, onClick, ...rest }: TableActionButtonProps) {
+export function TableActionButton({
+  title,
+  onClick,
+  className,
+  ...rest
+}: TableActionButtonProps) {
   return (
     <Tooltip title={title}>
       <Button
         type="link"
         size="small"
+        // 图标尺寸由 overrides.scss 的 .table-action-btn 统一控制，调用方不用单独传 size
+        className={['table-action-btn', className].filter(Boolean).join(' ')}
         onClick={(e) => {
           e.stopPropagation();
           onClick?.(e);

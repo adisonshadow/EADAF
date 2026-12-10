@@ -1,5 +1,6 @@
-import { Button, Empty, Form, Input, Modal, Select, Table } from 'antd';
+import { Button, Empty, Form, Input, Modal, Select, Table, Tooltip } from 'antd';
 import { message } from '@/utils/antdAppApis';
+import { AppIcon } from '@/components/AppIcon';
 import React, { forwardRef, useImperativeHandle, useState } from 'react';
 import { deleteBusinessDataRelation, postBusinessDataRelation } from '@/services/EADAF/api/businessData';
 import { getApiErrorMessage, isApiSuccess } from '@/utils/apiResponse';
@@ -95,15 +96,16 @@ const RelationManager = forwardRef<RelationManagerRef, RelationManagerProps>(
             {
               title: '操作',
               render: (_, r) => (
-                <Button
-                  type="link"
-                  danger
-                  size="small"
-                  disabled={entity.isLocked}
-                  onClick={() => deleteBusinessDataRelation(r.id!).then(onRefresh)}
-                >
-                  删除
-                </Button>
+                <Tooltip title="删除">
+                  <Button
+                    type="link"
+                    danger
+                    size="small"
+                    disabled={entity.isLocked}
+                    icon={<AppIcon icon="ant-design:delete-outlined" />}
+                    onClick={() => deleteBusinessDataRelation(r.id!).then(onRefresh)}
+                  />
+                </Tooltip>
               ),
             },
           ]}
