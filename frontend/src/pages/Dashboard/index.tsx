@@ -337,11 +337,11 @@ export default function DashboardPage() {
       ...(stats.modelValidation && stats.modelValidation.total > 0
         ? [{
           key: 'modelValidation',
-          title: '检验通过',
+          title: '检验通过实体',
           value: stats.modelValidation.validated,
           hint: stats.modelValidation.unvalidated > 0
-            ? `未通过 ${stats.modelValidation.unvalidated}`
-            : '全部通过',
+            ? `未通过实体 ${stats.modelValidation.unvalidated}`
+            : '全部实体通过',
           icon: <SafetyCertificateOutlined />,
           color: stats.modelValidation.unvalidated > 0 ? '#faad14' : '#52c41a',
           path: '/business_data/model-design',

@@ -92,6 +92,7 @@ export default function ThreeMemberApprovalsPage() {
           {
             title: '操作',
             width: 90,
+            align: 'center',
             render: (_, record) => (
               <Space size={0}>
                 <TableActionButton

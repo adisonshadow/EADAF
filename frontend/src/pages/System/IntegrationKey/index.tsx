@@ -413,6 +413,7 @@ const IntegrationKeyPage: React.FC = () => {
       key: 'actions',
       width: 110,
       fixed: 'right',
+      align: 'center',
       render: (_, record) => (
         <Space size={0}>
           <TableActionButton

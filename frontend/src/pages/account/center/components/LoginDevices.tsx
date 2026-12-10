@@ -185,6 +185,7 @@ const LoginDevices: React.FC = () => {
           {
             title: '操作',
             key: 'action',
+            align: 'center',
             render: (_: unknown, record) =>
               record.current ? (
                 <Tooltip title="当前会话请用右上角「退出」">

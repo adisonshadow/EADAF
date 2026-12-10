@@ -106,6 +106,35 @@ function collectEntitiesUnderScope(
     .sort((a, b) => String(a.code).localeCompare(String(b.code)));
 }
 
+/**
+ * 逐级向上汇总校验结果：一个 Scope 下所有下级实体都通过模型校验时，
+ * 这个 Scope 也算通过；子 Scope 全通过时父 Scope 才通过（域同理）。
+ * 不含任何实体的 Scope 不算通过。
+ */
+function computeScopeValidation(nodes: ScopeTreeItem[]): Map<string, boolean> {
+  const result = new Map<string, boolean>();
+
+  const visit = (node: ScopeTreeItem): { total: number; validated: number } => {
+    if (!node.isScopeNode) {
+      const validated = node.entity ? isEntityModelValidated(node.entity) : false;
+      return { total: 1, validated: validated ? 1 : 0 };
+    }
+
+    let total = 0;
+    let validated = 0;
+    for (const child of node.children ?? []) {
+      const childStat = visit(child);
+      total += childStat.total;
+      validated += childStat.validated;
+    }
+    result.set(node.code, total > 0 && validated === total);
+    return { total, validated };
+  };
+
+  nodes.forEach(visit);
+  return result;
+}
+
 function formatEntityListText(entities: API.BusinessDataEntity[]): string {
   return entities
     .map((e) => {
@@ -134,10 +163,12 @@ const ScopeEntityTree: React.FC<ScopeEntityTreeProps> = ({
   const { addReference } = useChatReference();
   const [collapsedScopes, setCollapsedScopes] = useState<Set<string>>(() => readCollapsedScopes());
 
+  const tree = useMemo(() => buildScopeTree(entities), [entities]);
   const tableData = useMemo(
-    () => flattenVisible(buildScopeTree(entities), collapsedScopes),
-    [entities, collapsedScopes],
+    () => flattenVisible(tree, collapsedScopes),
+    [tree, collapsedScopes],
   );
+  const scopeValidation = useMemo(() => computeScopeValidation(tree), [tree]);
 
   const toggleScopeCollapse = useCallback((scopeCode: string) => {
     setCollapsedScopes((prev) => {
@@ -215,6 +246,11 @@ const ScopeEntityTree: React.FC<ScopeEntityTreeProps> = ({
                     onOpenScopeDoc?.(record.code);
                   }}
                 />
+              </Tooltip>
+            )}
+            {record.isScopeNode && scopeValidation.get(record.code) && (
+              <Tooltip title="下级实体已全部通过模型校验">
+                <CheckCircleOutlined style={{ color: 'rgb(3 176 0)' }} />
               </Tooltip>
             )}
             {!record.isScopeNode && record.entity && (

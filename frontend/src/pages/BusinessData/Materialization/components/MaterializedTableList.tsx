@@ -107,6 +107,7 @@ const MaterializedTableList: React.FC<MaterializedTableListProps> = ({
       title: '操作',
       width: 90,
       fixed: 'right',
+      align: 'center',
       render: (_, r) => (
         <Space size={0}>
           <TableActionButton

@@ -116,6 +116,7 @@ const IndexManager = forwardRef<IndexManagerRef, IndexManagerProps>(
       {
         title: '操作',
         width: 100,
+        align: 'center',
         render: (_, record) => (
           <Space>
             <Button
