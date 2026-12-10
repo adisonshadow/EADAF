@@ -10,6 +10,7 @@ const apiServiceExecutionService = require('../../apiService/apiServiceExecution
 const { emitApiInvokeEvents } = require('../../apiService/apiServiceInvokeService');
 const { runWithEventDepth } = require('../eventContext');
 const { interpolateValue } = require('./httpRequestAction');
+const logger = require('../../../utils/logger');
 
 async function executeInternalApiAction(actionConfig = {}, envelope) {
   const apiServiceId = String(actionConfig.apiServiceId || '').trim();
@@ -56,6 +57,22 @@ async function executeInternalApiAction(actionConfig = {}, envelope) {
   });
 
   const executable = result?.executable !== false;
+
+  // 内部调用同样要触发绑定在该服务上的「推送外部」（与 HTTP 调用层行为一致）：
+  // 出站推送模块只挂在 HTTP 调用链上，内部编排调用原来会漏推。
+  // 服务不可执行（被策略拦住/未就绪）时不推，避免把空结果发出去；失败只记日志，不影响钩子主流程。
+  if (executable) {
+    try {
+      const triggerOutbound = require('../../outboundWebhook/outboundWebhookService').triggerByApiService;
+      const outboundPayload = (result && typeof result === 'object' && result.preview !== undefined)
+        ? result.preview
+        : result;
+      await triggerOutbound(apiServiceId, outboundPayload);
+    } catch (error) {
+      logger.warn('[hook] 内部调用触发推送外部失败（不影响钩子）', { apiServiceId, message: error.message });
+    }
+  }
+
   return {
     ok: executable,
     output: {
