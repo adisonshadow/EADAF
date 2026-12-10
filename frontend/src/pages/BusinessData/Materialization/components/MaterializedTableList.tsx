@@ -1,5 +1,7 @@
-import { Badge, Button, Space, Tooltip } from 'antd';
+import { Badge, Space, Tooltip } from 'antd';
 import UrlSyncedProTable from '@/components/UrlSyncedProTable';
+import { AppIcon } from '@/components/AppIcon';
+import { TableActionButton } from '@/components/TableActions';
 import type { ProColumns } from '@ant-design/pro-components';
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -103,30 +105,26 @@ const MaterializedTableList: React.FC<MaterializedTableListProps> = ({
     },
     {
       title: '操作',
-      width: 140,
+      width: 90,
       fixed: 'right',
       render: (_, r) => (
         <Space size={0}>
-          <Button
-            type="link"
-            size="small"
+          <TableActionButton
+            title="表结构"
+            icon={<AppIcon icon="ant-design:table-outlined" />}
             onClick={() =>
               navigate(
                 materializedTableBrowseUrl(r.entityId!, 'schema', r.connectionId || undefined),
               )
             }
-          >
-            表结构
-          </Button>
-          <Button
-            type="link"
-            size="small"
+          />
+          <TableActionButton
+            title="数据"
+            icon={<AppIcon icon="ant-design:database-outlined" />}
             onClick={() =>
               navigate(materializedTableBrowseUrl(r.entityId!, 'data', r.connectionId || undefined))
             }
-          >
-            数据
-          </Button>
+          />
         </Space>
       ),
     },

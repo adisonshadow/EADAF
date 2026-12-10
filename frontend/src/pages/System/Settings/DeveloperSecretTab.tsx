@@ -26,6 +26,8 @@ import { getApiData, isApiSuccess } from '@/utils/apiResponse';
 import { message, modal } from '@/utils/antdAppApis';
 import { isSuperAdmin } from '@/utils/auth';
 import { useInitialState } from '@/providers/InitialStateProvider';
+import { AppIcon } from '@/components/AppIcon';
+import { TableActionButton } from '@/components/TableActions';
 
 /** 密钥前缀展示：`eadaf_dev_xxxxxxxxxxxx_` 后省略 */
 function formatPrefix(prefix?: string) {
@@ -242,20 +244,28 @@ export const DeveloperSecretTab: React.FC = () => {
       width: 180,
       render: (value?: string | null) => formatTime(value),
     },
+    // 操作按钮：图标 + Tooltip，与其他列表页保持一致
     {
       title: '操作',
       key: 'actions',
-      width: 160,
+      width: 90,
       fixed: 'right',
       render: (_, record) => (
-        <Space size="small">
-          <Button
-            size="small"
+        <Space size={0}>
+          <TableActionButton
+            title={record.status === 'ACTIVE' ? '禁用' : '启用'}
+            icon={
+              <AppIcon
+                icon={
+                  record.status === 'ACTIVE'
+                    ? 'ant-design:lock-outlined'
+                    : 'ant-design:unlock-outlined'
+                }
+              />
+            }
             loading={busyId === record.id}
             onClick={() => void handleStatus(record)}
-          >
-            {record.status === 'ACTIVE' ? '禁用' : '启用'}
-          </Button>
+          />
           <Popconfirm
             title="删除后立即失效，确定删除？"
             okText="删除"
@@ -263,9 +273,13 @@ export const DeveloperSecretTab: React.FC = () => {
             cancelText="取消"
             onConfirm={() => void handleDelete(record)}
           >
-            <Button size="small" danger disabled={busyId === record.id}>
-              删除
-            </Button>
+            <Button
+              type="link"
+              size="small"
+              danger
+              disabled={busyId === record.id}
+              icon={<AppIcon icon="ant-design:delete-outlined" />}
+            />
           </Popconfirm>
         </Space>
       ),

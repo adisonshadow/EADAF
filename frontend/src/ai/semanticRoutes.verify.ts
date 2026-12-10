@@ -18,6 +18,8 @@ import {
 } from '../routes/semanticRegistry';
 import { resolveSemanticRoutePath, isAllowedNavigationTarget } from './semanticRoutes';
 import { appRouteMeta, buildMenuData } from '../routes/config';
+import { EADAF_MENU, type MenuNode } from '../routes/menuTree';
+import { ICON_DATA } from '../components/AppIcon/icons.generated';
 import { pathAllowedWhenThreeMember } from '../utils/threeMember';
 import { PAGE_ELEMENTS } from '../routes/routeElements';
 import type { SemanticRoute } from '@eadaf/ai-base';
@@ -303,11 +305,25 @@ assert.deepEqual(
     .filter((c) => String(c.path).startsWith('/app_deployment/'))
     .map((c) => [c.path, c.icon]),
   [
-    ['/app_deployment/platform-data', 'CloudSyncOutlined'],
-    ['/app_deployment/app-data', 'SwapOutlined'],
-    ['/app_deployment/publish-platform', 'CloudUploadOutlined'],
-    ['/app_deployment/publish-app', 'BuildOutlined'],
+    ['/app_deployment/platform-data', 'hugeicons:database'],
+    ['/app_deployment/app-data', 'hugeicons:database-01'],
+    ['/app_deployment/publish-platform', 'stash:pack'],
+    ['/app_deployment/publish-app', 'uix-sharp:case-pack'],
   ],
+);
+
+// 菜单图标必须都在 AppIcon/icons.json 的收录范围内（漏收录线上会渲染成空白）
+const missingMenuIcons: string[] = [];
+(function walkMenuIcons(nodes: MenuNode[]) {
+  for (const node of nodes) {
+    if (node.icon && !(node.icon in ICON_DATA)) missingMenuIcons.push(`${node.key}: ${node.icon}`);
+    if (node.children?.length) walkMenuIcons(node.children);
+  }
+})(EADAF_MENU);
+assert.deepEqual(
+  missingMenuIcons,
+  [],
+  `菜单图标未收录，改 frontend/src/components/AppIcon/icons.json 后跑 pnpm icons:sync：${missingMenuIcons.join(', ')}`,
 );
 
 // 三员开启：审计员只看到「工作台」「系统运维（日志/健康）」和「三员（审计）」，不再落到 403

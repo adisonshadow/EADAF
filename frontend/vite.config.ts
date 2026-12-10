@@ -181,6 +181,9 @@ export default defineConfig({
       'react/jsx-runtime',
       'react/jsx-dev-runtime',
       'react-is',
+      // 图标包很大：如果等首次访问才按需发现，Vite 会重新 optimize 并让已经打开的页面
+      // 吃到 504 Outdated Optimize Dep（整页白屏）。放进 include 让它启动时就预打包。
+      '@iconify/react/offline',
     ],
   },
   server: {

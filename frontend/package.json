@@ -25,6 +25,7 @@
     "@ant-design/x-sdk": "^2.8.0",
     "@antv/g6": "^5.1.1",
     "@eadaf/ai-base": "workspace:*",
+    "@iconify/react": "^6.0.5",
     "@milkdown/crepe": "^7.21.2",
     "@milkdown/kit": "^7.21.2",
     "@milkdown/react": "^7.21.2",

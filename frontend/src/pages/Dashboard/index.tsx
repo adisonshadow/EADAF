@@ -511,9 +511,7 @@ export default function DashboardPage() {
                 loading={refreshing}
                 aria-label="刷新工作台数据"
                 onClick={() => void load(true)}
-              >
-                刷新
-              </Button>
+              />
             </Tooltip>
           </div>
         </section>

@@ -1,6 +1,8 @@
 import { PageContainer } from '@ant-design/pro-components';
-import { Button, Input, Modal, Space, Table, Typography } from 'antd';
+import { Input, Modal, Space, Table, Typography } from 'antd';
 import { message } from '@/utils/antdAppApis';
+import { AppIcon } from '@/components/AppIcon';
+import { TableActionButton } from '@/components/TableActions';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   getThreeMemberApprovals,
@@ -89,30 +91,28 @@ export default function ThreeMemberApprovalsPage() {
           { title: '提交人', dataIndex: 'requesterName', width: 140 },
           {
             title: '操作',
-            width: 160,
+            width: 90,
             render: (_, record) => (
-              <Space>
-                <Button
-                  type="primary"
-                  size="small"
+              <Space size={0}>
+                <TableActionButton
+                  title="批准"
+                  icon={<AppIcon icon="ant-design:check-outlined" />}
                   onClick={() => {
                     setDecision('approve');
                     setComment('');
                     setTarget(record);
                   }}
-                >
-                  批准
-                </Button>
-                <Button
-                  size="small"
+                />
+                <TableActionButton
+                  title="驳回"
+                  danger
+                  icon={<AppIcon icon="ant-design:close-outlined" />}
                   onClick={() => {
                     setDecision('reject');
                     setComment('');
                     setTarget(record);
                   }}
-                >
-                  驳回
-                </Button>
+                />
               </Space>
             ),
           },

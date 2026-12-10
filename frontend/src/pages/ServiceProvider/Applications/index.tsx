@@ -1,16 +1,10 @@
 import {
-  DeleteOutlined,
-  EditOutlined,
   PlusOutlined,
   FileDoneOutlined,
-  PartitionOutlined,
   QuestionCircleOutlined,
-  ApiOutlined,
-  SecurityScanOutlined,
-  UserSwitchOutlined,
-  BulbOutlined,
   EyeOutlined,
 } from "@ant-design/icons";
+import { AppIcon } from '@/components/AppIcon';
 import {
   ActionType,
   PageContainer,
@@ -433,25 +427,28 @@ const Page: React.FC = () => {
         {
       ...TABLE_ACTION_COLUMN_BASE,
       dataIndex: "option",
-      width: 180,
+      // 7 个图标按钮：图标尺寸由 overrides.scss 的 .table-action-btn 统一控制（12px），
+      // 本页不再单独传 size；24px 热区 × 7，列宽 190 刚好放下
+      // 图标名必须先在 components/AppIcon/icons.json 收录，否则编译期报错
+      width: 190,
       render: (_: unknown, record: ApplicationRecord) => (
         <TableActions>
           <TableActionButton
             title="编辑"
             key="edit"
-            icon={<EditOutlined />}
+            icon={<AppIcon icon="ant-design:edit-outlined" />}
             onClick={() => navigate(`/service_provider/${record.application_id}/edit`)}
           />
           <TableActionButton
             title="顶层SKILL"
             key="top-level-skill"
-            icon={<BulbOutlined />}
+            icon={<AppIcon icon="fluent:lightbulb-sparkle-16-regular" />}
             onClick={() => navigate(`/service_provider/${record.application_id}/top-level-skill`)}
           />
           <TableActionButton
             title="密钥管理"
             key="key-management"
-            icon={<SecurityScanOutlined />}
+            icon={<AppIcon icon="boxicons:key" />}
             onClick={() => {
               setCurrentApplication(record);
               setKeyManagementModalVisible(true);
@@ -460,7 +457,7 @@ const Page: React.FC = () => {
           <TableActionButton
             title="Scope 设置"
             key="scope-config"
-            icon={<PartitionOutlined />}
+            icon={<AppIcon icon="tabler:binary-tree" />}
             disabled={record.code === SYSTEM_APPLICATION_CODE}
             onClick={() => {
               setCurrentApplication(record);
@@ -470,7 +467,7 @@ const Page: React.FC = () => {
           <TableActionButton
             title="API 配置"
             key="api-config"
-            icon={<ApiOutlined />}
+            icon={<AppIcon icon="ant-design:api-outlined" />}
             disabled={record.code === SYSTEM_APPLICATION_CODE}
             onClick={() => {
               setCurrentApplication(record);
@@ -494,7 +491,7 @@ const Page: React.FC = () => {
           <TableActionButton
             title="SSO 配置"
             key="sso-config"
-            icon={<UserSwitchOutlined />}
+            icon={<AppIcon icon="mdi:account-lock-open-outline" />}
             disabled={record.code === SYSTEM_APPLICATION_CODE}
             onClick={() => {
               setCurrentApplication(record);
@@ -527,7 +524,7 @@ const Page: React.FC = () => {
             title="删除"
             key="delete"
             danger
-            icon={<DeleteOutlined />}
+            icon={<AppIcon icon="ant-design:delete-outlined" />}
             disabled={record.code === SYSTEM_APPLICATION_CODE}
             onClick={() => {
               if (record.code === SYSTEM_APPLICATION_CODE) {
