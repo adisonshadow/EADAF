@@ -95,6 +95,7 @@ const RelationManager = forwardRef<RelationManagerRef, RelationManagerProps>(
             },
             {
               title: '操作',
+              align: 'center',
               render: (_, r) => (
                 <Tooltip title="删除">
                   <Button

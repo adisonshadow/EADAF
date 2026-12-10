@@ -109,6 +109,7 @@ const FieldList: React.FC<FieldListProps> = ({
       title: '操作',
       width: 48,
       fixed: 'right',
+      align: 'center',
       render: (_, record) => (
         <Dropdown
           disabled={disabled}

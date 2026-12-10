@@ -250,6 +250,7 @@ export const DeveloperSecretTab: React.FC = () => {
       key: 'actions',
       width: 90,
       fixed: 'right',
+      align: 'center',
       render: (_, record) => (
         <Space size={0}>
           <TableActionButton

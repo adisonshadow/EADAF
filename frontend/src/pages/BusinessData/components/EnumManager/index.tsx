@@ -113,6 +113,7 @@ const EnumManager: React.FC<EnumManagerProps> = ({ enums, open, onClose, onRefre
       title: '操作',
       width: 140,
       fixed: 'right' as const,
+      align: 'center' as const,
       render: (_: unknown, r: API.BusinessDataEnum) => (
         <Space size={0}>
           <Tooltip title="编辑">
@@ -167,6 +168,7 @@ const EnumManager: React.FC<EnumManagerProps> = ({ enums, open, onClose, onRefre
     {
       title: '操作',
       width: 140,
+      align: 'center' as const,
       render: (_: unknown, node: EnumTreeNode) => {
         if (!node.enumRecord) return null;
         const r = node.enumRecord;
