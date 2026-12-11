@@ -1,11 +1,31 @@
+/* 公开 API 文档页（/public/applications/:code/api-docs）的色板。
+ *
+ * 这几个页面是独立路由，不挂管理台外壳，但仍在全局 ConfigProvider 内：
+ * 浏览器 / 系统切到深色时 antd 会切 darkAlgorithm（文字变浅），
+ * 页面自己的底色如果还写死 #fff / #fafafa，就会出现「白底白字、字看不见」。
+ * 这里统一走 antd 的 CSS 变量，浅色 / 深色自动跟随；
+ * var() 的第二个参数只是变量还没注入时的浅色兜底。
+ */
 .application-api-catalog {
+  --api-docs-page-bg: var(--ant-color-bg-layout, #fafafa);
+  --api-docs-surface-bg: var(--ant-color-bg-container, #fff);
+  --api-docs-surface-muted: var(--ant-color-fill-quaternary, #fafafa);
+  --api-docs-border: var(--ant-color-border-secondary, #e8e8e8);
+  --api-docs-text: var(--ant-color-text, rgba(0, 0, 0, 0.88));
+  --api-docs-text-secondary: var(--ant-color-text-secondary, rgba(0, 0, 0, 0.65));
+  --api-docs-text-tertiary: var(--ant-color-text-tertiary, rgba(0, 0, 0, 0.45));
+  --api-docs-code-bg: var(--ant-color-fill-quaternary, #f6f8fa);
+  --api-docs-code-border: var(--ant-color-border-secondary, #f0f0f0);
+
   height: 100vh;
   display: flex;
   flex-direction: column;
-  background: #fafafa;
+  background: var(--api-docs-page-bg);
+  color: var(--api-docs-text);
   overflow: hidden;
 }
 
+/* 页头始终是深色横幅：浅色 / 深色主题下都读得清，不跟主题切换 */
 .application-api-catalog__header {
   flex-shrink: 0;
   background: #1b1b1b;
@@ -63,8 +83,8 @@
   width: 300px;
   height: 100%;
   flex-shrink: 0;
-  background: #fff;
-  border-right: 1px solid #e8e8e8;
+  background: var(--api-docs-surface-bg);
+  border-right: 1px solid var(--api-docs-border);
   overflow: auto;
   padding: 12px;
 }
@@ -94,7 +114,7 @@
 
 .application-api-catalog__service-meta {
   margin-bottom: 16px;
-  color: rgba(0, 0, 0, 0.65);
+  color: var(--api-docs-text-secondary);
 }
 
 .application-api-catalog__operations {
@@ -110,9 +130,9 @@
 }
 
 .application-api-catalog__operation {
-  border: 1px solid #e8e8e8;
+  border: 1px solid var(--api-docs-border);
   border-radius: 8px;
-  background: #fff;
+  background: var(--api-docs-surface-bg);
   overflow: hidden;
 }
 
@@ -123,14 +143,14 @@
   gap: 12px;
   padding: 12px 16px;
   margin-bottom: 12px;
-  border: 1px solid #e8e8e8;
+  border: 1px solid var(--api-docs-border);
   border-radius: 4px;
-  background: #fff;
+  background: var(--api-docs-surface-bg);
   user-select: none;
 }
 
 .application-api-catalog__doc-panel + .application-api-catalog__doc-panel {
-  border-top: 1px solid #e8e8e8;
+  border-top: 1px solid var(--api-docs-border);
 }
 
 .application-api-catalog__doc-panel-title {
@@ -139,7 +159,7 @@
   font-size: 15px;
   font-weight: 600;
   line-height: 1.5;
-  background: #fafafa;
+  background: var(--api-docs-surface-muted);
 }
 
 .application-api-catalog__doc-panel-body {
@@ -175,6 +195,7 @@
   margin-top: 8px;
 }
 
+/* 代码示例 / JSON Schema 用固定的深色代码块：两种主题下都是「深底白字」，不需要跟随主题 */
 .application-api-catalog__response-example .response-document-panel__viewer {
   margin: 0;
   padding: 12px;
@@ -187,7 +208,7 @@
 }
 
 .application-api-catalog__operation-head:hover {
-  background: #fafafa;
+  background: var(--api-docs-surface-muted);
 }
 
 .application-api-catalog__method {
@@ -231,11 +252,19 @@
   justify-content: center;
   height: 100%;
   min-height: 240px;
-  color: rgba(0, 0, 0, 0.45);
+  color: var(--api-docs-text-tertiary);
 }
 
 .application-api-catalog__tree .ant-tree-node-content-wrapper {
   white-space: nowrap;
+}
+
+/* 分类切换条下方的说明文字（「推送外部」分类） */
+.application-api-catalog__tab-hint {
+  padding: 0 16px 8px;
+  color: var(--api-docs-text-tertiary);
+  font-size: 13px;
+  flex-shrink: 0;
 }
 
 .application-api-catalog__skill {
@@ -246,8 +275,8 @@
 
 .application-api-catalog__skill-body {
   padding: 24px;
-  background: #fff;
-  border: 1px solid #f0f0f0;
+  background: var(--api-docs-surface-bg);
+  border: 1px solid var(--api-docs-border);
   border-radius: 8px;
   line-height: 1.7;
 }
@@ -259,8 +288,8 @@
 .application-api-catalog__code-block {
   margin: 0;
   padding: 12px;
-  background: #f6f8fa;
-  border: 1px solid #f0f0f0;
+  background: var(--api-docs-code-bg);
+  border: 1px solid var(--api-docs-code-border);
   border-radius: 6px;
   font-size: 12px;
   line-height: 1.5;
@@ -269,4 +298,3 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
-
