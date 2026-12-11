@@ -976,7 +976,8 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
       {tab === 'external' ? (
         // 推送外部 = 出站：复用推送外部文档正文（左侧树 + 右侧明细）
         <>
-          <div style={{ padding: '0 16px 8px', color: 'rgba(0, 0, 0, 0.45)', fontSize: 13, flexShrink: 0 }}>
+          {/* 颜色走 CSS 变量，深色模式下不会变成深底深字 */}
+          <div className="application-api-catalog__tab-hint">
             EADAF 在业务 API 成功后主动调用的外部接口契约（出站，不进入 apis.json）
           </div>
           <OutboundWebhooksDocsContent code={code!} externalAppColorOf={externalAppColorOf} />

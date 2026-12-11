@@ -1,6 +1,7 @@
 import { ArrowLeftOutlined, CopyOutlined } from '@ant-design/icons';
 import { XMarkdown } from '@ant-design/x-markdown';
 import '@ant-design/x-markdown/themes/light.css';
+import '@ant-design/x-markdown/themes/dark.css';
 import { Alert, Button, Spin, Tag, Typography } from 'antd';
 import { message } from '@/utils/antdAppApis';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -12,6 +13,7 @@ import {
 } from '@/utils/applicationApiDocsUrl';
 import { getApiData, getApiErrorMessage, isApiSuccess } from '@/utils/apiResponse';
 import { copyTextToClipboard } from '@/utils/clipboard';
+import { useUiTheme } from '@/theme/uiTheme';
 import './index.css';
 
 const { Text } = Typography;
@@ -24,6 +26,8 @@ function parseSkillVersion(markdown: string): string | null {
 const ApiSkillPublicPage: React.FC = () => {
   const { code } = useParams<{ code: string }>();
   const navigate = useNavigate();
+  // SKILL.md 用 x-markdown 的主题类上色，深色模式下必须换成 dark 主题，否则正文是深色字
+  const { resolved: uiTheme } = useUiTheme();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [markdown, setMarkdown] = useState('');
@@ -158,7 +162,7 @@ const ApiSkillPublicPage: React.FC = () => {
               机器可读地址：<Text code copyable>{skillMarkdownUrl}</Text>
             </Text>
           ) : null}
-          <div className="application-api-catalog__skill-body x-markdown-light">
+          <div className={`application-api-catalog__skill-body x-markdown-${uiTheme}`}>
             <XMarkdown content={markdown} openLinksInNewTab escapeRawHtml />
           </div>
         </main>
