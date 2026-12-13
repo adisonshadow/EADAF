@@ -42,3 +42,13 @@ migrate-bizdata-model-validation-gate.sql
 migrate-apiservice-integration-key-grants.sql
 # 出站推送改为直接绑定外部应用（集成密钥 key_id），历史绑定平台应用回填为对应密钥
 migrate-outbound-webhook-bound-integration-keys.sql
+# 组织（部门）绑定平台应用：绑定后仅该组织（含下级）成员可 SSO 进入，超级管理员不受限
+migrate-department-applications.sql
+# PCS 管理端组织架构：给 NAILIPCS 应用追加组织树只读 + 组织编辑两个内置 API 权限
+migrate-nailipcs-org-permissions.sql
+# 组织类型：BUSINESS 普通 / OBSERVER 观察者（业务应用只显示该层，隐藏下级与人员，不可编辑）
+migrate-department-type.sql
+# 应用可绑定角色：业务应用创建/编辑用户时只能从绑定角色中选择
+migrate-application-roles.sql
+# PCS 默认角色（pcs:admin/quality/operator/viewer）+ 最小权限 + 绑定到 NAILIPCS 应用
+migrate-pcs-roles.sql

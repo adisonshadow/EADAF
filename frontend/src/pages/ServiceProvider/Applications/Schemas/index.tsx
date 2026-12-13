@@ -122,6 +122,24 @@ const baseFields: MixedFieldType[] = [
     width: 200,
   },
   {
+    title: "可绑定角色",
+    dataIndex: "role_ids",
+    valueType: 'select',
+    formItemProps: {
+      tooltip: '该应用创建/编辑用户时只能绑定这里选中的角色；不选则应用侧没有可分配角色',
+    },
+    fieldProps: {
+      mode: 'multiple',
+      allowClear: true,
+      placeholder: '请选择该应用可分配的角色',
+      options: [],
+    },
+    ifShowInTable: false,
+    ifShowInDetail: true,
+    ifShowInForm: true,
+    width: 200,
+  },
+  {
     title: "SSO 状态",
     dataIndex: "sso_enabled",
     valueType: 'select',

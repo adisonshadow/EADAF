@@ -454,6 +454,8 @@ async function previewImportFile(filePath) {
       eadaf: {
         users: sectionCount(eadaf.users),
         departments: sectionCount(eadaf.departments),
+        departmentApplications: sectionCount(eadaf.departmentApplications),
+        applicationRoles: sectionCount(eadaf.applicationRoles),
         roles: sectionCount(eadaf.roles),
         permissions: sectionCount(eadaf.permissions),
         userRoles: sectionCount(eadaf.userRoles),

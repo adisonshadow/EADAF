@@ -1,4 +1,4 @@
-const { Department, Role, sequelize } = require('../models');
+const { Department, Role, Application, DepartmentApplication, sequelize } = require('../models');
 const User = require('../models/user');
 const { Op } = require('sequelize');
 const { validate: isUuid } = require('uuid');
@@ -9,18 +9,78 @@ const { normalizeTemporaryFields, withExpiryState } = require('../services/depar
 /** 允许客户端写入的字段（其余一律忽略，避免 is_temporary 之类被顺手改掉） */
 const WRITABLE_FIELDS = ['name', 'description', 'parent_id', 'status'];
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+const MAX_BOUND_APPLICATIONS = 100;
+const DEPARTMENT_TYPES = new Set(['BUSINESS', 'OBSERVER']);
 
-function auditSummary(department) {
+function normalizeDepartmentType(value, fallback = 'BUSINESS') {
+  const type = String(value ?? '').trim().toUpperCase();
+  if (!type) return fallback;
+  if (!DEPARTMENT_TYPES.has(type)) {
+    throw Object.assign(new Error('组织类型只能是 BUSINESS / OBSERVER'), { status: 400 });
+  }
+  return type;
+}
+
+function formatApplication(application) {
+  const row = application?.toJSON ? application.toJSON() : (application || {});
+  if (!row.application_id) return null;
   return {
+    application_id: String(row.application_id),
+    name: row.name,
+    code: row.code,
+    status: row.status,
+  };
+}
+
+/**
+ * 校验并解析 application_ids：必须是 UUID 数组，且应用都存在。
+ * 空数组表示解绑全部；未传该字段时由调用方决定是否保持原绑定。
+ */
+async function normalizeApplicationsInput(value, { transaction } = {}) {
+  if (!Array.isArray(value)) {
+    throw Object.assign(new Error('application_ids 必须为数组'), { status: 400 });
+  }
+  const ids = [...new Set(value.map((id) => String(id || '').trim()).filter(Boolean))];
+  if (ids.length > MAX_BOUND_APPLICATIONS) {
+    throw Object.assign(
+      new Error(`单个组织最多绑定 ${MAX_BOUND_APPLICATIONS} 个平台应用`),
+      { status: 400 },
+    );
+  }
+  for (const id of ids) {
+    if (!isUuid(id)) {
+      throw Object.assign(new Error('application_ids 包含非法 UUID'), { status: 400 });
+    }
+  }
+  if (!ids.length) return [];
+  const applications = await Application.findAll({
+    where: { application_id: ids },
+    attributes: ['application_id', 'name', 'code', 'status'],
+    transaction,
+  });
+  if (applications.length !== ids.length) {
+    throw Object.assign(new Error('部分平台应用不存在'), { status: 400 });
+  }
+  return applications;
+}
+
+function auditSummary(department, applications) {
+  const summary = {
     department_id: department.department_id,
     name: department.name,
     description: department.description,
     parent_id: department.parent_id,
     status: department.status,
+    department_type: department.department_type,
     is_temporary: department.is_temporary,
     expires_at: department.expires_at,
   };
+  if (Array.isArray(applications)) {
+    summary.application_ids = applications.map((item) => String(item.application_id)).filter(Boolean);
+  }
+  return summary;
 }
+
 
 class DepartmentController {
   // 创建部门
@@ -36,26 +96,62 @@ class DepartmentController {
 
       // 临时组必须有过期时间；常设组会强制清空 expires_at
       const temporaryFields = normalizeTemporaryFields(body, {});
+      const departmentType = normalizeDepartmentType(body.department_type, 'BUSINESS');
 
-      const department = await Department.create({
-        name,
-        description: body.description,
-        parent_id: body.parent_id,
-        status: body.status || 'ACTIVE',
-        ...temporaryFields,
+      // 可选：客户端指定部门 ID（「是否自动创建唯一ID」关闭时），不传则由模型默认 UUIDV4 生成
+      const requestedDepartmentId = body.department_id
+        ? String(body.department_id).trim()
+        : '';
+      if (requestedDepartmentId) {
+        if (!isUuid(requestedDepartmentId)) {
+          ctx.status = 400;
+          ctx.body = { code: 400, message: '部门ID格式无效，须为标准 UUID', data: null };
+          return;
+        }
+        const existing = await Department.findByPk(requestedDepartmentId, { paranoid: false });
+        if (existing) {
+          ctx.status = 400;
+          ctx.body = { code: 400, message: '部门ID已存在', data: null };
+          return;
+        }
+      }
+
+      const { department, applications } = await sequelize.transaction(async (transaction) => {
+        const created = await Department.create({
+          ...(requestedDepartmentId ? { department_id: requestedDepartmentId } : {}),
+          name,
+          description: body.description,
+          parent_id: body.parent_id,
+          status: body.status || 'ACTIVE',
+          department_type: departmentType,
+          ...temporaryFields,
+        }, { transaction });
+
+        let boundApplications = [];
+        if (hasOwn(body, 'application_ids')) {
+          boundApplications = await normalizeApplicationsInput(body.application_ids, { transaction });
+          await created.setApplications(boundApplications, { transaction });
+        }
+        return { department: created, applications: boundApplications };
       });
+
+      const formattedApplications = applications.map(formatApplication).filter(Boolean);
 
       ctx.state.auditContext = {
         resource_id: department.department_id,
         resource_name: department.name,
-        new_data: auditSummary(department),
+        new_data: auditSummary(department, formattedApplications),
       };
 
       ctx.status = 201;
       ctx.body = {
         code: 201,
         message: '部门创建成功',
-        data: withExpiryState(department)
+        data: {
+          ...withExpiryState(department),
+          applications: formattedApplications,
+          application_ids: formattedApplications.map((item) => item.application_id),
+        }
       };
     } catch (error) {
       if (error.status === 400) {
@@ -94,12 +190,20 @@ class DepartmentController {
           'parent_id',
           'status',
           'description',
+          'department_type',
           'is_temporary',
           'expires_at',
           'created_at',
           'updated_at',
           'deleted_at'
-        ]
+        ],
+        include: [{
+          model: Application,
+          as: 'applications',
+          attributes: ['application_id', 'name', 'code', 'status'],
+          through: { attributes: [] },
+          required: false,
+        }],
       };
 
       const parsedPage = page != null ? parseInt(page, 10) : null;
@@ -120,7 +224,16 @@ class DepartmentController {
         message: 'success',
         data: {
           total: count,
-          items: rows.map((row) => withExpiryState(row)),
+          items: rows.map((row) => {
+            const state = withExpiryState(row);
+            const applications = (state.applications || []).map(formatApplication).filter(Boolean);
+            const { applications: _applications, ...rest } = state;
+            return {
+              ...rest,
+              applications,
+              application_ids: applications.map((item) => item.application_id),
+            };
+          }),
           ...(page && size ? {
             current: parseInt(page),
             size: parseInt(size)
@@ -159,6 +272,12 @@ class DepartmentController {
           attributes: ['role_id', 'role_name', 'code', 'status'],
           through: { attributes: [] },
           required: false
+        }, {
+          model: Application,
+          as: 'applications',
+          attributes: ['application_id', 'name', 'code', 'status'],
+          through: { attributes: [] },
+          required: false,
         }]
       });
 
@@ -174,6 +293,7 @@ class DepartmentController {
 
       const state = withExpiryState(department);
       const roles = (state.Roles || []).map(formatRole);
+      const applications = (state.applications || []).map(formatApplication).filter(Boolean);
 
       ctx.body = {
         code: 200,
@@ -181,7 +301,9 @@ class DepartmentController {
         data: {
           ...state,
           roles,
-          role_ids: roles.map((r) => r.role_id)
+          role_ids: roles.map((r) => r.role_id),
+          applications,
+          application_ids: applications.map((item) => item.application_id),
         }
       };
     } catch (error) {
@@ -205,6 +327,7 @@ class DepartmentController {
           'parent_id',
           'status',
           'description',
+          'department_type',
           'is_temporary',
           'expires_at',
           'created_at',
@@ -215,6 +338,12 @@ class DepartmentController {
           attributes: ['role_id', 'role_name', 'code', 'status'],
           through: { attributes: [] },
           required: false,
+        }, {
+          model: Application,
+          as: 'applications',
+          attributes: ['application_id', 'name', 'code', 'status'],
+          through: { attributes: [] },
+          required: false,
         }],
         order: [['created_at', 'ASC']]
       });
@@ -222,8 +351,14 @@ class DepartmentController {
       const nodes = allDepartments.map((department) => {
         const state = withExpiryState(department);
         const roles = (state.Roles || []).map(formatRole);
-        const { Roles: _roles, ...rest } = state;
-        return { ...rest, roles };
+        const applications = (state.applications || []).map(formatApplication).filter(Boolean);
+        const { Roles: _roles, applications: _applications, ...rest } = state;
+        return {
+          ...rest,
+          roles,
+          applications,
+          application_ids: applications.map((item) => item.application_id),
+        };
       });
 
       // 构建部门树
@@ -279,7 +414,10 @@ class DepartmentController {
         return;
       }
 
-      const oldData = auditSummary(department);
+      const oldApplications = (await department.getApplications({
+        attributes: ['application_id', 'name', 'code', 'status'],
+      })).map(formatApplication).filter(Boolean);
+      const oldData = auditSummary(department, oldApplications);
 
       // 只接受白名单字段；临时组字段可以单独改（例如只延长过期时间）
       const patch = {};
@@ -289,21 +427,41 @@ class DepartmentController {
       if (hasOwn(body, 'is_temporary') || hasOwn(body, 'expires_at')) {
         Object.assign(patch, normalizeTemporaryFields(body, department));
       }
+      if (hasOwn(body, 'department_type')) {
+        patch.department_type = normalizeDepartmentType(
+          body.department_type,
+          department.department_type || 'BUSINESS',
+        );
+      }
 
-      await department.update(patch);
+      let nextApplications = oldApplications;
+      if (hasOwn(body, 'application_ids')) {
+        await sequelize.transaction(async (transaction) => {
+          await department.update(patch, { transaction });
+          const applications = await normalizeApplicationsInput(body.application_ids, { transaction });
+          await department.setApplications(applications, { transaction });
+          nextApplications = applications.map(formatApplication).filter(Boolean);
+        });
+      } else {
+        await department.update(patch);
+      }
       invalidateDepartmentStateCache(department_id);
 
       ctx.state.auditContext = {
         resource_id: department_id,
         resource_name: department.name,
         old_data: oldData,
-        new_data: auditSummary(department),
+        new_data: auditSummary(department, nextApplications),
       };
 
       ctx.body = {
         code: 200,
         message: 'success',
-        data: withExpiryState(department)
+        data: {
+          ...withExpiryState(department),
+          applications: nextApplications,
+          application_ids: nextApplications.map((item) => item.application_id),
+        }
       };
     } catch (error) {
       if (error.status === 400) {
@@ -360,7 +518,14 @@ class DepartmentController {
         return;
       }
 
-      await department.destroy();
+      await sequelize.transaction(async (transaction) => {
+        // 软删部门后绑定不应残留：否则恢复部门时绑定会"悄悄回来"
+        await DepartmentApplication.destroy({
+          where: { department_id },
+          transaction,
+        });
+        await department.destroy({ transaction });
+      });
       invalidateDepartmentStateCache(department_id);
 
       ctx.state.auditContext = {

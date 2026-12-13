@@ -14,6 +14,10 @@ const ssoSession = require('../../utils/ssoSession');
 const sessionRevocation = require('./sessionRevocation');
 const RefreshToken = require('../../models/refreshToken');
 const User = require('../../models/user');
+const {
+  evaluateUserApplicationAccess,
+  buildAppOrgDeniedMessage,
+} = require('../applicationOrgAccessService');
 
 /** 同一次轮换的并发重复提交宽限（毫秒） */
 const REUSE_GRACE_MS = 60 * 1000;
@@ -83,6 +87,29 @@ async function rotateRefreshToken({ presentedToken, applicationIdHint = null, is
   });
   if (!user || user.status !== 'ACTIVE') {
     return { ok: false, status: 401, error_code: 'TOKEN_INVALID', message: '用户不存在或已被禁用' };
+  }
+
+  // 组织绑定：应用仅允许绑定组织（含下级部门）成员进入；超级管理员不受限。
+  // 放在轮换前：被拒绝时不能消耗/轮换刷新令牌，否则用户会被动登出。
+  if (applicationId) {
+    const access = await evaluateUserApplicationAccess({
+      applicationId,
+      userId: user.user_id,
+    });
+    if (!access.allowed) {
+      logger.warn('刷新令牌被应用组织范围拒绝', {
+        application_id: applicationId,
+        user_id: user.user_id,
+        reason: access.reason,
+        department_id: access.departmentId,
+      });
+      return {
+        ok: false,
+        status: 403,
+        error_code: 'APP_ORG_FORBIDDEN',
+        message: buildAppOrgDeniedMessage(access),
+      };
+    }
   }
 
   const newRefreshToken = ssoSession.newRefreshToken();

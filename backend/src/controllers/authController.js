@@ -15,12 +15,28 @@ const { isLoginVerifyRequired } = require('../utils/ssoLoginVerify');
 const logger = require('../utils/logger');
 const User = require('../models/user');
 const Role = require('../models/role');
+const { getEffectiveDepartmentType } = require('../services/departmentTypeService');
 const Captcha = require('../models/captcha');
 const LoginAttempt = require('../models/loginAttempt');
 const RefreshToken = require('../models/refreshToken');
 const { CustomValidationError, UnauthorizedError, ValidationError: _ValidationError, AuthenticationError: _AuthenticationError } = require('../utils/errors');
 const Application = require('../models/application');
 const { mergeRolesById, loadInheritedRolesForUser } = require('../services/roleBindingService');
+const {
+  evaluateUserApplicationAccess,
+  buildAppOrgDeniedMessage,
+} = require('../services/applicationOrgAccessService');
+
+/** 组织绑定拒绝：统一信封，前端可区分「无权限」与「会话失效」 */
+function respondAppOrgDenied(ctx, access) {
+  ctx.status = 403;
+  ctx.body = {
+    code: 403,
+    message: buildAppOrgDeniedMessage(access),
+    error_code: 'APP_ORG_FORBIDDEN',
+    data: null,
+  };
+}
 
 let _emitHookEvent = null;
 /** 延迟加载钩子事件分发器（避免加载顺序依赖；失败静默） */
@@ -254,6 +270,24 @@ class AuthController {
         if (application && hasSsoSigningSecret(application)) {
           tokenAppId = application.application_id;
           logger.debug('Using platform secret for SSO user JWT', { application_id });
+        }
+      }
+
+      // 组织绑定：从该应用登录页登录时，非绑定组织（含下级）成员直接拒绝；超级管理员不受限
+      if (application) {
+        const access = await evaluateUserApplicationAccess({
+          applicationId: application.application_id,
+          userId: user.user_id,
+        });
+        if (!access.allowed) {
+          logger.warn('登录被应用组织范围拒绝', {
+            application_id: application.application_id,
+            user_id: user.user_id,
+            reason: access.reason,
+            department_id: access.departmentId,
+          });
+          respondAppOrgDenied(ctx, access);
+          return;
         }
       }
 
@@ -495,6 +529,32 @@ class AuthController {
 
         tokenAppId = application.application_id;
         logger.debug('Using platform secret for SSO token refresh', { application_id: refreshAppId });
+      }
+
+      // 组织绑定：刷新令牌换票前校验用户是否仍在绑定组织（含下级部门）内；超级管理员不受限
+      if (tokenAppId) {
+        const refreshUserId = boundInfo?.user_id
+          || (await RefreshToken.findOne({
+            where: { token: refresh_token },
+            attributes: ['user_id'],
+          }))?.user_id
+          || null;
+        if (refreshUserId) {
+          const access = await evaluateUserApplicationAccess({
+            applicationId: tokenAppId,
+            userId: refreshUserId,
+          });
+          if (!access.allowed) {
+            logger.warn('刷新令牌被应用组织范围拒绝', {
+              application_id: tokenAppId,
+              user_id: refreshUserId,
+              reason: access.reason,
+              department_id: access.departmentId,
+            });
+            respondAppOrgDenied(ctx, access);
+            return;
+          }
+        }
       }
 
       // 轮换 + 重放检测统一在 services/sso/refreshRotation 里（与 /oauth/token 共用一份实现）
@@ -901,6 +961,25 @@ class AuthController {
         return;
       }
 
+      // 组织绑定：带应用上下文的令牌（SSO 用户令牌 / ?app=）在读取资料时再校验一次，
+      // 用户被调离绑定组织后，已签发的应用令牌也不能继续用。
+      if (ctx.state.ssoApplicationId) {
+        const access = await evaluateUserApplicationAccess({
+          applicationId: ctx.state.ssoApplicationId,
+          userId: user.user_id,
+        });
+        if (!access.allowed) {
+          logger.warn('auth/check 被应用组织范围拒绝', {
+            application_id: ctx.state.ssoApplicationId,
+            user_id: user.user_id,
+            reason: access.reason,
+            department_id: access.departmentId,
+          });
+          respondAppOrgDenied(ctx, access);
+          return;
+        }
+      }
+
       // 展平角色信息（role_ids / role_codes），供前端按 access_restriction 过滤菜单/按钮可见性。
       // 组织绑定的角色会一并计入（临时组过期 / 组织停用后不再计入，见 roleBindingService）。
       const directRoles = (user.Roles || []).map((r) => ({
@@ -915,6 +994,7 @@ class AuthController {
       userData.role_codes = roles.map((r) => r.code).filter(Boolean);
       userData.roles = roles;
       userData.department_roles = departmentRoles;
+      userData.department_type = await getEffectiveDepartmentType(user.department_id);
 
       ctx.status = 200;
       ctx.body = {
@@ -975,6 +1055,22 @@ class AuthController {
       if (!user || user.status !== 'ACTIVE') {
         ctx.status = 401;
         ctx.body = { code: 401, message: '用户不存在或已被禁用', data: null };
+        return;
+      }
+
+      // 组织绑定：已登录用户换发该应用 SSO 令牌前，校验其组织是否在应用允许范围内
+      const access = await evaluateUserApplicationAccess({
+        applicationId: application.application_id,
+        userId: user.user_id,
+      });
+      if (!access.allowed) {
+        logger.warn('SSO 换票被组织范围拒绝', {
+          application_id: application.application_id,
+          user_id: user.user_id,
+          reason: access.reason,
+          department_id: access.departmentId,
+        });
+        respondAppOrgDenied(ctx, access);
         return;
       }
 

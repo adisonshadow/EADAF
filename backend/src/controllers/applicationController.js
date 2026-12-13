@@ -1,4 +1,4 @@
-const { Application } = require('../models');
+const { Application, Role } = require('../models');
 const { Op } = require('sequelize');
 const { validate: isUuid } = require('uuid');
 const logger = require('../utils/logger');
@@ -64,6 +64,50 @@ function toPublicApplication(appLike) {
     if (maskedAppSecret) out.api_connect_config.app_secret = maskedAppSecret;
   }
   return out;
+}
+
+function formatApplicationRole(role) {
+  const row = role?.toJSON ? role.toJSON() : (role || {});
+  if (!row.role_id) return null;
+  return {
+    role_id: String(row.role_id),
+    role_name: row.role_name,
+    code: row.code,
+    status: row.status,
+  };
+}
+
+/** 应用可绑定角色：必须是真实存在的角色；空数组表示解绑全部 */
+async function resolveApplicationRoles(roleIds, { transaction } = {}) {
+  if (roleIds === null || roleIds === undefined) return [];
+  if (!Array.isArray(roleIds)) {
+    throw Object.assign(new Error('role_ids 必须为数组'), { status: 400 });
+  }
+  const ids = [...new Set(roleIds.map((id) => String(id || '').trim()).filter(Boolean))];
+  for (const id of ids) {
+    if (!isUuid(id)) {
+      throw Object.assign(new Error('role_ids 包含非法 UUID'), { status: 400 });
+    }
+  }
+  if (!ids.length) return [];
+  const roles = await Role.findAll({
+    where: { role_id: ids },
+    attributes: ['role_id', 'role_name', 'code', 'status'],
+    transaction,
+  });
+  if (roles.length !== ids.length) {
+    throw Object.assign(new Error('部分角色不存在'), { status: 400 });
+  }
+  return roles;
+}
+
+function attachApplicationRoles(data, roles) {
+  const formatted = (roles || []).map(formatApplicationRole).filter(Boolean);
+  return {
+    ...data,
+    roles: formatted,
+    role_ids: formatted.map((role) => role.role_id),
+  };
 }
 
 function normalizeBizdataScopeCodes(value) {
@@ -147,6 +191,7 @@ class ApplicationController {
         sso_enabled = false,
         sso_config,
         description,
+        role_ids: roleIdsInput,
         application_id: requestedApplicationIdRaw,
       } = ctx.request.body;
 
@@ -341,6 +386,11 @@ class ApplicationController {
       }
 
       const application = await Application.create(createPayload);
+      let boundRoles = [];
+      if (roleIdsInput !== undefined) {
+        boundRoles = await resolveApplicationRoles(roleIdsInput);
+        await application.setRoles(boundRoles);
+      }
 
       ctx.state.auditContext = {
         resource_id: application.application_id,
@@ -352,9 +402,14 @@ class ApplicationController {
       ctx.body = {
         code: 201,
         message: '应用端创建成功',
-        data: toPublicApplication(application)
+        data: attachApplicationRoles(toPublicApplication(application), boundRoles)
       };
     } catch (error) {
+      if (error.status === 400) {
+        ctx.status = 400;
+        ctx.body = { code: 400, message: error.message, data: null };
+        return;
+      }
       if (error.name === 'SequelizeUniqueConstraintError') {
         const duplicateApplicationId = ctx.request.body?.application_id;
         ctx.status = 400;
@@ -462,7 +517,15 @@ class ApplicationController {
         return;
       }
 
-      const application = await Application.findByPk(id);
+      const application = await Application.findByPk(id, {
+        include: [{
+          model: Role,
+          as: 'roles',
+          attributes: ['role_id', 'role_name', 'code', 'status'],
+          through: { attributes: [] },
+          required: false,
+        }],
+      });
       if (!application) {
         ctx.status = 404;
         ctx.body = {
@@ -476,7 +539,10 @@ class ApplicationController {
       ctx.body = {
         code: 200,
         message: 'success',
-        data: toPublicApplication(application)
+        data: attachApplicationRoles(
+          toPublicApplication(application),
+          application.roles || [],
+        )
       };
     } catch (error) {
       logger.error('获取应用端详情失败', { error: error.message });
@@ -506,7 +572,8 @@ class ApplicationController {
         builtin_api_scope,
         outbound_webhook_scope,
         bizdata_scope_codes,
-        description
+        description,
+        role_ids: roleIdsInput,
       } = ctx.request.body;
 
       // UUID 校验
@@ -721,19 +788,37 @@ class ApplicationController {
         description
       });
 
+      let boundRoles = null;
+      if (Object.prototype.hasOwnProperty.call(ctx.request.body || {}, 'role_ids')) {
+        boundRoles = await resolveApplicationRoles(roleIdsInput);
+        await application.setRoles(boundRoles);
+      } else {
+        boundRoles = await application.getRoles({
+          attributes: ['role_id', 'role_name', 'code', 'status'],
+        });
+      }
+
       ctx.state.auditContext = {
         resource_id: id,
         resource_name: application.name,
         old_data: oldSnapshot,
-        new_data: redactApplicationSnapshot(application),
+        new_data: {
+          ...redactApplicationSnapshot(application),
+          role_ids: (boundRoles || []).map((role) => role.role_id),
+        },
       };
 
       ctx.body = {
         code: 200,
         message: 'success',
-        data: toPublicApplication(application)
+        data: attachApplicationRoles(toPublicApplication(application), boundRoles)
       };
     } catch (error) {
+      if (error.status === 400) {
+        ctx.status = 400;
+        ctx.body = { code: 400, message: error.message, data: null };
+        return;
+      }
       if (error.name === 'SequelizeUniqueConstraintError') {
         ctx.status = 400;
         ctx.body = {

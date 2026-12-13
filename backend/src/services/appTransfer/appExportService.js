@@ -566,22 +566,47 @@ async function buildExportContext(app, options) {
     rolePermissions: referencedRolePermissionRows.map((r) => pickModelFields(models.RolePermission, r)),
     users: [],
     departments: [],
+    departmentApplications: [],
+    applicationRoles: [],
     userRoles: [],
     dataPermissionRules: [],
   };
   if (options.includeEadaf) {
-    const [users, departments, userRoles, allRoles, allPermissions, allRolePermissions, rules] =
-      await Promise.all([
-        models.User.findAll({ raw: true }),
-        models.Department.findAll({ raw: true }),
-        models.UserRole.findAll({ raw: true }),
-        models.Role.findAll({ raw: true }),
-        models.Permission.findAll({ raw: true }),
-        models.RolePermission.findAll({ raw: true }),
-        models.DataPermissionRule.findAll({ raw: true }),
-      ]);
+    const [
+      users,
+      departments,
+      departmentApplications,
+      applicationRoles,
+      userRoles,
+      allRoles,
+      allPermissions,
+      allRolePermissions,
+      rules,
+    ] = await Promise.all([
+      models.User.findAll({ raw: true }),
+      models.Department.findAll({ raw: true }),
+      // 只导出「本应用」的组织绑定：其它应用的组织绑定由它们各自的应用包负责
+      models.DepartmentApplication.findAll({
+        where: { application_id: app.application_id },
+        raw: true,
+      }),
+      // 只导出「本应用」可绑定的角色
+      models.ApplicationRole.findAll({
+        where: { application_id: app.application_id },
+        raw: true,
+      }),
+      models.UserRole.findAll({ raw: true }),
+      models.Role.findAll({ raw: true }),
+      models.Permission.findAll({ raw: true }),
+      models.RolePermission.findAll({ raw: true }),
+      models.DataPermissionRule.findAll({ raw: true }),
+    ]);
     eadafSection.users = users.map((r) => pickModelFields(models.User, r));
     eadafSection.departments = departments.map((r) => pickModelFields(models.Department, r));
+    eadafSection.departmentApplications = departmentApplications
+      .map((r) => pickModelFields(models.DepartmentApplication, r));
+    eadafSection.applicationRoles = applicationRoles
+      .map((r) => pickModelFields(models.ApplicationRole, r));
     eadafSection.userRoles = userRoles.map((r) => pickModelFields(models.UserRole, r));
     eadafSection.roles = allRoles.map((r) => pickModelFields(models.Role, r));
     eadafSection.permissions = allPermissions.map((r) => pickModelFields(models.Permission, r));
@@ -795,6 +820,8 @@ function buildExportSummary(ctx, options) {
       storageObjects: count(ctx.storageObjects),
       eadafUsers: count(ctx.eadafSection.users),
       eadafDepartments: count(ctx.eadafSection.departments),
+      eadafDepartmentApplications: count(ctx.eadafSection.departmentApplications),
+      eadafApplicationRoles: count(ctx.eadafSection.applicationRoles),
       eadafRoles: count(ctx.eadafSection.roles),
       eadafPermissions: count(ctx.eadafSection.permissions),
       entityDataEntities: ctx.entityDataItems.length,

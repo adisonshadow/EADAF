@@ -20,7 +20,8 @@ import {
   putDepartmentsDepartmentIdRoles,
   deleteDepartmentsDepartmentId,
 } from '@/services/EADAF/api/departments';
-import { departmentEditFormColumns } from './Schemas';
+import { getApplications } from '@/services/EADAF/api/applications';
+import { departmentEditFormColumns, departmentCreateFormColumns } from './Schemas';
 
 export type OrganizationPageMode = 'create' | 'edit';
 
@@ -52,6 +53,7 @@ const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({ mode }) => 
   const [saving, setSaving] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [departmentTree, setDepartmentTree] = useState<any[]>([]);
+  const [applicationOptions, setApplicationOptions] = useState<{ label: string; value: string }[]>([]);
   /** 临时组开关：关掉时隐藏过期时间，并在提交时把它清空 */
   const [isTemporary, setIsTemporary] = useState(false);
 
@@ -68,6 +70,27 @@ const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({ mode }) => 
       }
     } catch (error) {
       message.error(getApiErrorMessage(error, '获取部门树失败'));
+    }
+  }, []);
+
+  const loadApplicationOptions = useCallback(async () => {
+    try {
+      const response = await getApplications({ page: 1, size: -1 });
+      if (!isApiSuccess(response)) {
+        message.error(getApiErrorMessage(response, '获取平台应用失败'));
+        return;
+      }
+      const data = getApiData<{ items?: API.Application[] }>(response);
+      setApplicationOptions(
+        (data?.items || [])
+          .filter((item) => item.application_id)
+          .map((item) => ({
+            label: `${item.name || item.code || item.application_id}${item.code ? `（${item.code}）` : ''}`,
+            value: String(item.application_id),
+          })),
+      );
+    } catch (error) {
+      message.error(getApiErrorMessage(error, '获取平台应用失败'));
     }
   }, []);
 
@@ -92,14 +115,23 @@ const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({ mode }) => 
             },
           };
         }
+        if (column.dataIndex === 'application_ids') {
+          return {
+            ...column,
+            fieldProps: {
+              ...column.fieldProps,
+              options: applicationOptions,
+            },
+          };
+        }
         return column;
       }),
-    [departmentTree, roleOptions],
+    [applicationOptions, departmentTree, roleOptions],
   );
 
   const formColumns = useMemo(() => {
     const base = (mode === 'create'
-      ? departmentEditFormColumns
+      ? departmentCreateFormColumns
       : [
           {
             title: '部门ID',
@@ -147,6 +179,10 @@ const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({ mode }) => 
           detail.role_ids ||
           detail.roles?.map((r) => r.role_id).filter(Boolean) ||
           [],
+        application_ids:
+          detail.application_ids ||
+          detail.applications?.map((item) => item.application_id).filter((v): v is string => Boolean(v)) ||
+          [],
       };
       formRef.current?.setFieldsValue(processedData);
       setIsTemporary(Boolean(detail.is_temporary));
@@ -160,7 +196,8 @@ const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({ mode }) => 
 
   useEffect(() => {
     void loadDepartmentTree();
-  }, [loadDepartmentTree]);
+    void loadApplicationOptions();
+  }, [loadApplicationOptions, loadDepartmentTree]);
 
   useEffect(() => {
     if (mode === 'edit') {
@@ -168,6 +205,7 @@ const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({ mode }) => 
       return;
     }
     formRef.current?.resetFields();
+    formRef.current?.setFieldsValue({ auto_create_department_id: true });
   }, [loadDetail, mode]);
 
   const handleFinish = async (value: Record<string, unknown>) => {
@@ -184,10 +222,20 @@ const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({ mode }) => 
       };
 
       if (mode === 'create') {
+        const applicationIds = Array.isArray(value.application_ids)
+          ? (value.application_ids as string[])
+          : [];
+        const autoCreateDepartmentId = value.auto_create_department_id !== false;
+        const requestedDepartmentId = autoCreateDepartmentId
+          ? ''
+          : String(value.department_id || '').trim();
         const response = await postDepartments({
           name: String(value.name || ''),
           parent_id: (value.parent_id as string) || undefined,
+          department_type: (value.department_type as 'BUSINESS' | 'OBSERVER') || 'BUSINESS',
           ...temporaryFields,
+          application_ids: applicationIds,
+          ...(requestedDepartmentId ? { department_id: requestedDepartmentId } : {}),
         });
 
         if (!response.code || response.code < 200 || response.code >= 300) {
@@ -216,7 +264,11 @@ const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({ mode }) => 
         {
           name: String(value.name || ''),
           parent_id: (value.parent_id as string) || undefined,
+          department_type: (value.department_type as 'BUSINESS' | 'OBSERVER') || 'BUSINESS',
           ...temporaryFields,
+          application_ids: Array.isArray(value.application_ids)
+            ? (value.application_ids as string[])
+            : [],
         },
       );
 

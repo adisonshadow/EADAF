@@ -27,6 +27,11 @@ const departmentResourceId = (ctx) => ctx.params.department_id;
  *             required:
  *               - name
  *             properties:
+ *               department_id:
+ *                 type: string
+ *                 format: uuid
+ *                 description: 部门ID（可选；不传时系统自动生成 UUID，对应前端「是否自动创建唯一ID」开启）
+ *                 example: "50000001-0000-4000-8000-100000000001"
  *               name:
  *                 type: string
  *                 description: 部门名称
@@ -55,6 +60,12 @@ const departmentResourceId = (ctx) => ctx.params.department_id;
  *                 format: date-time
  *                 nullable: true
  *                 description: 临时组过期时间；非临时组传 null
+ *               application_ids:
+ *                 type: array
+ *                 items:
+ *                   type: string
+ *                   format: uuid
+ *                 description: 绑定的平台应用 ID 列表；绑定后仅该组织（含下级部门）成员可 SSO 进入这些应用，超级管理员不受限
  *     responses:
  *       201:
  *         description: 创建成功
@@ -120,7 +131,7 @@ router.post(
     operationType: 'CREATE',
     resourceType: 'department',
     resourceId: (ctx) => ctx.body?.data?.department_id,
-    summaryKeys: ['name', 'parent_id'],
+    summaryKeys: ['name', 'parent_id', 'application_ids'],
   }),
   DepartmentController.create,
 );
@@ -395,6 +406,12 @@ router.get('/:department_id', authWithBuiltinApiGuard, DepartmentController.getB
  *                 format: date-time
  *                 nullable: true
  *                 description: 临时组过期时间；改它即可延长或提前失效
+ *               application_ids:
+ *                 type: array
+ *                 items:
+ *                   type: string
+ *                   format: uuid
+ *                 description: 绑定的平台应用 ID 列表；传 [] 表示解绑全部，不传表示保持不变
  *     responses:
  *       200:
  *         description: 更新成功

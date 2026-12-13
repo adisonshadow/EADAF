@@ -51,6 +51,8 @@ export async function postApplications(
     api_enabled?: boolean;
     api_connect_config?: API.APIConnectConfig;
     api_data_scope?: API.APIDataScope;
+    /** 可绑定角色ID（应用侧创建/编辑用户时只能选这些角色） */
+    role_ids?: string[];
     /** 应用描述 */
     description?: string;
   },
@@ -109,6 +111,8 @@ export async function putApplicationsId(
     builtin_api_scope?: API.BuiltinApiScope;
     outbound_webhook_scope?: API.OutboundWebhookScope;
     bizdata_scope_codes?: string[];
+    /** 可绑定角色ID（应用侧创建/编辑用户时只能选这些角色） */
+    role_ids?: string[];
     /** 应用描述 */
     description?: string;
   },

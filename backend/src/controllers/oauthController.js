@@ -26,6 +26,10 @@ const { resolveSsoSigningSecret, hasSsoSigningSecret } = require('../utils/ssoSe
 const ssoSession = require('../utils/ssoSession');
 const oauthService = require('../services/sso/oauthService');
 const refreshRotation = require('../services/sso/refreshRotation');
+const {
+  evaluateUserApplicationAccess,
+  buildAppOrgDeniedMessage,
+} = require('../services/applicationOrgAccessService');
 const { issuerFromContext } = require('../utils/ssoIssuer');
 
 function oauthError(ctx, status, error, description) {
@@ -101,6 +105,21 @@ class OAuthController {
       if (!allowed.includes(normalizeRedirectUriForMatch(redirectUri))) {
         logger.warn('授权请求的 redirect_uri 未登记', { client_id: clientId, redirect_uri: redirectUri });
         return oauthError(ctx, 400, 'invalid_request', 'redirect_uri 未在该应用中登记');
+      }
+
+      // 组织绑定：应用一旦绑定组织，仅绑定组织（含下级部门）成员可进入；超级管理员不受限
+      const access = await evaluateUserApplicationAccess({
+        applicationId: application.application_id,
+        userId: ctx.state.user?.user_id,
+      });
+      if (!access.allowed) {
+        logger.warn('SSO 授权被组织范围拒绝', {
+          client_id: clientId,
+          user_id: ctx.state.user?.user_id,
+          reason: access.reason,
+          department_id: access.departmentId,
+        });
+        return oauthError(ctx, 403, 'access_denied', buildAppOrgDeniedMessage(access));
       }
 
       const user = ctx.state.user || {};
@@ -231,6 +250,21 @@ class OAuthController {
     });
     if (!user) return oauthError(ctx, 400, 'invalid_grant', '用户不存在或已被禁用');
 
+    // 授权码登记后用户部门可能变化，换票时再校验一次
+    const access = await evaluateUserApplicationAccess({
+      applicationId: application.application_id,
+      userId: user.user_id,
+    });
+    if (!access.allowed) {
+      logger.warn('OAuth 换票被组织范围拒绝', {
+        client_id: clientId,
+        user_id: user.user_id,
+        reason: access.reason,
+        department_id: access.departmentId,
+      });
+      return oauthError(ctx, 403, 'access_denied', buildAppOrgDeniedMessage(access));
+    }
+
     const accessToken = oauthService.signUserAccessToken({
       userId: user.user_id,
       username: user.username,
@@ -301,6 +335,10 @@ class OAuthController {
     });
 
     if (!rotation.ok) {
+      // 组织范围拒绝按 OAuth 标准返回 access_denied（refreshRotation 已给出可展示文案）
+      if (rotation.error_code === 'APP_ORG_FORBIDDEN') {
+        return oauthError(ctx, 403, 'access_denied', rotation.message);
+      }
       // 420/401 之外，OAuth 客户端只认 invalid_grant；把会话撤销也归到这里并带上描述
       const description = rotation.error_code === 'SESSION_REVOKED'
         ? '会话已退出，请重新登录'

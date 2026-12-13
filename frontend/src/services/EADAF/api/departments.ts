@@ -42,10 +42,16 @@ export async function postDepartments(
     parent_id?: string;
     /** 部门状态 */
     status?: 'ACTIVE' | 'DISABLED';
+    /** 组织类型：BUSINESS 普通组织 / OBSERVER 观察者组织 */
+    department_type?: 'BUSINESS' | 'OBSERVER';
     /** 是否临时组：true 时必须给 expires_at，到期后绑定角色失效 */
     is_temporary?: boolean;
     /** 临时组过期时间（ISO 字符串） */
     expires_at?: string | null;
+    /** 部门ID（可选；不传时系统自动生成 UUID，对应「是否自动创建唯一ID」开启） */
+    department_id?: string;
+    /** 绑定的平台应用 ID 列表（可多选） */
+    application_ids?: string[];
   },
   options?: { [key: string]: any },
 ) {
@@ -58,11 +64,14 @@ export async function postDepartments(
       description?: string;
       parent_id?: string;
       status?: string;
+      department_type?: 'BUSINESS' | 'OBSERVER';
       is_temporary?: boolean;
       expires_at?: string | null;
       expired?: boolean;
       effective_status?: string;
       created_at?: string;
+      applications?: API.Application[];
+      application_ids?: string[];
     };
   }>('/api/v1/departments', {
     method: 'POST',
@@ -90,9 +99,12 @@ export async function getDepartmentsDepartmentId(
       description?: string;
       parent_id?: string;
       status?: string;
+      department_type?: 'BUSINESS' | 'OBSERVER';
       created_at?: string;
       updated_at?: string;
       parent?: { department_id?: string; name?: string };
+      applications?: API.Application[];
+      application_ids?: string[];
     };
   }>(`/api/v1/departments/${param0}`, {
     method: 'GET',
@@ -114,10 +126,14 @@ export async function putDepartmentsDepartmentId(
     parent_id?: string;
     /** 部门状态 */
     status?: 'ACTIVE' | 'DISABLED';
+    /** 组织类型：BUSINESS 普通组织 / OBSERVER 观察者组织 */
+    department_type?: 'BUSINESS' | 'OBSERVER';
     /** 是否临时组（true 时必须给 expires_at） */
     is_temporary?: boolean;
     /** 临时组过期时间（ISO 字符串）；改它即可延长/提前失效 */
     expires_at?: string | null;
+    /** 绑定的平台应用 ID 列表；传 [] 表示解绑全部，不传表示保持不变 */
+    application_ids?: string[];
   },
   options?: { [key: string]: any },
 ) {
@@ -131,11 +147,14 @@ export async function putDepartmentsDepartmentId(
       description?: string;
       parent_id?: string;
       status?: string;
+      department_type?: 'BUSINESS' | 'OBSERVER';
       is_temporary?: boolean;
       expires_at?: string | null;
       expired?: boolean;
       effective_status?: string;
       updated_at?: string;
+      applications?: API.Application[];
+      application_ids?: string[];
     };
   }>(`/api/v1/departments/${param0}`, {
     method: 'PUT',

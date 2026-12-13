@@ -33,6 +33,16 @@ const Department = sequelize.define('Department', {
     field: 'description',
     comment: '部门描述'
   },
+  department_type: {
+    type: DataTypes.STRING(20),
+    allowNull: false,
+    defaultValue: 'BUSINESS',
+    field: 'department_type',
+    validate: {
+      isIn: [['BUSINESS', 'OBSERVER']]
+    },
+    comment: '组织类型：BUSINESS 普通组织 / OBSERVER 观察者组织'
+  },
   is_temporary: {
     type: DataTypes.BOOLEAN,
     allowNull: false,

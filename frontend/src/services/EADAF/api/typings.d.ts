@@ -86,6 +86,10 @@ declare namespace API {
     outbound_webhook_scope?: OutboundWebhookScope;
     /** 业务数据 Scope 编码列表 */
     bizdata_scope_codes?: string[];
+    /** 可绑定角色（应用侧创建/编辑用户时只能选这些角色） */
+    roles?: Role[];
+    /** 可绑定角色ID */
+    role_ids?: string[];
     /** 是否已生成应用统一密钥（密钥本身只回显掩码） */
     secret_configured?: boolean;
     /** 应用描述 */
@@ -197,6 +201,8 @@ declare namespace API {
     /** 部门描述 */
     description?: string;
     /** 是否临时组：到期后组织绑定的角色不再被成员继承 */
+    /** 组织类型：BUSINESS 普通组织 / OBSERVER 观察者组织 */
+    department_type?: 'BUSINESS' | 'OBSERVER';
     is_temporary?: boolean;
     /** 临时组过期时间（ISO）；非临时组为 null */
     expires_at?: string | null;
@@ -220,6 +226,10 @@ declare namespace API {
     roles?: Role[];
     /** 组织绑定的角色ID */
     role_ids?: string[];
+    /** 组织绑定的平台应用 */
+    applications?: Application[];
+    /** 组织绑定的平台应用ID */
+    application_ids?: string[];
   };
 
   type DepartmentTreeItem = {
@@ -229,6 +239,8 @@ declare namespace API {
     name?: string;
     /** 部门描述 */
     description?: string;
+    /** 组织类型：BUSINESS 普通组织 / OBSERVER 观察者组织 */
+    department_type?: 'BUSINESS' | 'OBSERVER';
     /** 父部门ID */
     parent_id?: string;
     /** 部门状态 */
@@ -237,6 +249,10 @@ declare namespace API {
     created_at?: string;
     /** 更新时间 */
     updated_at?: string;
+    /** 组织绑定的平台应用 */
+    applications?: Application[];
+    /** 组织绑定的平台应用ID */
+    application_ids?: string[];
     /** 子部门列表 */
     children?: DepartmentTreeItem[];
   };

@@ -751,6 +751,7 @@ class ImportContext {
                   parent_id: parentTargetId || null,
                   status: dept.status ?? 'ACTIVE',
                   description: dept.description ?? null,
+                  department_type: dept.department_type ?? 'BUSINESS',
                 }, { transaction });
                 resolved.set(dept.department_id, created.department_id);
                 section.counts.created += 1;
@@ -760,6 +761,7 @@ class ImportContext {
                     name: dept.name,
                     status: dept.status ?? existing.status,
                     description: dept.description ?? existing.description,
+                    department_type: dept.department_type ?? existing.department_type ?? 'BUSINESS',
                   }, { transaction });
                   section.counts.updated += 1;
                 } else {
@@ -773,6 +775,7 @@ class ImportContext {
                 parent_id: parentTargetId || null,
                 status: dept.status ?? 'ACTIVE',
                 description: dept.description ?? null,
+                department_type: dept.department_type ?? 'BUSINESS',
                 // 临时组配置随包走，否则导入后临时组会变成永久组织
                 is_temporary: dept.is_temporary ?? false,
                 expires_at: dept.expires_at ?? null,
@@ -866,6 +869,116 @@ class ImportContext {
            
           await models.DataPermissionRule.create(payload, { transaction });
           section.counts.created += 1;
+        }
+      });
+    } catch (e) {
+      this.markFailed(section, e.message);
+    }
+    return section;
+  }
+
+  /**
+   * 组织-应用绑定（可选节，依赖 eadafUsers 的部门映射 + application 的应用映射）。
+   *
+   * 只处理本应用包内的绑定：导出的 eadaf.departmentApplications 只含 source 应用；
+   * 部门按导入时「名称 + 父链」匹配后的新 department_id 落库，避免跨环境 UUID 不一致。
+   * 只增不减：覆盖导入不会删除目标上已有的其它应用绑定。
+   */
+  async importEadafDepartmentApplications() {
+    const section = this.beginSection('eadafDepartmentApplications');
+    if (!this.includeEadaf) {
+      return this.skipSection(section, '未勾选 includeEadaf,跳过组织-应用绑定');
+    }
+    const eadaf = transferCompat.readSection(this.file, 'eadaf') || {};
+    const bindings = Array.isArray(eadaf.departmentApplications) ? eadaf.departmentApplications : [];
+    if (!bindings.length) {
+      return this.skipSection(section, '文件无组织-应用绑定数据');
+    }
+
+    const targetAppId = this.idMap.applications.get(this.sourceAppId) || this.targetAppId;
+    if (!targetAppId) {
+      return this.skipSection(section, '未导入应用,跳过组织-应用绑定');
+    }
+
+    try {
+      await this.withSectionTransaction(async (transaction) => {
+        for (const binding of bindings) {
+          // 只接受本应用包内的绑定；手改包/旧包若混入其它应用，一律跳过，避免把别的应用挂到本组织上
+          if (
+            binding.application_id
+            && this.sourceAppId
+            && String(binding.application_id) !== String(this.sourceAppId)
+          ) {
+            section.counts.skipped += 1;
+            section.notes.push(`跳过非本应用的组织绑定: ${binding.application_id}`);
+            continue;
+          }
+          const departmentId = this.idMap.departments.get(binding.department_id);
+          if (!departmentId) {
+            this.itemFailed(
+              section,
+              `部门 ${binding.department_id || '(空)'}`,
+              new Error('目标部门未导入,绑定跳过'),
+            );
+            continue;
+          }
+          const applicationId = (binding.application_id
+            && this.idMap.applications.get(binding.application_id))
+            || targetAppId;
+          await this.upsertJoin(
+            models.DepartmentApplication,
+            { department_id: departmentId, application_id: applicationId },
+            {},
+            section,
+            { transaction },
+          );
+        }
+      });
+    } catch (e) {
+      this.markFailed(section, e.message);
+    }
+    return section;
+  }
+
+  /**
+   * 应用可绑定角色（可选节，依赖 eadaf 角色映射 + application 映射）。
+   * 只恢复本应用包内的角色绑定；角色按 code 匹配后的新 role_id 落库。
+   */
+  async importEadafApplicationRoles() {
+    const section = this.beginSection('eadafApplicationRoles');
+    if (!this.includeEadaf) {
+      return this.skipSection(section, '未勾选 includeEadaf,跳过应用可绑定角色');
+    }
+    const eadaf = transferCompat.readSection(this.file, 'eadaf') || {};
+    const links = Array.isArray(eadaf.applicationRoles) ? eadaf.applicationRoles : [];
+    if (!links.length) {
+      return this.skipSection(section, '文件无应用可绑定角色数据');
+    }
+
+    const targetAppId = this.idMap.applications.get(this.sourceAppId) || this.targetAppId;
+    if (!targetAppId) {
+      return this.skipSection(section, '未导入应用,跳过应用可绑定角色');
+    }
+
+    try {
+      await this.withSectionTransaction(async (transaction) => {
+        for (const link of links) {
+          const roleId = this.idMap.roles.get(link.role_id);
+          if (!roleId) {
+            this.itemFailed(
+              section,
+              `角色 ${link.role_id || '(空)'}`,
+              new Error('目标角色未导入,绑定跳过'),
+            );
+            continue;
+          }
+          await this.upsertJoin(
+            models.ApplicationRole,
+            { application_id: targetAppId, role_id: roleId },
+            {},
+            section,
+            { transaction },
+          );
         }
       });
     } catch (e) {
@@ -2117,6 +2230,8 @@ async function importAppFile(filePath, strategy = 'overwrite', options = {}) {
     ['eadaf', () => ctx.importEadafCore()],
     ['eadafUsers', () => ctx.importEadafUsers()],
     ['application', () => ctx.importApplication()],
+    ['eadafApplicationRoles', () => ctx.importEadafApplicationRoles()],
+    ['eadafDepartmentApplications', () => ctx.importEadafDepartmentApplications()],
     ['entities', () => ctx.importEntities()],
     ['databaseConnections', () => ctx.ensureDatabaseConnections()],
     ['materialization', () => ctx.materializeEntities()],
@@ -2132,7 +2247,7 @@ async function importAppFile(filePath, strategy = 'overwrite', options = {}) {
     ['storageObjects', () => ctx.importStorageObjects()],
   ];
   // 物化/行数据/连接创建失败不挡住 API 等元数据;eadafUsers / metadata 本就可选
-  const softFailSections = new Set(['eadafUsers', 'databaseConnections', 'materialization', 'entityData', 'metadata', 'storageObjects']);
+  const softFailSections = new Set(['eadafUsers', 'eadafApplicationRoles', 'eadafDepartmentApplications', 'databaseConnections', 'materialization', 'entityData', 'metadata', 'storageObjects']);
 
   for (const [name, step] of chainSteps) {
      

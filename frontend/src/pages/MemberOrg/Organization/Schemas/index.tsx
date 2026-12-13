@@ -61,6 +61,27 @@ export const fieldDefinitions: MixedFieldType[] = [
     ifShowInForm: true,
   },
   {
+    title: "组织类型",
+    dataIndex: "department_type",
+    valueType: 'select',
+    initialValue: 'BUSINESS',
+    formItemProps: {
+      tooltip: '观察者组织在业务应用（如 PCS）中只显示该组织这一层，不展示下级与人员明细，也不可编辑',
+    },
+    fieldProps: {
+      allowClear: false,
+      options: [
+        { label: '普通组织', value: 'BUSINESS' },
+        { label: '观察者组织', value: 'OBSERVER' },
+      ],
+    },
+    ifShowInTable: true,
+    hideInSearch: true,
+    ifShowInDetail: true,
+    ifShowInForm: true,
+    width: 120,
+  },
+  {
     title: "临时组",
     dataIndex: "is_temporary",
     valueType: 'switch',
@@ -137,6 +158,25 @@ export const fieldDefinitions: MixedFieldType[] = [
     ifShowInForm: true,
     width: 200,
   },
+  {
+    title: "绑定平台应用",
+    dataIndex: "application_ids",
+    valueType: 'select',
+    formItemProps: {
+      tooltip: '绑定后，只有该组织及其所有下级部门的成员可以通过 SSO 访问这些应用；超级管理员不受限制。应用令牌（应用自身鉴权）不受影响',
+    },
+    fieldProps: {
+      mode: 'multiple',
+      allowClear: true,
+      placeholder: '请选择平台应用',
+      options: [],
+    },
+    ifShowInTable: true,
+    hideInSearch: true,
+    ifShowInDetail: true,
+    ifShowInForm: true,
+    width: 240,
+  },
 ];
 
 // 表格列配置
@@ -164,6 +204,17 @@ export const tableColumns = attachCreatedUpdatedAtColumnRender(
           if (!parent_id || parent_id === '') return '无';
           return <UUIDDisplay uuid={String(parent_id)} />;
         },
+      };
+    }
+    if (field.dataIndex === 'department_type') {
+      return {
+        ...field,
+        width: field.width,
+        render: (_: unknown, record: any) => (
+          String(record.department_type || 'BUSINESS').toUpperCase() === 'OBSERVER'
+            ? <Tag color="purple">观察者</Tag>
+            : <Tag>普通</Tag>
+        ),
       };
     }
     if (field.dataIndex === 'is_temporary') {
@@ -211,6 +262,25 @@ export const tableColumns = attachCreatedUpdatedAtColumnRender(
         },
       };
     }
+    if (field.dataIndex === 'application_ids') {
+      return {
+        ...field,
+        width: field.width,
+        render: (_: unknown, record: any) => {
+          const applications = record.applications || [];
+          if (!applications.length) return '-';
+          return (
+            <>
+              {applications.map((application: { application_id: string; name?: string; code?: string }) => (
+                <Tag key={application.application_id} color="blue">
+                  {application.name || application.code || application.application_id}
+                </Tag>
+              ))}
+            </>
+          );
+        },
+      };
+    }
     return {
       ...field,
       width: field.width,
@@ -223,6 +293,16 @@ export const departmentDetailFormColumns = fieldDefinitions
   .filter(field => field.ifShowInDetail)
   .map(field => {
     const { width, ...rest } = field;
+    if (field.dataIndex === 'department_type') {
+      return {
+        ...rest,
+        render: (_: unknown, record: any) => (
+          String(record.department_type || 'BUSINESS').toUpperCase() === 'OBSERVER'
+            ? '观察者组织'
+            : '普通组织'
+        ),
+      };
+    }
     if (field.dataIndex === 'is_temporary') {
       return {
         ...rest,
@@ -259,6 +339,24 @@ export const departmentDetailFormColumns = fieldDefinitions
         },
       };
     }
+    if (field.dataIndex === 'application_ids') {
+      return {
+        ...rest,
+        render: (_: unknown, record: any) => {
+          const applications = record.applications || [];
+          if (!applications.length) return '-';
+          return (
+            <>
+              {applications.map((application: { application_id: string; name?: string; code?: string }) => (
+                <Tag key={application.application_id} color="blue">
+                  {application.name || application.code || application.application_id}
+                </Tag>
+              ))}
+            </>
+          );
+        },
+      };
+    }
     return {
       ...rest,
     };
@@ -273,6 +371,49 @@ export const departmentEditFormColumns = fieldDefinitions
       ...rest,
     };
   });
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+// 新建部门表单（含「是否自动创建唯一ID」；关闭后手填部门ID）
+export const departmentCreateFormColumns = [
+  {
+    title: '是否自动创建唯一ID',
+    dataIndex: 'auto_create_department_id',
+    valueType: 'switch' as const,
+    initialValue: true,
+    colProps: { span: 12 },
+    fieldProps: {
+      checkedChildren: '是',
+      unCheckedChildren: '否',
+    },
+  },
+  {
+    valueType: 'dependency' as const,
+    name: ['auto_create_department_id'],
+    columns: ({ auto_create_department_id }: { auto_create_department_id?: boolean }) => {
+      if (auto_create_department_id !== false) return [];
+      return [
+        {
+          title: '部门ID',
+          dataIndex: 'department_id',
+          valueType: 'text' as const,
+          colProps: { span: 12 },
+          formItemProps: {
+            tooltip: '部门 ID 为标准 UUID，须全局唯一；例如 50000001-0000-4000-8000-100000000001',
+            rules: [
+              { required: true, message: '请输入部门 ID' },
+              { pattern: UUID_PATTERN, message: '请输入有效的 UUID 格式' },
+            ],
+          },
+          fieldProps: {
+            placeholder: '50000001-0000-4000-8000-100000000001',
+          },
+        },
+      ];
+    },
+  },
+  ...departmentEditFormColumns,
+];
 
 // 创建一个自定义 hook 来获取部门数据
 export const useDepartmentOptions = () => {

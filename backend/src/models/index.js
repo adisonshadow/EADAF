@@ -7,6 +7,8 @@ const Role = require('./role');
 const Permission = require('./permission');
 const UserRole = require('./user_role');
 const DepartmentRole = require('./department_role');
+const DepartmentApplication = require('./department_application');
+const ApplicationRole = require('./application_role');
 const RolePermission = require('./role_permission');
 const DataPermissionRule = require('./data_permission_rule');
 const OperationLog = require('./operation_log');
@@ -71,6 +73,36 @@ Role.belongsToMany(User, { through: UserRole, foreignKey: 'role_id' });
 
 Department.belongsToMany(Role, { through: DepartmentRole, foreignKey: 'department_id' });
 Role.belongsToMany(Department, { through: DepartmentRole, foreignKey: 'role_id' });
+
+Department.belongsToMany(Application, {
+  through: DepartmentApplication,
+  foreignKey: 'department_id',
+  otherKey: 'application_id',
+  as: 'applications',
+});
+Application.belongsToMany(Department, {
+  through: DepartmentApplication,
+  foreignKey: 'application_id',
+  otherKey: 'department_id',
+  as: 'departments',
+});
+DepartmentApplication.belongsTo(Department, { foreignKey: 'department_id', as: 'department' });
+DepartmentApplication.belongsTo(Application, { foreignKey: 'application_id', as: 'application' });
+
+Application.belongsToMany(Role, {
+  through: ApplicationRole,
+  foreignKey: 'application_id',
+  otherKey: 'role_id',
+  as: 'roles',
+});
+Role.belongsToMany(Application, {
+  through: ApplicationRole,
+  foreignKey: 'role_id',
+  otherKey: 'application_id',
+  as: 'applications',
+});
+ApplicationRole.belongsTo(Application, { foreignKey: 'application_id', as: 'application' });
+ApplicationRole.belongsTo(Role, { foreignKey: 'role_id', as: 'role' });
 
 Role.belongsToMany(Permission, { through: RolePermission, foreignKey: 'role_id' });
 Permission.belongsToMany(Role, { through: RolePermission, foreignKey: 'permission_id' });
@@ -205,6 +237,8 @@ module.exports = {
   Permission,
   UserRole,
   DepartmentRole,
+  DepartmentApplication,
+  ApplicationRole,
   RolePermission,
   DataPermissionRule,
   OperationLog,

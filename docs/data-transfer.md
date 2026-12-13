@@ -125,6 +125,10 @@ node scripts/sync-outbound-webhook-keys.cjs --app NLAPP --strategy skip
   - Outbound Webhook 的「绑定外部应用」同样按 `key_id` 保留（目标缺密钥时跳过并提示）
 - 该应用专用 Skill / Tools / AI Scope（不含全局 / 平台 Skill）
 - 可选：EADAF（用户 / 部门 / 授权）；可选：该应用相关存储对象文件
+  - 部门数据包含 `department_type`（`BUSINESS` / `OBSERVER`），观察者组织迁移后仍保持「只显示该层、不显示下级/人员、不可编辑」的语义
+  - 应用「可绑定角色」（`eadaf.applicationRoles`）随包迁移；角色按 `code` 匹配，应用侧用户管理只拿到这些角色
+  - 勾选「携带 EADAF」时，同时导出**该应用的组织绑定**（`eadaf.departmentApplications`，只含本应用）
+  - 导入时部门按「名称 + 父链」匹配成目标 `department_id`，应用按 `code` 映射成本应用，再重建组织绑定；只增不减，不删除目标已有的其它应用绑定
 
 ### 2.2 导出选项
 
@@ -132,7 +136,7 @@ node scripts/sync-outbound-webhook-keys.cjs --app NLAPP --strategy skip
 |------|------|
 | 结构和数据（默认） | 实体结构与行数据一起导出 |
 | 仅数据 | 仍带结构指纹供校验；导入时不落结构，目标无同 code 实体或版本不符则跳过写数 |
-| 携带 EADAF | 含用户 / 部门 / 授权；不勾选则仅含被引用的角色与权限 |
+| 携带 EADAF | 含用户 / 部门 / 授权 / 本应用的组织绑定；不勾选则仅含被引用的角色与权限 |
 | 携带存储文件 | 该应用桶内对象 + 归属本应用的对象；不勾选仅桶元数据 |
 | 安全模式标记 | 写入包内供预览；导入侧默认仍开启安全模式（已发布资源可退回 draft），可在导入侧关闭以保持源发布状态 |
 
