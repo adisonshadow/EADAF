@@ -1,7 +1,7 @@
 import { MoreOutlined, ReloadOutlined } from '@ant-design/icons';
 import { PageContainer, StatisticCard } from '@ant-design/pro-components';
 import { Column, Line, Pie, Tiny } from '@ant-design/plots';
-import { Button, Card, Col, Dropdown, Empty, Modal, Row, Spin } from 'antd';
+import { Button, Card, Col, Dropdown, Empty, Modal, Row, Space, Spin, Tag } from 'antd';
 import type { MenuProps } from 'antd';
 import { message } from '@/utils/antdAppApis';
 import { copyTextToClipboard } from '@/utils/clipboard';
@@ -10,6 +10,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAIChatPrompts, useAISurface } from '@eadaf/ai-base';
 import { buildMetricDashboardPrompts } from '@/ai/pageChatPrompts';
 import PageContainerTitleWithBack from '@/components/PageContainerTitleWithBack';
+import { useScopeFromUrl } from '@/hooks/useUrlQueryState';
 import {
   deleteBizdataMetricCard,
   getBizdataMetricsDashboard,
@@ -17,6 +18,7 @@ import {
 } from '@/services/EADAF/api/businessData';
 import { getApiData, getApiErrorMessage, isApiSuccess } from '@/utils/apiResponse';
 import MetricCardFormDrawer from './MetricCardFormDrawer';
+import { buildMetricsListPath } from './paths';
 import './Dashboard.css';
 
 function formatSeriesTime(x?: string) {
@@ -100,6 +102,7 @@ function renderChart(card: API.BizdataMetricCard) {
 
 const MetricsDashboardPage: React.FC = () => {
   const navigate = useNavigate();
+  const [scope, setScope] = useScopeFromUrl();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [executingId, setExecutingId] = useState<string | null>(null);
@@ -112,7 +115,8 @@ const MetricsDashboardPage: React.FC = () => {
     if (refresh) setRefreshing(true);
     else setLoading(true);
     try {
-      const response = await getBizdataMetricsDashboard({ refresh });
+      // scope 即业务域 code 前缀；不带 scope 时拿全部卡片
+      const response = await getBizdataMetricsDashboard({ refresh, codePrefix: scope });
       if (!isApiSuccess(response)) {
         message.error(response.message || '加载看板失败');
         return;
@@ -122,7 +126,7 @@ const MetricsDashboardPage: React.FC = () => {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [scope]);
 
   useEffect(() => {
     void loadDashboard(false);
@@ -136,6 +140,7 @@ const MetricsDashboardPage: React.FC = () => {
     label: '指标看板',
     read: () => ({
       path: '/business_data/metrics/dashboard',
+      scope,
       domainCount: dashboard?.domains?.length ?? 0,
       cardCount: (dashboard?.domains || []).reduce((n, d) => n + (d.cards?.length || 0), 0),
       formDraft,
@@ -269,7 +274,17 @@ const MetricsDashboardPage: React.FC = () => {
 
   return (
     <PageContainer
-      title={<PageContainerTitleWithBack title="指标看板" />}
+      title={<PageContainerTitleWithBack title="指标看板" backTo={buildMetricsListPath(scope)} />}
+      subTitle={
+        scope ? (
+          <Space size={8} wrap>
+            <Tag color="blue" closable onClose={() => setScope(undefined)}>
+              Scope：{scope}
+            </Tag>
+            <span>仅显示该 Scope 下的指标卡片</span>
+          </Space>
+        ) : undefined
+      }
       extra={[
         <Button key="refresh" loading={refreshing} onClick={() => loadDashboard(true)}
           icon={<ReloadOutlined />}
@@ -285,14 +300,24 @@ const MetricsDashboardPage: React.FC = () => {
         >
           新建指标卡片
         </Button>,
-        <Button key="manage" onClick={() => navigate('/business_data/metrics')}>
+        <Button key="manage" onClick={() => navigate(buildMetricsListPath(scope))}>
           指标管理
         </Button>,
       ]}
     >
       <Spin spinning={loading}>
         {domains.length === 0 ? (
-          <Empty description="暂无指标卡片，请新建或让 AI 帮你创建" />
+          <Empty
+            description={
+              scope
+                ? `Scope「${scope}」下暂无指标卡片`
+                : '暂无指标卡片，请新建或让 AI 帮你创建'
+            }
+          >
+            {scope ? (
+              <Button onClick={() => setScope(undefined)}>查看全部 Scope</Button>
+            ) : null}
+          </Empty>
         ) : (
           domains.map((domain) => (
             <Card
@@ -378,6 +403,7 @@ const MetricsDashboardPage: React.FC = () => {
       <MetricCardFormDrawer
         open={drawerOpen}
         editing={drawerEditing}
+        scope={scope}
         onClose={() => {
           setDrawerOpen(false);
           setEditingCard(null);

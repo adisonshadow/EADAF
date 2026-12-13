@@ -125,6 +125,16 @@ NCDP 的服务端接口是 `/api/ncdp/auth/*`、`/api/ncdp/projects`、`/api/ncd
 - **HTTP 直连不受这道校验限制**：`POST /api/v1/business-data/materialization/execute` 与 `POST /api/v1/admin/api-services` 不会拦。**不拦 ≠ 允许跳过**：先让用户在「数据模型设计」用域节点「批量AI检验」过一遍（或人工确认通过），再物化 / 建服务。
 - **人工确认（离线兜底）**：`POST /api/v1/business-data/entities/validation`，body `{"scopeCode":"NCDP"}` 或 `{"entityCode":"NCDP:studio:Project","validated":true}`；只写 `modelValidated`，不升实体版本，`validated:false` 可撤销。
 
+### 统计指标：先判断是否用内置 metrics
+
+- **先判断，再建模**：可复用统计口径（交付率、FPY、报废率、OEE、缺料停线、异常闭环率等）、历史趋势、定时/按需计算、指标卡片/报表 → 用 EADAF 内置指标（`/business_data/metrics`，API `/api/v1/business-data/metrics`）。
+- **不要建指标实体**：`MetricDef`、`MetricSnapshot` 等不是业务实体；指标定义/值/运行/卡片属于 `bizdata.metrics / metric_values / metric_runs / metric_cards`。在模型里建指标表会造成双写和口径分裂。
+- **不要用指标做实时**：metrics 是快照/定时/按需，不是实时流；大屏秒级 KPI、实时报警走实时接口。
+- **前置条件**：目标表已物化 + PostgreSQL 连接；先建基础 SQL 指标并执行，再建 formula（`ratio/sum/diff`）和卡片。
+- **能力缺口要主动说**：没有目标值/阈值告警、版本/审批/责任人、业务日期周期列、维度标签；权限是平台角色级；跨系统 join 受限；`metric_values` 无保留策略。不要用“自建指标表”绕过，先和用户确认扩展方案。
+- 具体 API、payload、命名和边界见 [API Skill §7.7](./eadaf-api-skill/SKILL.md) 与 `bizdata-metrics` Skill。
+
+
 ## 这次踩过、下次不要再踩
 
 - **开发者密钥是开发期脚手架，不是运行时凭据。** 拿到 `eadaf_dev_...` 后直接调平台即可创建应用；交付时生成应用自己的 `app_secret`，换应用 Token 给业务服务端用，然后禁用开发者密钥。收到 `401 DEVELOPER_SECRET_DISABLED` / `DEVELOPER_SECRET_INVALID` 时先让人处理开关或密钥，不要换新密钥绕过或反复重试。
@@ -149,6 +159,7 @@ NCDP 的服务端接口是 `/api/ncdp/auth/*`、`/api/ncdp/projects`、`/api/ncd
 - 自造 operation 名（没有 `getDetailById` 这种）
 - 跳过物化就写数
 - 拿「HTTP 直连不受模型检验门槛限制」当理由，跳过检验直接物化 / 建 API 服务
+- 把统计指标建成本应用实体（如 `MetricDef` / `MetricSnapshot`）；统计/看板先用 EADAF 内置 metrics，确有缺口再和用户确认扩展
 - 一个服务塞进多个 operation
 - 应用 Token 改不了授权时，假装范围已经生效
 - 把 EADAF Token 放进浏览器 Cookie 或本地存储

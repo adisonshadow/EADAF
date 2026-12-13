@@ -18,11 +18,13 @@ const VIZ_OPTIONS = [
 type Props = {
   open: boolean;
   editing?: API.BizdataMetricCard | null;
+  /** 看板当前 Scope：只列出该 Scope 下的指标，避免建出看板里看不见的卡片 */
+  scope?: string;
   onClose: () => void;
   onSaved: () => void;
 };
 
-const MetricCardFormDrawer: React.FC<Props> = ({ open, editing, onClose, onSaved }) => {
+const MetricCardFormDrawer: React.FC<Props> = ({ open, editing, scope, onClose, onSaved }) => {
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
   const [metricOptions, setMetricOptions] = useState<Array<{ value: string; label: string }>>([]);
@@ -30,16 +32,25 @@ const MetricCardFormDrawer: React.FC<Props> = ({ open, editing, onClose, onSaved
   useEffect(() => {
     if (!open) return;
     void (async () => {
-      const res = await getBizdataMetrics({ size: 200, status: 'enabled' });
+      const res = await getBizdataMetrics({ size: 200, status: 'enabled', codePrefix: scope });
       const data = getApiData<API.BizdataMetricList>(res);
+      // 接口按 codePrefix 前缀查，这里再按冒号分段收口，与看板过滤口径一致
+      const inScope = (code?: string) => !scope || code === scope || !!code?.startsWith(`${scope}:`);
+      const items = (data?.items || []).filter((m) => inScope(m.code));
+      // 编辑中的卡片即使绑定了 Scope 外指标也要能回显，否则 Select 只显示 uuid
+      const bound = editing?.metric;
+      const boundId = editing?.metricId || bound?.id;
+      if (boundId && !items.some((m) => m.id === boundId)) {
+        items.unshift({ id: boundId, code: bound?.code, label: bound?.label });
+      }
       setMetricOptions(
-        (data?.items || []).map((m) => ({
+        items.map((m) => ({
           value: m.id!,
-          label: `${m.label || m.code} (${m.code})`,
+          label: `${m.label || m.code || m.id} (${m.code || m.id})`,
         })),
       );
     })();
-  }, [open]);
+  }, [open, scope, editing]);
 
   useEffect(() => {
     if (!open) return;
@@ -133,7 +144,11 @@ const MetricCardFormDrawer: React.FC<Props> = ({ open, editing, onClose, onSaved
           name="domainCode"
           label="所属域"
           rules={[{ required: true, message: '请输入域编码' }]}
-          extra="看板按域分层展示，如 content / sales"
+          extra={
+            scope
+              ? `看板当前只看 Scope「${scope}」；所属域为展示分组，如 content / sales`
+              : '看板按域分层展示，如 content / sales'
+          }
         >
           <Input placeholder="content" />
         </Form.Item>
@@ -146,7 +161,8 @@ const MetricCardFormDrawer: React.FC<Props> = ({ open, editing, onClose, onSaved
             showSearch
             optionFilterProp="label"
             options={metricOptions}
-            placeholder="选择已有指标定义"
+            placeholder={scope ? `选择 Scope「${scope}」下的指标` : '选择已有指标定义'}
+            notFoundContent={scope ? '该 Scope 下暂无启用指标' : undefined}
           />
         </Form.Item>
         <Form.Item name="vizType" label="可视化类型" rules={[{ required: true }]}>

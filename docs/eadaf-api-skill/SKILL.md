@@ -1,6 +1,6 @@
 ---
 name: eadaf-api
-version: 1.9.1
+version: 1.9.2
 description: >-
   指导 AI 与外部系统集成方如何正确调用 EADAF 平台 API（鉴权、业务数据 API、参数 filter、
   OpenAPI 发现、用户 SSO、文件存储；以及授权 bizdata 内置 API 后在平台外建模、物化、Mock、编排 API 服务）。
@@ -10,7 +10,7 @@ description: >-
 
 # EADAF API 调用 Skill
 
-> **版本** `1.9.1` · 面向外部应用后端、AI Agent、自动化脚本。
+> **版本** `1.9.2` · 面向外部应用后端、AI Agent、自动化脚本。
 > 下文路径前都要拼部署地址 `{base_url}`（例：`https://eadaf.example.com`）。
 
 ## 1. 快速认知
@@ -332,6 +332,111 @@ POST {base_url}/api/v1/admin/api-services
 - 先读 `api-catalog` / `apis.json`，对照 `parametersSchema` 与 Example，不臆造字段名。
 - 没有写权限时不要尝试"先建表再补授权"；不要跳过物化直接对未物化实体发写请求。
 - 编排时：operation 来自目录、一服务一 operation、按上面套件建 CRUD 并查重。
+
+### 7.7 统计指标（metrics）：优先使用内置指标
+
+EADAF 内置指标模块（前端 `/business_data/metrics`，API `/api/v1/business-data/metrics`），负责指标定义 → 执行 → 值/运行记录 → 指标卡片/看板。**统计指标不要自建 `MetricDef` / `MetricSnapshot` 等实体**；逻辑模型里建指标表会和平台的 `bizdata.metrics` 双写。
+
+**先判断：什么时候用**
+
+| 场景 | 选择 |
+|---|---|
+| 可复用口径（交付率、FPY、报废率、OEE、缺料停线、异常闭环率等），需要报表/看板/详情同源 | ✅ 内置 metrics |
+| 需要历史趋势、日结/小时结、定时或按需计算 | ✅ 内置 metrics |
+| 公式指标（分子/分母、合计、差额）复用基础指标 | ✅ 内置 metrics + formula |
+| 页面明细查询、单条记录、一次性临时统计 | ❌ 数据 API / API 服务 |
+| 大屏秒级实时 KPI、实时报警 | ❌ 实时接口/推送；metrics 不是实时流 |
+| 指标需要目标值、基线、阈值告警、审批、版本、责任人 | ❌ 先确认平台扩展；PCS 类应用放业务告警/指标字典，不要自建指标实体 |
+
+**前置条件**
+
+- 指标基于**已物化**的 PostgreSQL 表；逻辑模型阶段只能建定义，不能执行；
+- SQL 指标必须提供 `connectionId` + `queryScript`，查询返回 `value`（必需），可选 `dimension_key`；
+- 权限：`business_data:metrics:view` / `manage` / `execute`（按实际操作逐条授权）。
+
+**命名与类型**
+
+- code 用冒号分层：`Scope1:Scope2:metric_name`，如 `sales:order:paid_count`；列表/看板按 code 分层和分组，scope 前缀取第一段；
+- `metricType=sql`：直查物化表；`metricType=formula`：`op` 仅支持 `ratio` / `sum` / `diff`，依赖指标必须已存在；
+- `computeMode`：`scheduled` / `on_demand` / `both`；
+- `scheduleType`：`manual` / `hourly` / `daily` / `cron`（cron 表达式放 `scheduleConfig.expression`）；
+- `dimension_key` 只是字符串编码，无维度标签；需要可读维度时约定 `line:L1`、`shift:A` 等并在展示层映射。
+
+**API 速查**
+
+| 目的 | 方法/路径 |
+|---|---|
+| 列表/创建 | `GET/POST /api/v1/business-data/metrics` |
+| 读/改/删 | `GET/PATCH/DELETE /api/v1/business-data/metrics/{id}` |
+| 执行 | `POST /api/v1/business-data/metrics/{id}/execute` |
+| 运行记录 | `GET /api/v1/business-data/metrics/{id}/runs` |
+| 历史值/最新值 | `GET /api/v1/business-data/metrics/{id}/values`、`/value` |
+| 卡片列表/创建 | `GET/POST /api/v1/business-data/metrics/cards` |
+| 看板 | `GET /api/v1/business-data/metrics/dashboard` |
+
+创建 SQL 指标（示例）：
+
+```http
+POST {base_url}/api/v1/business-data/metrics
+Authorization: Bearer {token}
+Content-Type: application/json
+
+{
+  "code": "sales:order:paid_count",
+  "label": "支付订单数",
+  "description": "status=PAID 的订单数",
+  "metricType": "sql",
+  "connectionId": "{connectionId}",
+  "queryScript": "SELECT COUNT(*)::numeric AS value FROM \"bizdata_mat\".\"sales_order_Order\" WHERE status = 'PAID'",
+  "computeMode": "on_demand",
+  "scheduleType": "manual",
+  "unit": "单",
+  "category": "订单",
+  "scopeCode": "sales",
+  "status": "enabled"
+}
+```
+
+创建公式指标（示例，依赖指标须先存在）：
+
+```json
+{
+  "code": "sales:order:paid_rate",
+  "label": "支付率",
+  "metricType": "formula",
+  "formulaConfig": {
+    "op": "ratio",
+    "numerator_code": "sales:order:paid_count",
+    "denominator_code": "sales:order:total_count"
+  },
+  "computeMode": "on_demand",
+  "scheduleType": "manual",
+  "unit": "%",
+  "scopeCode": "sales",
+  "status": "enabled"
+}
+```
+
+**标准流程**
+
+1. 先 `GET /metrics?codePrefix=...` 查重；
+2. 建基础 SQL 指标，`POST /metrics/{id}/execute`，回读 `lastValue` / `lastComputedAt` / runs；
+3. 建 formula 指标（依赖指标必须已有值）；
+4. 建 metric_cards：`domainCode` + `metricId` + `vizType=statistic_trend|line|bar|ring`；
+5. `GET /metrics/dashboard` 验证卡片出现在对应域名下；空态先执行指标；
+6. 报表/大屏通过 `/metrics/{id}/value`、`/values`、`/dashboard` 取数，不要直接查 `bizdata.metric_values`。
+
+**能力边界（主动告知用户，不要当成“平台没做”）**
+
+- 快照/定时/按需，不是实时流；秒级大屏另走实时接口；
+- 值表只有 `computed_at + dimension_key`，无业务日期/周期列；日报/周报用 SQL 业务日过滤或运行点约定；
+- 无目标值/基线/阈值告警；无版本/审批/责任人/生效时间；
+- 权限是平台角色级，非业务域/产线细粒度；
+- SQL 仅 PostgreSQL，跨系统 join 需同库/视图/同步；
+- 公式仅 `ratio` / `sum` / `diff`，复杂公式用 SQL；
+- `metric_values` 无保留/归档策略；高频调度互斥（busy 跳过），不要指望秒级稳定执行。
+
+> 若任务明确是“统计指标/报表/看板”，先按本节用内置 metrics；只有用户明确要求且平台能力确实不满足时，才评估扩展。
 
 ## 8. 采集与文件
 

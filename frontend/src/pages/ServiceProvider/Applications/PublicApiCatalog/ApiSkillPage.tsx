@@ -7,6 +7,7 @@ import { message } from '@/utils/antdAppApis';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { getApplicationsPublicApiCatalog } from '@/services/EADAF/api/applicationsPublic';
+import { UiThemeSwitch } from '@/components/UiThemeSwitch';
 import {
   buildApiSkillMarkdownUrl,
   buildApplicationApiDocsPath,
@@ -152,6 +153,7 @@ const ApiSkillPublicPage: React.FC = () => {
           >
             返回 API 文档
           </Button>
+          <UiThemeSwitch />
         </div>
       </header>
 

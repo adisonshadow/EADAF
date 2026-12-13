@@ -17011,7 +17011,8 @@
             "name": "codePrefix",
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "业务域 Scope（code 前缀，按冒号分段）：NailiPCS 命中 NailiPCS 与 NailiPCS:xxx，不命中 NailiPCSX；不传返回全部"
           },
           {
             "in": "query",

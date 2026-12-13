@@ -21,8 +21,20 @@ function deriveScopePrefix(code) {
   return splitCode(code)[0] || '';
 }
 
+/**
+ * code 是否落在 scope 内：等于 scope，或为其下级（按冒号分段边界）。
+ * 与列表页 / 域树的口径一致，避免 sales 误命中 salesX。
+ */
+function matchesScopePrefix(code, scope) {
+  const target = String(code || '').trim();
+  const prefix = String(scope || '').trim();
+  if (!prefix) return true;
+  return target === prefix || target.startsWith(`${prefix}:`);
+}
+
 module.exports = {
   splitCode,
   deriveDashboardGroup,
   deriveScopePrefix,
+  matchesScopePrefix,
 };

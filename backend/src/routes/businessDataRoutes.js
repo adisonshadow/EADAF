@@ -1208,6 +1208,7 @@ router.get('/scope-docs/content', authWithBuiltinApiGuard, BusinessDataControlle
  *       - in: query
  *         name: codePrefix
  *         schema: { type: string }
+ *         description: 业务域 Scope（code 前缀，按冒号分段）：NailiPCS 命中 NailiPCS 与 NailiPCS:xxx，不命中 NailiPCSX；不传返回全部
  *       - in: query
  *         name: refresh
  *         schema: { type: string, enum: ['0', '1', 'true', 'false'] }

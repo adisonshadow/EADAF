@@ -25,6 +25,7 @@ import {
   postBizdataMetricExecute,
 } from '@/services/EADAF/api/businessData';
 import { isApiSuccess, parseApiListResponse } from '@/utils/apiResponse';
+import { buildMetricsDashboardPath } from './paths';
 import { metricRunColumns, metricTableColumns } from './schema';
 
 const METRIC_FILTER_KEYS = ['code', 'status', 'metricType', 'computeMode'] as const;
@@ -229,7 +230,7 @@ const MetricsListPage: React.FC = () => {
                   >
                     新建指标
                   </Button>,
-                  <Button key="dashboard" className="btn-function" onClick={() => navigate('/business_data/metrics/dashboard')}>
+                  <Button key="dashboard" className="btn-function" onClick={() => navigate(buildMetricsDashboardPath(selectedScope))}>
                     指标看板
                   </Button>,
                 ]}

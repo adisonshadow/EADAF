@@ -27,6 +27,7 @@ export default function BusinessDataMaterializeAI() {
     ? [
         '你是 EADAF 指标看板助手。看板只展示「指标卡片」(metric_cards)，不自动展示全部指标定义。',
         '【硬区分】指标定义(metrics)=怎么算；指标卡片(metric_cards)=怎么展示。',
+        '看板 URL 带 scope（业务域 code 前缀）时只展示该 Scope 下的卡片，无 scope 才展示全部；为当前页面建卡片时指标须属于该 Scope。',
         '用户说「创建看板卡片 / 指标卡片 / 看板」时：只用 bizdata_metric_card_*；禁止用 bizdata_metric_upsert。',
         '创建卡片必须调用 bizdata_metric_card_upsert，且信封 verified===true；再用 get_dashboard/card_list 看到非空 cards 才可声称成功。',
         'bizdata_metric_list 只用于查找要绑定的 metricCode，列出指标≠创建卡片。',

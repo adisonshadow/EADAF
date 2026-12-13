@@ -1,4 +1,4 @@
-import { ApiOutlined, PartitionOutlined, CopyOutlined, WarningOutlined, ReadOutlined, CloudUploadOutlined, FlagOutlined, HarmonyOSOutlined, NotificationOutlined } from '@ant-design/icons';
+import { ApiOutlined, PartitionOutlined, CopyOutlined, WarningOutlined, ReadOutlined, FlagOutlined, HarmonyOSOutlined, NotificationOutlined } from '@ant-design/icons';
 import { Alert, Button, Segmented, Spin, Tag, Tooltip, Tree, Typography } from 'antd';
 import { message } from '@/utils/antdAppApis';
 import type { DataNode } from 'antd/es/tree';
@@ -15,6 +15,7 @@ import {
 } from '@/services/EADAF/api/applicationsPublic';
 import OperationParameterPanel, { isQueryOnlyMethod } from '@/components/OperationParameterPanel';
 import { ResponseExampleViewer } from '@/components/ResponseDocumentPanel/ResponseSchemaViewer';
+import { UiThemeSwitch } from '@/components/UiThemeSwitch';
 import { OutboundWebhooksDocsContent } from './OutboundWebhooksDocs';
 import {
   ExternalAppTags,
@@ -893,17 +894,6 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
           </p>
         </div>
         <div className="application-api-catalog__header-actions">
-          {tab !== 'external' ? (
-            <Button
-              type="primary"
-              ghost
-              size="small"
-              icon={<CloudUploadOutlined />}
-              onClick={() => handleTabChange('external')}
-            >
-              推送外部
-            </Button>
-          ) : null}
           <Button
             type="primary"
             ghost
@@ -945,6 +935,7 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
               复制 JSON URL
             </Button>
           </Tooltip>
+          <UiThemeSwitch />
         </div>
       </header>
 

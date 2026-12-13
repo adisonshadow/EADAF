@@ -21,6 +21,7 @@ import {
   postBizdataMetricExecuteBatch,
 } from '@/services/EADAF/api/businessData';
 import { getApiData, getApiErrorMessage, isApiSuccess } from '@/utils/apiResponse';
+import { buildMetricsDashboardPath, buildMetricsListPath } from '../Metrics/paths';
 
 const DOMAIN = 'bizdata';
 const LIST_SURFACE = 'bizdata.metrics.list';
@@ -425,11 +426,11 @@ export function registerMetricsTools() {
   registerFunctionCall({
     name: 'bizdata_metric_get_dashboard',
     description:
-      '读取看板：返回 domains[].cards。空 cards 表示尚未创建看板卡片（有指标定义也不显示）。创建卡片后必须用本 Tool 验收',
+      '读取看板：返回 domains[].cards。可按 scope（code 前缀，冒号分段）过滤；空 cards 表示尚未创建看板卡片（有指标定义也不显示）。创建卡片后必须用本 Tool 验收',
     parameters: {
       type: 'object',
       properties: {
-        codePrefix: { type: 'string' },
+        codePrefix: { type: 'string', description: '业务域 Scope，如 NailiPCS 或 NailiPCS:analytics；不传=全部' },
         domainCode: { type: 'string' },
         refresh: { type: 'boolean', description: '为 true 时对 on_demand 指标即时重算' },
       },
@@ -642,20 +643,22 @@ export function registerMetricsTools() {
 
   registerFunctionCall({
     name: 'bizdata_metric_navigate',
-    description: '在指标 list / dashboard / create / edit 页面间跳转',
+    description: '在指标 list / dashboard / create / edit 页面间跳转；list 与 dashboard 可带 scope 只看该域',
     parameters: {
       type: 'object',
       properties: {
         target: { type: 'string', enum: ['list', 'dashboard', 'create', 'edit'] },
         metricId: { type: 'string' },
+        scope: { type: 'string', description: '业务域 Scope（code 前缀），如 NailiPCS:analytics；仅 list / dashboard 生效' },
       },
       required: ['target'],
     },
     handler: async (args) => {
       const target = args.target as string;
       const id = args.metricId as string | undefined;
-      let path = '/business_data/metrics';
-      if (target === 'dashboard') path = '/business_data/metrics/dashboard';
+      const scope = String(args.scope || '').trim() || undefined;
+      let path = buildMetricsListPath(scope);
+      if (target === 'dashboard') path = buildMetricsDashboardPath(scope);
       else if (target === 'create') path = '/business_data/metrics/create';
       else if (target === 'edit' && id) path = `/business_data/metrics/${id}/edit`;
       history.push(path);

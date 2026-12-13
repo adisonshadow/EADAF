@@ -5,7 +5,7 @@ const {
   BizdataMetricRun,
   BizdataMetricValue,
 } = require('../../models');
-const { deriveScopePrefix } = require('./metricCodeUtils');
+const { deriveScopePrefix, matchesScopePrefix } = require('./metricCodeUtils');
 
 const VIZ_TYPES = new Set(['statistic_trend', 'line', 'bar', 'ring']);
 const TIME_RANGE_DAYS = { '7d': 7, '30d': 30, '90d': 90 };
@@ -336,11 +336,14 @@ async function getDashboard({ domainCode, codePrefix, refresh } = {}) {
 
   let filtered = cards;
   if (codePrefix) {
-    const prefix = String(codePrefix);
-    filtered = cards.filter((c) => {
-      const metricCode = c.metric?.code || '';
-      return metricCode.startsWith(prefix) || c.domain_code.startsWith(prefix) || c.code.startsWith(prefix);
-    });
+    const prefix = String(codePrefix).trim();
+    if (prefix) {
+      filtered = cards.filter((c) => (
+        matchesScopePrefix(c.metric?.code, prefix)
+        || matchesScopePrefix(c.domain_code, prefix)
+        || matchesScopePrefix(c.code, prefix)
+      ));
+    }
   }
 
   if (refresh) {
