@@ -1,5 +1,12 @@
 const { Op } = require('sequelize');
-const { User, Permission, BizdataSetting } = require('../../models');
+const {
+  sequelize,
+  User,
+  Permission,
+  BizdataSetting,
+  Role,
+  UserRole,
+} = require('../../models');
 const {
   ROLES,
   ROLE_LABEL,
@@ -7,6 +14,9 @@ const {
 } = require('./threeMemberRules');
 
 const FEATURES_KEY = 'system_features';
+const SUPER_ADMIN_ROLE_CODE = 'SUPER_ADMIN';
+/** 关闭三员后需要保留管理能力的职责：系统管理员、安全保密管理员 */
+const LEADER_ROLES = ['system_admin', 'security_admin'];
 
 async function isThreeMemberEnabled() {
   const setting = await BizdataSetting.findOne({ where: { key: FEATURES_KEY } });
@@ -82,10 +92,99 @@ async function assertCallerRole(userId, expectedRole) {
   return role;
 }
 
+async function getThreeMemberRole(userId) {
+  if (!userId) return null;
+  const actor = await User.findByPk(userId, { attributes: ['three_member_role'] });
+  return actor?.three_member_role || null;
+}
+
+/**
+ * 关闭三员管理，并给系统管理员、安全保密管理员补上超级管理员角色。
+ *
+ * 开关落库和角色绑定放在同一事务里：只关开关不加角色会让原来的系统管理员
+ * 失去管理入口；只加角色不关开关又会破坏三员职责分离。
+ *
+ * @param {{ key: string, value: object }} input 已归一化的 system_features 完整值
+ * @returns {Promise<{ grantedUserIds: string[], grantedUserNames: string[] }>}
+ */
+async function disableThreeMemberAndGrantLeaders({ key, value }) {
+  const result = await sequelize.transaction(async (transaction) => {
+    const setting = await BizdataSetting.findOne({
+      where: { key },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (setting) {
+      await setting.update({ value }, { transaction });
+    } else {
+      await BizdataSetting.create({ key, value }, { transaction });
+    }
+
+    const role = await Role.findOne({
+      where: { code: SUPER_ADMIN_ROLE_CODE },
+      transaction,
+    });
+    if (!role) {
+      throw Object.assign(
+        new Error('缺少超级管理员（SUPER_ADMIN）角色，无法关闭三员管理'),
+        { status: 500 },
+      );
+    }
+
+    const users = await User.findAll({
+      where: {
+        status: 'ACTIVE',
+        three_member_role: { [Op.in]: LEADER_ROLES },
+      },
+      attributes: ['user_id', 'username', 'name', 'three_member_role'],
+      transaction,
+    });
+    if (!users.length) return { grantedUserIds: [], grantedUserNames: [] };
+
+    const userIds = users.map((user) => user.user_id);
+    const existing = await UserRole.findAll({
+      where: {
+        user_id: { [Op.in]: userIds },
+        role_id: role.role_id,
+      },
+      attributes: ['user_id'],
+      transaction,
+    });
+    const bound = new Set(existing.map((row) => String(row.user_id)));
+    const toGrant = users.filter((user) => !bound.has(String(user.user_id)));
+
+    if (toGrant.length) {
+      await UserRole.bulkCreate(
+        toGrant.map((user) => ({ user_id: user.user_id, role_id: role.role_id })),
+        { transaction, ignoreDuplicates: true },
+      );
+    }
+
+    return {
+      grantedUserIds: toGrant.map((user) => String(user.user_id)),
+      grantedUserNames: toGrant.map((user) => user.name || user.username),
+    };
+  });
+
+  // 角色变了，清掉认证与内置 API 鉴权缓存，下一次请求立即按新角色判定
+  const { invalidateUserSecurityCache } = require('../../middlewares/auth');
+  for (const userId of result.grantedUserIds) {
+    invalidateUserSecurityCache(userId);
+  }
+  try {
+    require('../builtinApi/builtinApiPermissionService').invalidateCache();
+  } catch {
+    // 内置 API 缓存清理失败不影响关闭三员本身
+  }
+  return result;
+}
+
 module.exports = {
   isThreeMemberEnabled,
   assertThreeMembersPresent,
   assignThreeMembers,
   applyDefaultDuties,
   assertCallerRole,
+  getThreeMemberRole,
+  disableThreeMemberAndGrantLeaders,
 };

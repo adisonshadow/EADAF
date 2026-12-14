@@ -1,7 +1,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { matchesDuty, menuVisible, normalizeRole, effectiveDuty } = require('./threeMemberRules');
+const {
+  matchesDuty,
+  menuVisible,
+  normalizeRole,
+  effectiveDuty,
+  canSubmitThreeMemberChange,
+} = require('./threeMemberRules');
 
 test('业务权限只给普通用户，三员权限只给对应身份', () => {
   assert.equal(matchesDuty({ userRole: null, duty: 'business' }), true);
@@ -37,4 +43,45 @@ test('空三员属性合法，非法值拒绝', () => {
   assert.equal(normalizeRole(''), null);
   assert.equal(normalizeRole('auditor'), 'auditor');
   assert.throws(() => normalizeRole('boss'), /三员属性/);
+});
+
+test('关闭三员只能由系统管理员提交，开启与改指派只允许超级管理员', () => {
+  // 超管始终可以
+  assert.equal(canSubmitThreeMemberChange({
+    isSuperAdmin: true,
+    threeMemberEnabled: true,
+    threeMemberRole: null,
+    nextEnabled: true,
+  }), true);
+  // 三员开启时，系统管理员可以提交关闭
+  assert.equal(canSubmitThreeMemberChange({
+    threeMemberEnabled: true,
+    threeMemberRole: 'system_admin',
+    nextEnabled: false,
+  }), true);
+  // 系统管理员不能重新开启、不能同时改指派
+  assert.equal(canSubmitThreeMemberChange({
+    threeMemberEnabled: true,
+    threeMemberRole: 'system_admin',
+    nextEnabled: true,
+  }), false);
+  assert.equal(canSubmitThreeMemberChange({
+    threeMemberEnabled: true,
+    threeMemberRole: 'system_admin',
+    nextEnabled: false,
+    hasAssignments: true,
+  }), false);
+  // 安全保密管理员 / 审计员 / 普通用户 / 三员未开启都不能改
+  for (const role of ['security_admin', 'auditor', null]) {
+    assert.equal(canSubmitThreeMemberChange({
+      threeMemberEnabled: true,
+      threeMemberRole: role,
+      nextEnabled: false,
+    }), false);
+  }
+  assert.equal(canSubmitThreeMemberChange({
+    threeMemberEnabled: false,
+    threeMemberRole: null,
+    nextEnabled: true,
+  }), false);
 });

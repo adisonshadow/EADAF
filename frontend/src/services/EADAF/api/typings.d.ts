@@ -1327,6 +1327,16 @@ declare namespace API {
     fileStorageReset?: boolean;
     /** 是否启用三员管理 */
     threeMemberEnabled?: boolean;
+    /** 三员开启时，是否有「关闭三员管理」申请待安全保密管理员审批 */
+    threeMemberDisablePending?: boolean;
+    /** 当前的关闭三员管理待审批单（没有待办时为 null） */
+    threeMemberDisableApproval?: {
+      id?: string;
+      actionType?: string;
+      summary?: string;
+      requesterName?: string;
+      createdAt?: string;
+    } | null;
     /** 当前生效的登录访问令牌有效期（设置页有值时高于环境变量） */
     jwtExpiresIn?: string;
     /** 当前生效的登录刷新令牌有效期 */

@@ -42,7 +42,18 @@ class SystemController {
   static async getFeatures(ctx) {
     try {
       const data = await systemService.getSystemFeatures();
-      ctx.body = { code: 200, message: '获取系统功能开关成功', data };
+      const pending = data.threeMemberEnabled
+        ? await systemService.getPendingThreeMemberDisable()
+        : null;
+      ctx.body = {
+        code: 200,
+        message: '获取系统功能开关成功',
+        data: {
+          ...data,
+          threeMemberDisablePending: Boolean(pending),
+          threeMemberDisableApproval: pending,
+        },
+      };
     } catch (error) {
       sendError(ctx, error);
     }
@@ -51,17 +62,56 @@ class SystemController {
   static async updateFeatures(ctx) {
     try {
       const body = ctx.request.body || {};
-      // 三员开关与三员身份指派属于安全基线，仅超管（或开发者密钥）可改，
-      // 避免安全保密管理员把自己同时指派成系统管理员绕过职责分离。
-      if (
-        (body.threeMemberEnabled !== undefined || body.threeMemberAssignments !== undefined)
-        && !ctx.state.developerSecret
-        && !(await developerSecretService.isSuperAdminUser(ctx.state.user?.user_id))
-      ) {
-        throw Object.assign(
-          new Error('只有超级管理员可以修改三员开关或三员身份指派'),
-          { status: 403 },
-        );
+      const threeMemberTouched = body.threeMemberEnabled !== undefined
+        || body.threeMemberAssignments !== undefined;
+      // 三员开关与三员身份指派属于安全基线。
+      // - 超管 / 开发者密钥：可开启、关闭、改指派；
+      // - 三员中的系统管理员：只能提交「关闭三员管理」，由安全保密管理员审批；
+      // - 安全保密管理员：不直接改开关，只在三员 → 审批里处理申请。
+      if (threeMemberTouched && !ctx.state.developerSecret) {
+        const userId = ctx.state.user?.user_id;
+        const isSuperAdmin = await developerSecretService.isSuperAdminUser(userId);
+        if (!isSuperAdmin) {
+          const { isThreeMemberEnabled, getThreeMemberRole } = require('../services/system/threeMember');
+          const { canSubmitThreeMemberChange } = require('../services/system/threeMemberRules');
+          const threeMemberEnabled = await isThreeMemberEnabled();
+          const allowed = canSubmitThreeMemberChange({
+            isSuperAdmin: false,
+            threeMemberEnabled,
+            threeMemberRole: threeMemberEnabled ? await getThreeMemberRole(userId) : null,
+            nextEnabled: body.threeMemberEnabled,
+            hasAssignments: body.threeMemberAssignments !== undefined,
+          });
+          if (!allowed) {
+            throw Object.assign(
+              new Error('只有超级管理员可以开启三员管理或修改三员身份指派；关闭三员管理需由系统管理员提交、安全保密管理员审批'),
+              { status: 403 },
+            );
+          }
+        }
+      }
+      if (body.threeMemberEnabled === false) {
+        const {
+          findPendingThreeMemberDisable,
+          queueSystemAdminAction,
+        } = require('../services/system/threeMemberApprovalService');
+        const pending = await findPendingThreeMemberDisable();
+        if (pending) {
+          ctx.status = 200;
+          ctx.body = {
+            code: 202,
+            message: '关闭三员管理的申请已在审批中，请等待安全保密管理员处理',
+            data: { approvalId: pending.id, summary: pending.summary },
+          };
+          return;
+        }
+        // 三员中的系统管理员提交后进入审批；超管（不在三员身份里）仍可直接关闭
+        const queued = await queueSystemAdminAction(ctx, {
+          actionType: 'disable_three_member',
+          summary: '关闭三员管理（批准后系统管理员、安全保密管理员获得超级管理员角色）',
+          payload: {},
+        });
+        if (queued) return;
       }
       // 开发者密钥是提权入口：只有超管 / 三员系统管理员 / 开发者密钥本身能开关
       if (body.developerSecretEnabled !== undefined
@@ -130,9 +180,23 @@ class SystemController {
         });
         if (queued) return;
       }
+      let superAdminGrant = null;
       const data = await systemService.updateSystemFeatures(body, {
         skipApproval: Boolean(ctx.state.approvalExecution),
+        onThreeMemberDisabled: (grant) => {
+          superAdminGrant = grant;
+        },
       });
+      if (superAdminGrant) {
+        ctx.state.auditContext = {
+          ...(ctx.state.auditContext || {}),
+          new_data: {
+            ...(ctx.state.auditContext?.new_data || {}),
+            threeMemberEnabled: false,
+            superAdminGrant,
+          },
+        };
+      }
       ctx.body = { code: 200, message: '更新系统功能开关成功', data };
     } catch (error) {
       sendError(ctx, error, 400);

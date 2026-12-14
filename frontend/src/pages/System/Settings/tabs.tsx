@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Input, InputNumber, Modal, Segmented, Select, Space, Switch, Table, Typography, Upload, theme } from 'antd';
+import { Alert, Button, Card, Input, InputNumber, Modal, Segmented, Select, Space, Switch, Table, Tag, Typography, Upload, theme } from 'antd';
 import type { UploadFile } from 'antd';
 import { InboxOutlined } from '@ant-design/icons';
 import { message, modal } from '@/utils/antdAppApis';
@@ -126,6 +126,9 @@ export const GeneralSettingsTab: React.FC = () => {
   const [threeMemberEnabled, setThreeMemberEnabled] = useState(
     Boolean(initialState?.systemFeatures?.threeMemberEnabled),
   );
+  const [threeMemberDisablePending, setThreeMemberDisablePending] = useState(
+    Boolean(initialState?.systemFeatures?.threeMemberDisablePending),
+  );
   const [navLayout, setNavLayout] = useState<'top' | 'side'>(
     initialState?.systemFeatures?.navLayout === 'side' ? 'side' : 'top',
   );
@@ -154,7 +157,9 @@ export const GeneralSettingsTab: React.FC = () => {
     auditor: '',
   });
   const memberRole = initialState?.currentUser?.three_member_role || null;
-  const canGovern = !threeMemberEnabled || memberRole === 'security_admin';
+  // 三员开启时只有系统管理员能发起关闭（提交后进入审批）；
+  // 安全保密管理员只在「三员 → 审批」里批准或驳回，避免自己审自己。
+  const canGovern = !threeMemberEnabled || memberRole === 'system_admin';
   const canMaintain = !threeMemberEnabled || memberRole === 'system_admin';
 
   const applyLogFields = (data?: API.SystemFeatures) => {
@@ -198,6 +203,7 @@ export const GeneralSettingsTab: React.FC = () => {
         setVersion(data?.version || '');
         setMetadataEnabled(Boolean(data?.metadataEnabled));
         setThreeMemberEnabled(Boolean(data?.threeMemberEnabled));
+        setThreeMemberDisablePending(Boolean(data?.threeMemberDisablePending));
         setNavLayout(data?.navLayout === 'side' ? 'side' : 'top');
         applyAuthTokenFields(data);
         applyLogFields(data);
@@ -302,11 +308,28 @@ export const GeneralSettingsTab: React.FC = () => {
       const res = await putSystemFeatures(enabled
         ? { threeMemberEnabled: true, threeMemberAssignments: assignments }
         : { threeMemberEnabled: false });
+      if (res.code === 202) {
+        setAssignOpen(false);
+        if (!enabled) {
+          setThreeMemberDisablePending(true);
+          setInitialState((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  systemFeatures: { ...prev.systemFeatures, threeMemberDisablePending: true },
+                }
+              : prev,
+          );
+        }
+        message.info(res.message || '已提交审批，请等待安全保密管理员处理');
+        return;
+      }
       if (isApiSuccess(res)) {
         const data = getApiData<API.SystemFeatures>(res);
         setThreeMemberEnabled(Boolean(data?.threeMemberEnabled));
+        setThreeMemberDisablePending(Boolean(data?.threeMemberDisablePending));
         setAssignOpen(false);
-        message.success(enabled ? '已启用三员管理' : '已关闭三员管理');
+        message.success(enabled ? '已启用三员管理' : '已关闭三员管理，系统管理员与安全保密管理员已获得超级管理员角色');
         await refresh();
       } else {
         message.error(res.message || '保存失败');
@@ -451,15 +474,28 @@ export const GeneralSettingsTab: React.FC = () => {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: token.margin }}>
           <div>
-            <Typography.Text strong>是否启用三员管理</Typography.Text>
+            <Space size={token.marginXXS} align="center">
+              <Typography.Text strong>是否启用三员管理</Typography.Text>
+              {threeMemberDisablePending && <Tag color="processing">待审批</Tag>}
+            </Space>
             <div style={{ color: token.colorTextDescription, fontSize: token.fontSizeSM, marginTop: token.marginXXS }}>
               涉密 / 等保的职责分离。关闭时与现在完全一样；开启后按系统管理员、安全保密管理员、安全审计员隔离菜单
             </div>
+            {threeMemberDisablePending && (
+              <div style={{ color: token.colorWarning, fontSize: token.fontSizeSM, marginTop: token.marginXXS }}>
+                关闭申请已提交，等待安全保密管理员在「三员 → 审批」中处理；批准后系统管理员、安全保密管理员都会获得超级管理员角色
+              </div>
+            )}
+            {threeMemberEnabled && memberRole === 'security_admin' && !threeMemberDisablePending && (
+              <div style={{ color: token.colorTextDescription, fontSize: token.fontSizeSM, marginTop: token.marginXXS }}>
+                关闭申请由系统管理员提交，您可在「三员 → 审批」中批准或驳回
+              </div>
+            )}
           </div>
           <Switch
             checked={threeMemberEnabled}
             loading={saving || loading}
-            disabled={!canGovern}
+            disabled={!canGovern || threeMemberDisablePending}
             onChange={(checked) => {
               if (checked) {
                 void openAssignModal();
