@@ -733,6 +733,8 @@ public class EadafClient {
 - 老流程（应用密钥签发的用户 JWT）**已停用**：旧令牌不再被接受（401 `TOKEN_INVALID`），业务侧用应用密钥本地验签也不再可行。新接入走 **OAuth 2.0 授权码 + PKCE**（平台 RS256 + JWKS 公钥本地验签），存量接入至少改为调用 `/auth/check` 在线校验
 - `?app={application_id}` 仅做应用上下文校验，且必须与令牌自述的 `application_id` 一致（不一致 401 `APP_CONTEXT_INVALID`）；签名校验由平台密钥 / JWKS 完成，与 `?app=` 无关
 - 初始账号或管理员刚重置密码的账号，在改密前调其他接口会返回 `403 PASSWORD_CHANGE_REQUIRED`；先完成改密
+- **首登改密（独立页）**：业务应用不要自建改密表单，改密门直接嵌入 EADAF `/auth/first-login`（`embed=1&app=&access_token=&parent_origin=`）——独立页只有改密表单，不带管理台侧边栏/顶栏/菜单，也不再使用弹窗；改密成功后 EADAF 会 `postMessage`，父应用还要轮询 BFF 复核后解锁。未改密时 `/oauth/authorize` 返回 403 `password_change_required`，EADAF 授权页会自动引导到该独立页并回跳。
+- **个人中心（已改密用户）**：资料 / 修改密码入口用 `/account/center`（`embed=1&hideHeader=1&app=&access_token=&parent_origin=&tab=`）。参数与父应用处理见 [SSO 接入指南 §6.8](./sso-integration-guide.md)
 - HashRouter（Electron）二次跳转必须带 `/#/auth/callback?...`
 
 完整流程、BFF 接口清单、联调与排障：**[用户 SSO 接入指南](./sso-integration-guide.md)**。
@@ -759,7 +761,7 @@ public class EadafClient {
 | 用户 SSO 登录后又回登录页 | 见 [SSO 故障速查](./sso-integration-guide.md#10-常见故障速查)：Hash 回调格式、StrictMode、check 误清 token |
 | SSO `check` 总是 401 | 旧的应用密钥签发用户令牌不再被接受；业务侧仍用应用密钥本地验签（已不可行）；未登录 / 令牌过期。用 `/api/v1/auth/check` 或迁移授权码 + PKCE |
 | 业务应用一发 EADAF 请求就掉登录 | 401 语义混淆：旧版「应用密钥签发」的用户令牌已不再被接受（401 `TOKEN_INVALID`），需重新登录或迁移；缺 `?app=` 不再导致平台签名令牌 401。先复核 `/auth/check` 再清登录态，见 [SSO §6.3](./sso-integration-guide.md) |
-| `403 请先修改初始密码`（`PASSWORD_CHANGE_REQUIRED`） | 账号处于 `must_change_password=true`（初始 admin 或管理员刚重置密码）。先完成改密；改密前只放行改密 / 登出 / 刷新 / check 等必要接口 |
+| `403 请先修改初始密码`（`PASSWORD_CHANGE_REQUIRED`） | 账号处于 `must_change_password=true`（初始 admin 或管理员刚重置密码）。先完成改密；改密前只放行改密 / 登出 / 刷新 / check 等必要接口。业务应用可嵌入 EADAF 个人中心引导改密，见 [SSO §6.8](./sso-integration-guide.md) |
 | DataAPI 403 但用户已登录 | 缺的是**应用 Token / 域授权**，与用户 SSO JWT 无关 |
 
 ### 权限相关

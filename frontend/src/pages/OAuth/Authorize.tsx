@@ -4,6 +4,9 @@ import { history } from '@/utils/navigation';
 import { getAuth } from '@/utils/auth';
 import { getApiErrorMessage } from '@/utils/apiResponse';
 import { postOauthAuthorize } from '@/services/EADAF/api/oauth';
+import { getAuthCheck } from '@/services/EADAF/api/auth';
+import { parseAuthUser } from '@/utils/auth';
+import { buildFirstLoginUrl } from '@/utils/accountCenter';
 import AuthPageFrame from '@/components/AuthPageFrame';
 
 /**
@@ -50,7 +53,25 @@ export default function OAuthAuthorize() {
       return;
     }
 
+    const goChangePassword = () => {
+      // 未改初始密码：先去独立的首登改密页，改完自动回到本授权页继续 SSO
+      window.location.replace(buildFirstLoginUrl({ redirect: returnTo }));
+    };
+
     const run = async () => {
+      // 授权页是「进入业务应用」的最后一道前端关口：账号还在用初始密码时先引导改密。
+      // 后端 authorize 也会校验（403 password_change_required），这里先做是为了体验，
+      // 也让降级到只有前端改动的部署仍能拦住。
+      try {
+        const user = parseAuthUser(await getAuthCheck({}, { skipErrorHandler: true }));
+        if (user?.must_change_password) {
+          goChangePassword();
+          return;
+        }
+      } catch {
+        // 读不到用户信息时交给下面的授权请求判定，不在这里直接报错
+      }
+
       try {
         const res = await postOauthAuthorize(
           {
@@ -78,6 +99,17 @@ export default function OAuthAuthorize() {
         if (data.state) target.searchParams.set('state', data.state);
         window.location.replace(target.toString());
       } catch (err: any) {
+        // 两种 403 形状都要认：
+        // - auth 中间件先拦：{ code:403, error_code:'PASSWORD_CHANGE_REQUIRED' }（正常路径命中这个）
+        // - oauthController 兜底：{ error:'password_change_required' }（放行路径变化时的二道防线）
+        const data = err?.response?.data;
+        const passwordChangeRequired =
+          data?.error === 'password_change_required' ||
+          data?.error_code === 'PASSWORD_CHANGE_REQUIRED';
+        if (err?.response?.status === 403 && passwordChangeRequired) {
+          goChangePassword();
+          return;
+        }
         // 未登录/会话失效：回登录页，登录后再回来
         if (err?.response?.status === 401) {
           goLogin();

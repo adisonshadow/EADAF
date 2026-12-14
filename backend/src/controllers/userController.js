@@ -16,6 +16,7 @@ const {
   assignRolesToEntity
 } = require('../services/roleBindingService');
 const { resolveNewMemberCoverage } = require('../services/userPermissionCoverage');
+const ssoSession = require('../utils/ssoSession');
 
 /** 改密/重置后立即让 auth 中间件的强制改密缓存失效（避免最多 5 秒的旧状态） */
 function invalidateUserSecurityCache(userId) {
@@ -43,11 +44,35 @@ class UnauthorizedError extends Error {
   }
 }
 
-async function revokeUserRefreshTokens(userId) {
-  await RefreshToken.update(
-    { status: 'REVOKED' },
-    { where: { user_id: userId, status: 'ACTIVE' } },
-  );
+/**
+ * 撤销用户的刷新令牌。
+ *
+ * `keepSid`：用户自助改密时保留「当前这台设备」的刷新令牌 —— 改密前该用户在本机
+ * 登录的管理台 / 各业务应用（PCS、运营平台 BFF）共用同一个 SSO 会话（sid），
+ * 若把它们一起撤销，改密成功后应用会在访问令牌过期时被迫重新登录。
+ * 其它设备（不同 sid）的刷新令牌照旧撤销，保持「改密 = 踢掉其它设备」的安全语义。
+ * Redis 不可用或令牌查不到 sid 时按「不保留」处理（退化为原来的全量撤销）。
+ */
+async function revokeUserRefreshTokens(userId, { keepSid = null } = {}) {
+  if (!keepSid) {
+    await RefreshToken.update(
+      { status: 'REVOKED' },
+      { where: { user_id: userId, status: 'ACTIVE' } },
+    );
+    return;
+  }
+  const active = await RefreshToken.findAll({
+    where: { user_id: userId, status: 'ACTIVE' },
+    attributes: ['token_id', 'token'],
+  });
+  const keepTokenIds = [];
+  for (const row of active) {
+    const info = await ssoSession.resolveRefreshToken(row.token).catch(() => null);
+    if (info?.sid && String(info.sid) === String(keepSid)) keepTokenIds.push(row.token_id);
+  }
+  const where = { user_id: userId, status: 'ACTIVE' };
+  if (keepTokenIds.length) where.token_id = { [Op.notIn]: keepTokenIds };
+  await RefreshToken.update({ status: 'REVOKED' }, { where });
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -1308,7 +1333,8 @@ class UserController {
       const salt = await bcrypt.genSalt(10);
       const hashedPassword = await bcrypt.hash(new_password, salt);
       await user.update({ password_hash: hashedPassword, last_password_updated: new Date(), must_change_password: false });
-      await revokeUserRefreshTokens(user_id);
+      // 自助改密保留当前设备会话（管理台 / 同浏览器内各业务应用继续可用），其它设备撤销
+      await revokeUserRefreshTokens(user_id, { keepSid: ctx.state.user?.sid || null });
       invalidateUserSecurityCache(user_id);
 
       ctx.state.auditContext = {

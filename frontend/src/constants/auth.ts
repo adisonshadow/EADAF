@@ -18,6 +18,8 @@ export const AUTH_PAGES = [
   '/auth/reset-password',
   // 授权码中转页：页面自己负责"未登录先登录"与跳转，交给统一的 401 处置会丢掉原始 query
   '/oauth/authorize',
+  // 首次登录强制改密独立页：允许未改密用户停留（页面自己处理登录态与回跳）
+  '/auth/first-login',
 ] as const;
 
 // 登录页面路径

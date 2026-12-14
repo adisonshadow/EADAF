@@ -1,13 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Tabs, ConfigProvider, theme } from 'antd';
 import { PageContainer } from '@ant-design/pro-components';
 import { useSearchParams } from 'react-router-dom';
 import Lottie from 'react-lottie-player';
 import ProfileForm from './components/ProfileForm';
 import PasswordForm from './components/PasswordForm';
-import FirstLoginSetupModal from './components/FirstLoginSetupModal';
 import styles from './index.module.scss';
 import { useInitialState } from '@/providers/InitialStateProvider';
+import { sanitizeAccountRedirect } from '@/utils/accountCenter';
 import goodJobLottie from '@/assets/lotties/good-job.json';
 
 function isEmbedMode(params: URLSearchParams) {
@@ -51,6 +51,7 @@ const AccountCenterPage: React.FC<{ pageTheme: 'light' | 'dark'; embed: boolean 
 }) => {
   const { token } = theme.useToken();
   const { initialState, refresh } = useInitialState();
+  const [searchParams] = useSearchParams();
   const canvas = pageTheme === 'dark' ? token.colorBgLayout : token.colorBgContainer;
 
   useEffect(() => {
@@ -71,10 +72,39 @@ const AccountCenterPage: React.FC<{ pageTheme: 'light' | 'dark'; embed: boolean 
       html.style.colorScheme = prev.scheme;
     };
   }, [canvas, embed, pageTheme]);
-  const [activeTab, setActiveTab] = useState('profile');
+  // 登录 / OAuth 授权流程带 redirect：改完直接回原流程（见下方 handleSuccess）
+  const redirect = sanitizeAccountRedirect(searchParams.get('redirect'));
+  const parentOrigin = searchParams.get('parent_origin') || '';
+  const [activeTab, setActiveTab] = useState(() =>
+    searchParams.get('tab') === 'password' ? 'password' : 'profile',
+  );
   const [showSuccess, setShowSuccess] = useState(false);
+  const parentNotifiedRef = useRef(false);
 
-  const handleSuccess = () => {
+  /**
+   * iframe 嵌入时通知父应用「改完了」。
+   * 只发给约定好的 parent_origin；父应用收到消息后仍要回调 /auth/check 复核，不能盲信消息。
+   */
+  const notifyEmbedParent = (action: 'password-changed' | 'profile-updated') => {
+    if (!embed || parentNotifiedRef.current) return;
+    if (!parentOrigin || typeof window === 'undefined' || window.parent === window) return;
+    parentNotifiedRef.current = true;
+    try {
+      window.parent.postMessage(
+        { type: 'eadaf:account-updated', action },
+        parentOrigin,
+      );
+    } catch {
+      // 父窗口 origin 不匹配等场景忽略；父应用还有轮询兜底
+    }
+  };
+
+  const handleSuccess = (action: 'password-changed' | 'profile-updated' = 'password-changed') => {
+    if (redirect) {
+      window.location.replace(redirect);
+      return;
+    }
+    notifyEmbedParent(action);
     setShowSuccess(true);
     setTimeout(() => {
       setShowSuccess(false);
@@ -86,8 +116,6 @@ const AccountCenterPage: React.FC<{ pageTheme: 'light' | 'dark'; embed: boolean 
     return null;
   }
 
-  const mustChangePassword = !!initialState.currentUser.must_change_password;
-
   const tabs = (
     <Tabs
       activeKey={activeTab}
@@ -97,12 +125,12 @@ const AccountCenterPage: React.FC<{ pageTheme: 'light' | 'dark'; embed: boolean 
         {
           key: 'profile',
           label: '修改资料',
-          children: <ProfileForm onSuccess={handleSuccess} />,
+          children: <ProfileForm onSuccess={() => handleSuccess('profile-updated')} />,
         },
         {
           key: 'password',
           label: '修改密码',
-          children: <PasswordForm onSuccess={handleSuccess} />,
+          children: <PasswordForm onSuccess={() => handleSuccess('password-changed')} />,
         },
       ]}
     />
@@ -119,11 +147,12 @@ const AccountCenterPage: React.FC<{ pageTheme: 'light' | 'dark'; embed: boolean 
     </div>
   ) : null;
 
-  // 平台内走主布局顶栏，与系统设置同一套 header；嵌入业务应用时仍是独立页
+  // 平台内走主布局顶栏，与系统设置同一套 header；嵌入业务应用时仍是独立页。
+  // 注意：未改初始密码的用户会被 SecurityLayout 送到 /auth/first-login 独立页，
+  // 这里不再渲染首登弹窗（弹窗模式已移除）。
   if (!embed) {
     return (
       <PageContainer title={<></>}>
-        <FirstLoginSetupModal open={mustChangePassword} />
         <div className={styles['account-center-container']}>{tabs}</div>
         {success}
       </PageContainer>
@@ -144,7 +173,6 @@ const AccountCenterPage: React.FC<{ pageTheme: 'light' | 'dark'; embed: boolean 
       }}
     >
       <div className={styles['account-center-container']}>
-        <FirstLoginSetupModal open={mustChangePassword} />
         {tabs}
         {success}
       </div>

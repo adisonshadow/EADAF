@@ -5,8 +5,6 @@ import { Spin } from 'antd';
 import { AUTH_PAGES, LOGIN_PATH, DEFAULT_REDIRECT } from '@/constants/auth';
 import { checkAuth } from '@/utils/auth';
 
-const ACCOUNT_CENTER_PATH = '/account/center';
-
 const SecurityLayout: React.FC = () => {
   const [isAuthChecking, setIsAuthChecking] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -82,12 +80,21 @@ const SecurityLayout: React.FC = () => {
     return <Navigate to={DEFAULT_REDIRECT} replace />;
   }
 
-  if (
-    isAuthenticated &&
-    initialState?.currentUser?.must_change_password &&
-    pathname !== ACCOUNT_CENTER_PATH
-  ) {
-    return <Navigate to={ACCOUNT_CENTER_PATH} replace />;
+  // 首次登录必须改密：统一送到独立改密页（不套管理台外壳、不再用个人中心弹窗）
+  if (isAuthenticated && initialState?.currentUser?.must_change_password) {
+    const searchParams = new URLSearchParams(search);
+    const params = new URLSearchParams();
+    const appId = searchParams.get('app');
+    if (appId) {
+      params.set('app', appId);
+      const parentOrigin = searchParams.get('parent_origin');
+      if (parentOrigin) params.set('parent_origin', parentOrigin);
+      const embed = searchParams.get('embed');
+      if (embed) params.set('embed', embed);
+    }
+    const backTo = `${pathname}${search || ''}`;
+    params.set('redirect', backTo);
+    return <Navigate to={`/auth/first-login?${params.toString()}`} replace />;
   }
 
   return <Outlet />;

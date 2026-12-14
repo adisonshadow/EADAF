@@ -1058,6 +1058,20 @@ class AuthController {
         return;
       }
 
+      // 首登改密：账号还在用系统生成的初始密码时，不允许换发任何业务应用的用户令牌。
+      // auth 中间件已把它当成受限接口（/auth/* 默认放行），这里是换票口的二次兜底：
+      // 即使前端漏了引导，也不会带着初始密码进入业务系统。
+      if (user.must_change_password) {
+        ctx.status = 403;
+        ctx.body = {
+          code: 403,
+          message: '请先在 EADAF 首登改密页修改初始密码，再进入业务应用',
+          error_code: 'PASSWORD_CHANGE_REQUIRED',
+          data: null,
+        };
+        return;
+      }
+
       // 组织绑定：已登录用户换发该应用 SSO 令牌前，校验其组织是否在应用允许范围内
       const access = await evaluateUserApplicationAccess({
         applicationId: application.application_id,

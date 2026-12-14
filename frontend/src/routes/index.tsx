@@ -17,6 +17,7 @@ import { setNavigate } from '@/utils/navigation';
 /* ------------------------- 特殊路由（手写，不进语义清单） ------------------------- */
 
 const Auth = lazy(() => import('@/pages/Auth'));
+const FirstLogin = lazy(() => import('@/pages/Auth/FirstLogin'));
 const Logout = lazy(() => import('@/pages/Auth/Logout'));
 const OAuthAuthorize = lazy(() => import('@/pages/OAuth/Authorize'));
 const ResetPSWD = lazy(() => import('@/pages/ResetPSWD'));
@@ -159,6 +160,8 @@ export default function AppRoutes() {
 
         {/* 登录 / 退出 / 重置密码 / OAuth 授权：不挂 AI，也不需要管理台外壳 */}
         <Route path="/auth/login" element={<Auth />} />
+        {/* 首次登录强制改密：独立页（无管理台导航/弹窗），管理台流程与业务应用 iframe 共用 */}
+        <Route path="/auth/first-login" element={<FirstLogin />} />
         <Route path="/auth/logout" element={<Logout />} />
         <Route path="/auth/reset-password" element={<ResetPSWD />} />
         {/* 授权码中转：已登录的管理台页面登记一次性 code 后 302 到业务 BFF */}

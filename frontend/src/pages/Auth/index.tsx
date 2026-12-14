@@ -19,6 +19,7 @@ import {
 } from '@/utils/rememberedLogin';
 import { getApiErrorMessage } from '@/utils/apiResponse';
 import { resolveLoginErrorMessage } from '@/utils/loginError';
+import { buildFirstLoginUrl, readAccountRedirectFromLocation } from '@/utils/accountCenter';
 import { normalizeUploadFileId } from '@/utils/image';
 import {
   resolveBrandingDisplay,
@@ -476,7 +477,8 @@ const LoginPage: React.FC = () => {
         }
         if (userData.must_change_password) {
           message.info('首次登录请先修改默认密码');
-          history.replace('/account/center');
+          // 可能是从 /oauth/authorize 中转过来的：带上原 redirect，改完自动回到原流程
+          history.replace(buildFirstLoginUrl({ redirect: urlParams.get('redirect') }));
           return;
         }
         const userInfo: UserInfo = {
@@ -564,7 +566,7 @@ const LoginPage: React.FC = () => {
         if (updatedUserInfo.must_change_password) {
           message.info('首次登录请先修改默认密码');
           await refresh();
-          history.replace('/account/center');
+          history.replace(buildFirstLoginUrl({ redirect: readAccountRedirectFromLocation() }));
           return;
         }
         message.success('登录成功！');
@@ -576,7 +578,7 @@ const LoginPage: React.FC = () => {
       const next = await refresh();
       if (next?.currentUser?.must_change_password) {
         message.info('首次登录请先修改默认密码');
-        history.replace('/account/center');
+        history.replace(buildFirstLoginUrl({ redirect: readAccountRedirectFromLocation() }));
         return;
       }
 

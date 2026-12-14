@@ -229,7 +229,77 @@ BFF 转发前端时，必须按前端 Router 选型拼 URL，否则会出现「�
 
 - `POST /auth/login` 响应里有 `must_change_password` 字段，登录后可直接先跳改密页；
 - 收到 403 `PASSWORD_CHANGE_REQUIRED` 时提示「请先修改初始密码」，改密成功后重试原操作；
-- 改密后最多 ~5 秒生效（服务端有短缓存），不要因为立即重试仍 403 就判定失败。
+- 改密接口会主动失效服务端的强制改密缓存（`invalidateUserSecurityCache`），所以通常**立即生效**；最多 ~5 秒是中间件短缓存的兜底，不要因为首次重试仍 403 就判定失败。
+- 用户**自助改密**会撤销该账号在**其它设备**上的刷新令牌，但保留当前浏览器的会话（同 sid 的管理台与各业务应用不会被踢）；管理员重置密码仍会撤销该用户全部刷新令牌。
+
+### 6.8 业务应用让用户改密：首登独立页 / 个人中心
+
+业务应用**不要自建改密表单**。EADAF 提供两个可嵌入页面：
+
+**① 首登强制改密：`/auth/first-login`（未改密用户的唯一入口）**
+
+```text
+{eadaf_frontend}/auth/first-login
+  ?embed=1                 # 只渲染简洁改密卡片，无管理台导航
+  &app={application_id}
+  &access_token={用户 access token}
+  &parent_origin={业务应用 origin，可选}
+  &redirect={同源相对路径，可选}   # 管理台 / OAuth 授权流程用：改完回原流程
+```
+
+- 独立页**不套管理台外壳**（没有侧边栏 / 顶栏 / 菜单 / 个人中心 tab），**也不再使用弹窗**；
+- 已登录但 `must_change_password=true` 的账号访问管理台任意页面、或 `/oauth/authorize`，EADAF 会自动重定向到本页（带 `redirect` 记住原路）；改完自动回原流程继续 SSO；
+- 业务应用改密门应嵌这个页面（不是个人中心）。
+
+**② 个人中心：`/account/center`（仅已改密用户的「修改资料 / 修改密码」入口）**
+
+```text
+{eadaf_frontend}/account/center
+  ?embed=1&hideHeader=1
+  &app={application_id}
+  &access_token={用户 access token}
+  &parent_origin={业务应用 origin，可选}
+  &tab=profile|password
+```
+
+- `access_token` 由 EADAF 写入本域 `sso_token:<app>` 后立即从地址栏移除；**不要**放平台管理台 token，也不要把 `app_secret` 带进浏览器；
+- 只带应用用户令牌时，页面靠 `?app=` 走应用上下文校验，不要求管理台会话；
+- 改密 / 改资料成功后，若传了 `parent_origin`，EADAF 向父窗口发送：
+
+  ```js
+  { type: 'eadaf:account-updated', action: 'password-changed' } // 或 profile-updated
+  ```
+
+  父应用收到后**必须**再调自己的 BFF（BFF 再调 `/auth/check`）确认 `must_change_password=false`，不能只信消息；同时建议每 3s 轮询一次 BFF 的当前用户接口兜底（EADAF 侧标志有 5s 缓存，改完最多 ~5s 生效）。
+
+- 首登独立页里的「退出登录并返回登录页」会向父窗口发送：
+
+  ```js
+  { type: 'eadaf:logout-requested' }
+  ```
+
+  父应用校验 origin 后应执行**自己的完整登出**（跳 EADAF 登出中转页，再回应用登录页），不要只隐藏 iframe。父应用未接管时，EADAF 会在 1.5s 后于 iframe 内本地退出当前会话兜底（父应用下一次 `/auth/check` 会拿到 401）。
+
+业务应用侧最小落地（PCS / 运营平台即按此实现）：
+
+1. SSO 回调时把 `/auth/check` 返回的 `must_change_password` 存进 BFF 会话；
+2. 当前用户接口返回 `mustChangePassword`；未改密时业务接口返回 403 `PASSWORD_CHANGE_REQUIRED`；
+3. 前端未改密时显示阻断层 + 上述 `/auth/first-login` iframe，父应用确认已改完后再进业务；
+4. 用户菜单提供「修改资料 / 修改密码」入口，打开 `/account/center`（`tab` 区分）——仅对已改密用户展示。
+
+授权口也做了兜底，账号 `must_change_password=true` 时：
+
+- `auth` 中间件本来就把 `/api/v1/oauth/authorize` 当成受限接口，直接返回 403：
+
+  ```json
+  { "code": 403, "message": "请先修改初始密码", "error_code": "PASSWORD_CHANGE_REQUIRED", "data": null }
+  ```
+
+- 控制器再兜一层（防后续放行路径变化漏拦）：`{ "error": "password_change_required", "error_description": "..." }`；
+- EADAF 授权页识别以上两种 403 后跳 `/auth/first-login?redirect=<授权页>`，改完自动回到授权页继续 OAuth；
+- 换发应用用户令牌的 `POST /api/v1/auth/sso/exchange` 同样在控制器里拒绝未改密账号。
+
+新接入方即使没实现 §6.8 的前端引导，也会被授权口拦住，不会带着初始密码进入业务系统。
 
 
 ---
@@ -303,6 +373,8 @@ GET {eadaf}/api/v1/applications-sso/{application_id}
 - [ ] BFF 校验用户令牌：PKCE 流程用 JWKS 公钥本地验签（RS256）；仍用 `/auth/login?app=` 兼容入口的则调 `/api/v1/auth/check`（**应用密钥本地验签已不可行**）
 - [ ] `?app=` 只做上下文：带 `application_id` 声明的令牌必须与之一致，不一致会 401 `APP_CONTEXT_INVALID`
 - [ ] 初始 / 被重置密码的账号首次登录能完成改密（否则其他接口 403 `PASSWORD_CHANGE_REQUIRED`，见 §6.7）
+- [ ] 未改密账号走 `/oauth/authorize` 会被引导到个人中心，改完自动回到授权页（后端 403 `password_change_required` 兜底，见 §6.8）
+- [ ] 应用内「资料 / 修改密码」入口能正常嵌入个人中心（iframe 两个 tab 可用、地址栏无 token、改完 ≤5s 解锁，见 §6.8）
 
 ---
 
@@ -317,7 +389,7 @@ GET {eadaf}/api/v1/applications-sso/{application_id}
 | 401 **无效的第三方应用认证**（`APP_CONTEXT_INVALID`） | `?app=` 指向的应用不可用于 SSO：不存在 / 非 `ACTIVE` / `sso_enabled=false`；或 `?app=` 与令牌自述的 `application_id` 不一致。常见误用是把「AI 归属应用」（如控制台的内置应用 EADAF）塞进了 `?app=`，以及把「AI 归属应用」和「签发该 JWT 的应用」混为一谈 |
 | 回调 400「缺少 token」 | `redirect_mode` / 参数名与 BFF 不一致（EADAF 下发的是 `access_token`） |
 | check 总是 401 | 旧的应用密钥签发用户令牌不再被接受；业务侧仍用应用密钥本地验签；未登录 / 令牌已过期。用 `/auth/check` 或 §13 PKCE 重试 |
-| 403 **请先修改初始密码**（`PASSWORD_CHANGE_REQUIRED`） | 账号处于 `must_change_password=true`（初始 admin / 管理员刚重置密码）。先完成改密，改密前只放行改密、登出、刷新、check 等接口（§6.7） |
+| 403 **请先修改初始密码**（`PASSWORD_CHANGE_REQUIRED`） | 账号处于 `must_change_password=true`（初始 admin / 管理员刚重置密码）。先完成改密，改密前只放行改密、登出、刷新、check 等接口（§6.7）；`/oauth/authorize` 返回 403 `password_change_required` 同理（§6.8） |
 | DataAPI 403、登录却正常 | 应用 Token / 域授权问题，与 SSO 用户 JWT 无关 |
 | URL 超长、偶发丢参 | `user_info` 未裁剪；改用 POST 模式或 BFF 会话存 token |
 | POST 回调前端收不到 | POST 必须由 BFF 接；纯前端页面无法可靠读 body |

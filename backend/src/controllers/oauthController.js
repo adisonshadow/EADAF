@@ -123,6 +123,25 @@ class OAuthController {
       }
 
       const user = ctx.state.user || {};
+
+      // 首登改密：账号仍在使用系统生成的初始密码时，不允许换发业务应用授权码。
+      // 前端授权页会先行引导到个人中心改密并回跳，这里兜住直接调 API 的客户端。
+      const account = await User.findByPk(user.user_id, {
+        attributes: ['must_change_password'],
+      });
+      if (account?.must_change_password) {
+        logger.info('授权被首登改密拦截', {
+          client_id: clientId,
+          user_id: user.user_id,
+        });
+        return oauthError(
+          ctx,
+          403,
+          'password_change_required',
+          '请先在 EADAF 个人中心修改初始密码，再继续登录业务应用',
+        );
+      }
+
       const code = await oauthService.saveAuthorizationCode({
         client_id: clientId,
         redirect_uri: redirectUri,
