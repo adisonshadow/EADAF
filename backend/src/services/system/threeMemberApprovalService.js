@@ -1,6 +1,6 @@
 /**
  * 系统管理员的高风险操作：三员开启时先入队，安全保密管理员批准后再执行。
- * 关闭三员、改三员身份、改三员性质不走这里。
+ * 改三员身份、改三员性质不走这里；关闭三员管理由系统管理员提交、走这里审批。
  */
 const fs = require('fs/promises');
 const path = require('path');
@@ -11,6 +11,7 @@ const { isThreeMemberEnabled, assertCallerRole } = require('./threeMember');
 const { writeOperationLog } = require('../operationAudit/writeOperationLog');
 
 const HOLD_DIR = path.join(os.tmpdir(), 'eadaf-approval-dumps');
+const THREE_MEMBER_DISABLE_ACTION = 'disable_three_member';
 
 function formatRow(row) {
   const data = row.toJSON ? row.toJSON() : row;
@@ -29,6 +30,24 @@ function formatRow(row) {
   };
 }
 
+function formatPendingThreeMemberDisable(row) {
+  const data = row.toJSON ? row.toJSON() : row;
+  return {
+    id: data.id,
+    actionType: data.action_type,
+    summary: data.summary,
+    requesterName: data.requester_name || '',
+    createdAt: data.created_at,
+  };
+}
+
+function findPendingThreeMemberDisable() {
+  return ThreeMemberApproval.findOne({
+    where: { action_type: THREE_MEMBER_DISABLE_ACTION, status: 'pending' },
+    order: [['created_at', 'ASC']],
+  });
+}
+
 async function actorOf(userId) {
   if (!userId) return null;
   return User.findByPk(userId, {
@@ -45,6 +64,25 @@ async function queueSystemAdminAction(ctx, { actionType, summary, payload }) {
   const userId = ctx.state?.user?.user_id;
   const actor = await actorOf(userId);
   if (!actor || actor.three_member_role !== 'system_admin') return false;
+
+  // 同一时间只保留一条「关闭三员」待办，重复点击直接复用已有申请
+  if (actionType === THREE_MEMBER_DISABLE_ACTION) {
+    const existing = await findPendingThreeMemberDisable();
+    if (existing) {
+      ctx.state.auditContext = {
+        resource_id: existing.id,
+        resource_name: existing.summary,
+        new_data: { actionType, status: 'pending' },
+      };
+      ctx.status = 200;
+      ctx.body = {
+        code: 202,
+        message: '关闭三员管理的申请已在审批中',
+        data: { approvalId: existing.id, summary: existing.summary },
+      };
+      return true;
+    }
+  }
 
   const row = await ThreeMemberApproval.create({
     action_type: actionType,
@@ -87,8 +125,9 @@ async function review(ctx, id, decision, comment) {
     throw Object.assign(new Error('不能审批自己提交的申请'), { status: 403 });
   }
   const reviewer = await actorOf(ctx.state.user.user_id);
+  let execution = null;
   if (decision === 'approved') {
-    await execute(row);
+    execution = await execute(row);
   } else if (row.action_type === 'restore_backup' && row.payload?.filepath) {
     await fs.unlink(row.payload.filepath).catch(() => {});
   }
@@ -104,12 +143,19 @@ async function review(ctx, id, decision, comment) {
     operator_name: reviewer?.name || reviewer?.username || null,
     operator_type: 'USER',
     domain: 'system',
-    operation_type: decision === 'approved' ? 'ENABLE' : 'DISABLE',
+    operation_type: row.action_type === THREE_MEMBER_DISABLE_ACTION && decision === 'approved'
+      ? 'DISABLE'
+      : decision === 'approved' ? 'ENABLE' : 'DISABLE',
     resource_type: 'three_member_approval',
     resource_id: row.id,
     resource_name: row.summary,
     status: 'SUCCESS',
-    new_data: { decision, comment: comment || null, actionType: row.action_type },
+    new_data: {
+      decision,
+      comment: comment || null,
+      actionType: row.action_type,
+      ...(execution ? { execution } : {}),
+    },
     request_summary: { method: ctx.method, path: ctx.path },
   });
   return formatRow(row);
@@ -163,6 +209,20 @@ async function execute(row) {
     );
     return;
   }
+  if (row.action_type === THREE_MEMBER_DISABLE_ACTION) {
+    const systemService = require('./systemService');
+    let grant = null;
+    await systemService.updateSystemFeatures(
+      { threeMemberEnabled: false },
+      {
+        skipApproval: true,
+        onThreeMemberDisabled: (result) => {
+          grant = result;
+        },
+      },
+    );
+    return { threeMemberEnabled: false, superAdminGrant: grant };
+  }
   if (row.action_type === 'restore_backup') {
     const systemService = require('./systemService');
     try {
@@ -191,4 +251,7 @@ module.exports = {
   review,
   holdDumpFile,
   hashPassword,
+  findPendingThreeMemberDisable,
+  formatPendingThreeMemberDisable,
+  THREE_MEMBER_DISABLE_ACTION,
 };

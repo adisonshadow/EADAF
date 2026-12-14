@@ -183,6 +183,19 @@ async function isIntegrationKeyEnabled() {
   return stored.integrationKeyEnabled;
 }
 
+/**
+ * 待审批的「关闭三员管理」申请。
+ * 只在 GET /system/features 里读取，避免高频内部调用多查一次审批表。
+ */
+async function getPendingThreeMemberDisable() {
+  const {
+    findPendingThreeMemberDisable,
+    formatPendingThreeMemberDisable,
+  } = require('./threeMemberApprovalService');
+  const row = await findPendingThreeMemberDisable();
+  return row ? formatPendingThreeMemberDisable(row) : null;
+}
+
 function publicFileStorage(stored) {
   return {
     ...fileStorageSettings.publicSettings(stored),
@@ -352,13 +365,23 @@ async function updateSystemFeatures(payload, options = {}) {
   if (!value.jwtExpiresIn) delete value.jwtExpiresIn;
   if (!value.jwtRefreshExpiresIn) delete value.jwtRefreshExpiresIn;
 
-  const [setting] = await BizdataSetting.findOrCreate({
-    where: { key: SYSTEM_FEATURES_KEY },
-    defaults: { value },
-  });
+  const disablingThreeMember = stored.threeMemberEnabled && next.threeMemberEnabled === false;
+  if (disablingThreeMember) {
+    // 关闭三员与「补超级管理员角色」必须同事务，避免只关开关把人锁在系统外
+    const { disableThreeMemberAndGrantLeaders } = require('./threeMember');
+    const grant = await disableThreeMemberAndGrantLeaders({ key: SYSTEM_FEATURES_KEY, value });
+    if (typeof options.onThreeMemberDisabled === 'function') {
+      options.onThreeMemberDisabled(grant);
+    }
+  } else {
+    const [setting] = await BizdataSetting.findOrCreate({
+      where: { key: SYSTEM_FEATURES_KEY },
+      defaults: { value },
+    });
 
-  if (!setting.isNewRecord) {
-    await setting.update({ value });
+    if (!setting.isNewRecord) {
+      await setting.update({ value });
+    }
   }
 
   // 配置变更后重排自动备份定时任务（惰性 require 避免循环依赖）
@@ -512,6 +535,7 @@ module.exports = {
   DEFAULT_AUTO_BACKUP_CRON,
   formatStandard,
   getSystemFeatures,
+  getPendingThreeMemberDisable,
   isDeveloperSecretEnabled,
   isIntegrationKeyEnabled,
   applyStoredLogRotation,

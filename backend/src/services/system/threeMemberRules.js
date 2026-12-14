@@ -98,6 +98,27 @@ function menuVisible({ userRole, code, storedDuty }) {
   return matchesDuty({ userRole, duty: effectiveDuty(code, storedDuty) });
 }
 
+/**
+ * 谁能修改三员开关 / 身份指派。
+ *
+ * - 超级管理员始终可以；
+ * - 三员开启时，系统管理员只能提交「关闭三员管理」，且不能同时改身份指派；
+ * - 开启、改指派只允许超级管理员，安全保密管理员只负责审批。
+ */
+function canSubmitThreeMemberChange({
+  isSuperAdmin = false,
+  threeMemberEnabled = false,
+  threeMemberRole = null,
+  nextEnabled,
+  hasAssignments = false,
+} = {}) {
+  if (isSuperAdmin) return true;
+  if (!threeMemberEnabled) return false;
+  if (threeMemberRole !== 'system_admin') return false;
+  if (hasAssignments) return false;
+  return nextEnabled === false;
+}
+
 module.exports = {
   ROLES,
   ROLE_LABEL,
@@ -109,4 +130,5 @@ module.exports = {
   effectiveDuty,
   matchesDuty,
   menuVisible,
+  canSubmitThreeMemberChange,
 };

@@ -10,6 +10,7 @@ import {
   type ThreeMemberApproval,
 } from '@/services/EADAF/api/threeMemberApprovals';
 import { getApiData, isApiSuccess } from '@/utils/apiResponse';
+import { useInitialState } from '@/providers/InitialStateProvider';
 import dayjs from 'dayjs';
 
 const ACTION_LABEL: Record<string, string> = {
@@ -18,9 +19,11 @@ const ACTION_LABEL: Record<string, string> = {
   user_status: '变更用户状态',
   user_delete: '删除用户',
   reset_password: '重置密码',
+  disable_three_member: '关闭三员管理',
 };
 
 export default function ThreeMemberApprovalsPage() {
+  const { refresh } = useInitialState();
   const [loading, setLoading] = useState(false);
   const [items, setItems] = useState<ThreeMemberApproval[]>([]);
   const [target, setTarget] = useState<ThreeMemberApproval | null>(null);
@@ -48,6 +51,7 @@ export default function ThreeMemberApprovalsPage() {
 
   const submit = async () => {
     if (!target) return;
+    const actionType = target.actionType;
     setSubmitting(true);
     try {
       const res = await postThreeMemberApprovalDecision(target.id, decision, comment);
@@ -56,6 +60,10 @@ export default function ThreeMemberApprovalsPage() {
         setTarget(null);
         setComment('');
         await load();
+        // 关闭三员的申请批准后，当前账号会获得超级管理员角色、菜单也要切回非三员模式
+        if (decision === 'approve' && actionType === 'disable_three_member') {
+          await refresh();
+        }
       } else {
         message.error(res.message || '处理失败');
       }
@@ -67,7 +75,8 @@ export default function ThreeMemberApprovalsPage() {
   return (
     <PageContainer title={<></>}>
       <Typography.Paragraph type="secondary">
-        系统管理员提交的恢复、日志滚动、停用/归档/删除用户和重置密码，批准后才会执行。不能审批自己提交的申请。
+        系统管理员提交的恢复、日志滚动、停用/归档/删除用户、重置密码和关闭三员管理，批准后才会执行。
+        关闭三员管理批准后，系统管理员和安全保密管理员都会获得超级管理员角色。不能审批自己提交的申请。
       </Typography.Paragraph>
       <Table
         rowKey="id"
