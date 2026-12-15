@@ -10,6 +10,7 @@ import {
   consumeEmbedAuthFromUrl,
   getAuth,
   getSsoAuth,
+  isTransientAuthError,
   parseAuthUser,
   restorePlatformSessionFromSso,
   type CurrentUser,
@@ -54,6 +55,11 @@ async function fetchUserInfo() {
     if (user) return user;
     throw new Error('获取用户信息失败');
   } catch (error: unknown) {
+    // 网络/5xx/刷新暂时失败不能清会话；只处理服务端明确的 401
+    if (isTransientAuthError(error)) {
+      console.warn('获取用户信息暂时失败（网络/EADAF 不可用），保留登录态:', error);
+      return undefined;
+    }
     const err = error as { response?: { status?: number } };
     if (err?.response?.status === 401) {
       // 嵌入页 401 只清这个应用的令牌。管理台会话验不过才清平台 token。

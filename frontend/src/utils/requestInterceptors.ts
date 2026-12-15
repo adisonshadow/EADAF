@@ -221,6 +221,12 @@ export const errorConfig = {
         throw error;
       }
 
+      // 401 但静默刷新因网络/EADAF 5xx 暂不可判定：保留登录态，只提示稍后重试
+      if (error.__authRefreshTransient) {
+        showOnce('warning', '登录状态暂时无法校验，请稍后重试');
+        throw error;
+      }
+
       if (status === 401) {
         // 401 要分两层（见 SSO 方案计划 §5.5）：
         //   会话级（令牌过期/无效/被撤销）→ 清会话回登录页；

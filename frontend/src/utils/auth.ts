@@ -117,6 +117,21 @@ export const checkTokenValid = async (appId?: string | null) => {
   }
 };
 
+/**
+ * 校验/刷新失败是否属于「暂不可判定」：网络错误、超时、429、5xx，
+ * 或 401 后刷新请求因网络/5xx 失败（request.ts 会打 `__authRefreshTransient`）。
+ * 这类失败不能清登录态；只有服务端明确拒绝（401/403 等）才登出。
+ */
+export function isTransientAuthError(error: any): boolean {
+  const status = error?.response?.status;
+  return (
+    error?.__authRefreshTransient === true ||
+    !error?.response ||
+    status === 429 ||
+    (typeof status === 'number' && status >= 500)
+  );
+}
+
 // 清除认证信息
 export const clearAuth = () => {
   console.log('清除认证信息...');
@@ -391,9 +406,16 @@ export const checkAuth = async (setInitialState?: (callback: (state: any) => any
         return true;
       }
       throw new Error('Token 无效');
-    } catch (error) {
+    } catch (error: any) {
+      // 网络异常 / EADAF 5xx / 刷新请求 5xx：属于"暂不可判定"，保留登录态等下次重试，
+      // 不能因为一次抖动就清 token 把人踢回登录页（见 SSO 方案 §6.6）。
+      if (isTransientAuthError(error)) {
+        console.warn('Token 校验暂时无法完成（网络/EADAF 不可用），保留本地登录态:', error);
+        // 保留已有 currentUser，避免页面头部闪空；下一次路由检查/请求会再复核
+        return true;
+      }
       console.error('Token 验证失败:', error);
-      // token 无效，清除并跳转
+      // 服务端明确判定令牌无效，清除并跳转（带 redirect，登录后回原页面）
       clearAuth();
       applyCurrentUser(setInitialState, undefined);
       const redirectUrl = getRedirectUrl(currentPath);

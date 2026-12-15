@@ -77,8 +77,12 @@ axiosInstance.interceptors.response.use(
 
     if (shouldRetryAfterRefresh(error)) {
       const refreshed = await refreshSessionOnce();
-      if (refreshed) {
+      if (refreshed === 'ok') {
         return axiosInstance.request({ ...error.config, __authRetried: true });
+      }
+      // 网络/5xx 暂不可判定：标记给 errorHandler，不按会话失效清登录态
+      if (refreshed === 'transient') {
+        error.__authRefreshTransient = true;
       }
     }
 

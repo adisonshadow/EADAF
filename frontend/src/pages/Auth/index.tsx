@@ -444,8 +444,18 @@ const LoginPage: React.FC = () => {
 
     if (!appId) {
       ssoRedirectStartedRef.current = true;
+      // 已登录时访问登录页：尊重 redirect（如 401/守卫跳转带来的原页面），不要固定回 /
+      const redirect = urlParams.get('redirect');
+      let target = '/';
+      if (redirect) {
+        try {
+          target = decodeURIComponent(redirect);
+        } catch {
+          target = '/';
+        }
+      }
       const timer = setTimeout(() => {
-        history.push('/');
+        history.push(target);
       }, 1500);
       return () => clearTimeout(timer);
     }
