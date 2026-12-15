@@ -151,6 +151,7 @@ Content-Type: application/json
 - 管理端「登录有效期」只影响用户登录令牌，不改变这个应用令牌
 - 令牌过期后需重新调用本接口换取新令牌
 - 建议在到期前主动再换一次（如提前 5 分钟）
+- 这里说的是**应用令牌**；用户 SSO 令牌有效期可能短至 15 分钟，续期用 refresh_token，见 [SSO 接入指南 §6.6](./sso-integration-guide.md)
 
 ### 说明
 
@@ -736,6 +737,7 @@ public class EadafClient {
 - **首登改密（独立页）**：业务应用不要自建改密表单，改密门直接嵌入 EADAF `/auth/first-login`（`embed=1&app=&access_token=&parent_origin=`）——独立页只有改密表单，不带管理台侧边栏/顶栏/菜单，也不再使用弹窗；改密成功后 EADAF 会 `postMessage`，父应用还要轮询 BFF 复核后解锁。未改密时 `/oauth/authorize` 返回 403 `password_change_required`，EADAF 授权页会自动引导到该独立页并回跳。
 - **个人中心（已改密用户）**：资料 / 修改密码入口用 `/account/center`（`embed=1&hideHeader=1&app=&access_token=&parent_origin=&tab=`）。参数与父应用处理见 [SSO 接入指南 §6.8](./sso-integration-guide.md)
 - HashRouter（Electron）二次跳转必须带 `/#/auth/callback?...`
+- **用户令牌续期与回跳**：access token 可能只有 15 分钟；前端持有用户令牌的接入方必须在 401 时先用 refresh_token 静默刷新并重放（单飞刷新 + 回写轮换后的 refresh_token），刷新失败才回登录；401/路由守卫跳登录前保存当前业务路径，回调只消费一次、只接受站内路径，否则会出现「用着用着跳 EADAF 登录又回首页」。详见 [SSO 接入指南 §6.6、§8、§10](./sso-integration-guide.md)
 
 完整流程、BFF 接口清单、联调与排障：**[用户 SSO 接入指南](./sso-integration-guide.md)**。
 

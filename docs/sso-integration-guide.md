@@ -218,6 +218,18 @@ BFF 转发前端时，必须按前端 Router 选型拼 URL，否则会出现「�
 - 令牌快过期/已过期时刷新即可，不必重新登录；`SESSION_REVOKED` / `TOKEN_INVALID` 则必须重新登录；
 - 参考实现：管理台 `frontend/src/utils/request.ts`（axios 拦截器 + 单飞刷新）、示例应用 `app_example/src/auth/auth.ts`（fetch 层拦截器，覆盖数据请求与 AI 助手）。
 
+**前端持有 access token 的接入方（SPA / 桌面端）必须做到以下 7 条，否则会出现「用着用着突然跳 EADAF 登录，又自动回首页/工作台」：**
+
+1. **401 先刷新再重放**：业务请求收到 401（含 HTTP 200 但 `code=401` 的信封）时，先用 refresh_token 刷新（推荐 BFF 代理 `POST /auth/refresh` → EADAF `POST /api/v1/auth/refresh`，body `{ refresh_token, app: <application_id> }`），成功后**重放原请求一次**；只有刷新明确失败（`TOKEN_INVALID` / `SESSION_REVOKED` / 刷新令牌过期或缺失）才清登录态、回登录页。不要把 401 直接当登出。
+2. **刷新单飞 + 回写轮换**：同一页面内并发 401 共用同一个刷新 Promise；EADAF 的 refresh_token 一次一换，刷新成功后必须同时覆盖保存新的 `refresh_token`（旧令牌再次提交会被判重放并撤销整条会话）。
+3. **`/auth/check` 的 401 也先刷新**：路由守卫/定时校验拿到 401/403 时同样先刷新再复检；仅刷新失败才清本地令牌。`/auth/check` 返回 503（EADAF 不可达）时保留登录态。
+4. **网络错误 / 5xx 不踢人**：BFF 或 EADAF 暂不可达（网络错误、502/503）属于「暂不可判定」，保留本地登录态，等下次重试；不要把上游抖动放大成全员登出。
+5. **回跳路径**：401 清登录态前、路由守卫跳登录前，保存当前业务 `pathname + search + hash`（建议 sessionStorage + localStorage 双写，兼容整页跳转）；登录页不要无条件覆盖成 `/`、`/dashboard` 或首页；SSO 回调**只消费一次**（React StrictMode 用 `useRef` 防双执行），且只接受站内业务路径（拒绝 `/auth/*`、`//host`），无效才回默认首页。
+6. **登录页自动跳 SSO 要有短路**：`logged_out=1` 或刚 SSO 回来又失败时不要立刻再次自动跳（可记录最近一次回跳时间做短窗口抑制），避免 EADAF 会话与业务 token 判定不一致时无限循环。
+7. **必做验收**：① 把 access token 改成无效值、保留有效 refresh_token → 整页刷新与页面内 API 请求都能自动续期并留在原页；② 移除/作废 refresh_token → 回登录页，完成 EADAF 登录后回到**原业务页面**（含 query/hash），而不是首页。
+
+> 前端持有令牌的接入方按上述 1–7 自行实现；BFF 持有令牌的接入方可直接参考 `docs/sso-bff-template/`（令牌不下发浏览器，由 BFF 负责静默刷新）。
+
 ### 6.7 强制首登改密（403 `PASSWORD_CHANGE_REQUIRED`）
 
 安装会为初始管理员生成随机口令并置 `must_change_password=true`；管理员重置某个用户密码后也会置位。改密前 `auth` 中间件只放行必要接口：
@@ -357,6 +369,10 @@ GET {eadaf}/api/v1/applications-sso/{application_id}
 1. **React StrictMode** 下回调 `useEffect` 可能双跑：第二次可能已无 query。须用 `useRef` 保证只处理一次；若本地**已有** token，应直接进业务页，而不是报「缺少 token」并踢回登录。
 2. 不要把 `/login`、`/auth/callback` 记成「登录后回跳地址」。
 3. 调用 `/auth/check` 时，不要走「HTTP 401 → 立刻 `clearToken` + 强制跳登录」的通用 API 客户端逻辑；仅明确无效 token 再清登录态。否则会出现「刚登录成功又被踢回登录页」。
+4. 前端持有用户令牌时，业务请求 401 必须先**静默刷新并重放一次**，刷新失败才清登录态/跳登录（§6.6 第 1–4 条）；`/auth/check` 401 与网络/5xx 同理。
+5. 401 或路由守卫跳登录前保存当前业务路径（`pathname+search+hash`）；登录页不要写死 `/`；回调只消费一次、只接受站内路径（§6.6 第 5 条）。否则会出现「用着用着跳 EADAF 登录又自动回首页」。
+6. 登录页自动跳 SSO 需要循环短路（`logged_out=1`、刚回跳失败不立即再跳），避免 EADAF 会话与业务 token 判定不一致时无限循环。
+7. 路由守卫/定时 `/auth/check` 遇到网络错误 / 503 时保留登录态，不误踢；只有明确 401/403 且刷新失败才登出。
 
 ---
 
@@ -375,6 +391,9 @@ GET {eadaf}/api/v1/applications-sso/{application_id}
 - [ ] 初始 / 被重置密码的账号首次登录能完成改密（否则其他接口 403 `PASSWORD_CHANGE_REQUIRED`，见 §6.7）
 - [ ] 未改密账号走 `/oauth/authorize` 会被引导到个人中心，改完自动回到授权页（后端 403 `password_change_required` 兜底，见 §6.8）
 - [ ] 应用内「资料 / 修改密码」入口能正常嵌入个人中心（iframe 两个 tab 可用、地址栏无 token、改完 ≤5s 解锁，见 §6.8）
+- [ ] 失效 access + 有效 refresh：整页刷新与页面内 API 请求都能自动续期并留在原页；无跳登录、无 401 报错；并发 401 只刷新一次，轮换后的 refresh_token 已回写（§6.6、§8）
+- [ ] 失效 access + 无/无效 refresh：才回登录页；完成 EADAF 登录后回到**原业务页面**（含 query/hash），不是 `/`、`/dashboard` 或首页
+- [ ] 网络错误 / EADAF 5xx 期间不清登录态、不误踢；`logged_out=1` 时登录页不自动跳 SSO
 
 ---
 
@@ -383,6 +402,8 @@ GET {eadaf}/api/v1/applications-sso/{application_id}
 | 现象 | 优先排查 |
 |------|----------|
 | 登录后又回登录页 | Hash 回调格式错误；StrictMode 双跑；check 误清 token；回跳路径写成了 `/login` |
+| **用着用着突然跳 EADAF 登录页，又自动回首页/工作台** | 访问令牌过期（默认 15min）时前端把 401 直接当登出：没有先用 refresh_token 静默刷新并重放；或 `/auth/check` 401 直接清；同时回跳路径未保存/被登录页写死 `/`/被 StrictMode 二次消费。排查：refresh_token 是否保存并轮换回写、401 是否单飞刷新并只重放一次、网络/5xx 是否误清、return path 是否在 401/守卫跳登录前写入且回调只消费一次（§6.6、§8） |
+| 登录成功后总回到首页/工作台，不回原页面 | 回跳路径丢失：401/守卫跳登录前未保存；登录页无条件写 `/`；回调兜底成 `/`；StrictMode 二次消费或把 `/auth/*` 记成回跳地址。按 §6.6 第 5 条检查 |
 | **应用里退出后，一点登录又自动登进去** | 只清了应用本地令牌，没退 EADAF 的 IdP 会话。退出要走登出中转页（§7.1），登录页收到 `logged_out=1` 时不要自动跳 SSO |
 | **EADAF 退出后，应用仍停着 / 只报"无效的令牌"** | Phase 0 的能力边界：其它应用要等自己下次探测（`/auth/check` 返回 401）才回登录页；Phase 1 起 `sid` 撤销即时生效，Phase 3 back-channel 后无需探测 |
 | **一发后端请求就掉登录** | 401 语义混淆：旧版「应用密钥签发」的用户令牌已不再被接受（401 `TOKEN_INVALID`），需重新登录或迁移 §13；缺 `?app=` 不再导致平台签名令牌 401。先复核 `/auth/check` 再决定是否清 token（见 §8 第 3 条） |

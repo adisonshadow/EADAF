@@ -1,6 +1,6 @@
 ---
 name: eadaf-api
-version: 1.9.2
+version: 1.9.3
 description: >-
   指导 AI 与外部系统集成方如何正确调用 EADAF 平台 API（鉴权、业务数据 API、参数 filter、
   OpenAPI 发现、用户 SSO、文件存储；以及授权 bizdata 内置 API 后在平台外建模、物化、Mock、编排 API 服务）。
@@ -10,7 +10,7 @@ description: >-
 
 # EADAF API 调用 Skill
 
-> **版本** `1.9.2` · 面向外部应用后端、AI Agent、自动化脚本。
+> **版本** `1.9.3` · 面向外部应用后端、AI Agent、自动化脚本。
 > 下文路径前都要拼部署地址 `{base_url}`（例：`https://eadaf.example.com`）。
 
 ## 1. 快速认知
@@ -68,6 +68,14 @@ Content-Type: application/json
 - 登录入口 `{frontend}/auth/login?app={application_id}`；`?app=` 仅做应用上下文校验，且必须与令牌自述的 `application_id` 一致（不一致 `401 APP_CONTEXT_INVALID`），新流程不需要。
 - 校验用户：`GET {base_url}/api/v1/auth/check` + `Bearer <user_jwt>`，`data` 含 `user_id`/`username`/`role_ids`/`role_codes`/`department_id`；`?app=` 非必需，带上则需与令牌 `application_id` 一致。
 - 公开只读信息：`GET {base_url}/api/v1/applications-sso/{application_id}`（含 `redirect_uri`、`redirect_mode`、`protocol`，不含密钥）。
+
+**前端持有用户令牌的接入方（SPA / 桌面端，非 BFF 会话）必读**（否则易出现「用着用着跳 EADAF 登录又自动回首页」）：
+
+- 用户 access token 有效期由平台配置，可能短至 **15 分钟**（如 `expires_in=900`）。业务请求或 `/auth/check` 返回 `401/403` 时，先用 refresh_token 刷新（推荐 BFF 代理 `POST /api/v1/auth/refresh`，body `{ refresh_token, app: <application_id> }`），成功后**重放原请求一次**；只有刷新明确失败（`TOKEN_INVALID` / `SESSION_REVOKED` / 刷新令牌过期或缺失）才清登录态。
+- refresh_token 一次一换：刷新成功后必须回写新的 `refresh_token`；并发 401 共用一次刷新（单飞），不要重复提交旧令牌，否则会被判重放并撤销整条会话。
+- 网络错误 / EADAF 5xx（含 `/auth/check` 返回 503）不清登录态，等下次重试；不要把「暂不可判定」当会话失效。
+- 回跳：401 或路由守卫跳登录前保存当前业务路径（`pathname+search+hash`，建议 sessionStorage + localStorage 双写，勿保存 `/auth/*`）；回调只消费一次（React StrictMode 用 `useRef` 防双跑），只接受站内业务路径；登录页不要无条件覆盖成 `/` 或 `/dashboard`。
+- 验收：失效 access + 有效 refresh → 整页刷新与接口 401 均自动续期并留在原页；无 refresh → 回登录且 SSO 后回到原页面（含 query/hash）。详细见 `docs/sso-integration-guide.md` §6.6 / §8 / §10。
 
 ### 2.4 开发者密钥（仅开发 / 测试环境）
 
