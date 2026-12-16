@@ -433,12 +433,27 @@ router.delete('/objects/:id', authWithBuiltinApiGuard, operationAudit({
  * /api/v1/storage/objects/{id}/download:
  *   get:
  *     tags: [Storage]
- *     summary: 下载文件（按 Bucket 访问策略鉴权，公开桶可匿名）
+ *     summary: 下载文件（按 Bucket 访问策略鉴权，公开桶可匿名；支持 Range 断点续传）
+ *     description: |
+ *       支持单段 `Range: bytes=start-end` / `bytes=start-` / `bytes=-suffix`，命中时返回 `206` 与 `Content-Range`。
+ *       无 Range 返回 `200`；多段或非法 Range 按 RFC 7233 忽略并返回 `200` 全量；合法但越界返回 `416`。
+ *       带 `If-Range` 且 ETag 不匹配时退回 `200` 全量。支持 `HEAD` 读取 `Content-Length` / `ETag`。
+ *       每次请求都按桶访问策略鉴权；服务端支持单段范围，不生成 multipart/byteranges。
  *     parameters:
  *       - in: path
  *         name: id
  *         required: true
  *         schema: { type: string, format: uuid }
+ *       - in: header
+ *         name: Range
+ *         required: false
+ *         schema: { type: string, example: 'bytes=0-1048575' }
+ *         description: 单段字节范围
+ *       - in: header
+ *         name: If-Range
+ *         required: false
+ *         schema: { type: string }
+ *         description: 对象 ETag；不匹配时忽略 Range 返回 200 全量
  *     responses:
  *       200:
  *         description: 原始文件流（非 JSON 外壳）
@@ -453,6 +468,33 @@ router.delete('/objects/:id', authWithBuiltinApiGuard, operationAudit({
  *           Content-Disposition:
  *             schema: { type: string }
  *             description: attachment; filename=...
+ *           Content-Length:
+ *             schema: { type: integer }
+ *           Accept-Ranges:
+ *             schema: { type: string, example: bytes }
+ *           ETag:
+ *             schema: { type: string }
+ *       206:
+ *         description: 请求范围的原始字节（Content-Range 为闭区间）
+ *         headers:
+ *           Content-Range:
+ *             schema: { type: string, example: 'bytes 0-99/1000' }
+ *           Content-Length:
+ *             schema: { type: integer }
+ *           Accept-Ranges:
+ *             schema: { type: string, example: bytes }
+ *           ETag:
+ *             schema: { type: string }
+ *         content:
+ *           application/octet-stream:
+ *             schema:
+ *               type: string
+ *               format: binary
+ *       416:
+ *         description: "范围不可满足（响应带 Content-Range: bytes \u002a/总字节数）"
+ *         headers:
+ *           Content-Range:
+ *             schema: { type: string, example: "bytes \u002a/1000" }
  */
 router.get('/objects/:id/download', authOptionalWithIntegrationKey, StorageController.downloadObject);
 
@@ -461,12 +503,21 @@ router.get('/objects/:id/download', authOptionalWithIntegrationKey, StorageContr
  * /api/v1/storage/objects/{id}/preview:
  *   get:
  *     tags: [Storage]
- *     summary: 预览文件（图片 inline，按 Bucket 访问策略鉴权）
+ *     summary: 预览文件（图片 inline，按 Bucket 访问策略鉴权；支持 Range）
+ *     description: 与下载接口一致支持单段 `Range`（206/416）、`If-Range` 与 `HEAD`，响应为 inline。
  *     parameters:
  *       - in: path
  *         name: id
  *         required: true
  *         schema: { type: string, format: uuid }
+ *       - in: header
+ *         name: Range
+ *         required: false
+ *         schema: { type: string, example: 'bytes=0-1048575' }
+ *       - in: header
+ *         name: If-Range
+ *         required: false
+ *         schema: { type: string }
  *     responses:
  *       200:
  *         description: 预览文件流（图片 inline，非 JSON 外壳）
@@ -480,6 +531,24 @@ router.get('/objects/:id/download', authOptionalWithIntegrationKey, StorageContr
  *             schema: { type: string }
  *           Content-Disposition:
  *             schema: { type: string, example: 'inline' }
+ *           Content-Length:
+ *             schema: { type: integer }
+ *           Accept-Ranges:
+ *             schema: { type: string, example: bytes }
+ *           ETag:
+ *             schema: { type: string }
+ *       206:
+ *         description: 请求范围的原始字节
+ *         headers:
+ *           Content-Range:
+ *             schema: { type: string, example: 'bytes 0-99/1000' }
+ *         content:
+ *           application/octet-stream:
+ *             schema:
+ *               type: string
+ *               format: binary
+ *       416:
+ *         description: "范围不可满足（响应带 Content-Range: bytes \u002a/总字节数）"
  */
 router.get('/objects/:id/preview', authOptionalWithIntegrationKey, StorageController.previewObject);
 

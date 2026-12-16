@@ -1,6 +1,6 @@
 ---
 name: eadaf-api
-version: 1.9.4
+version: 1.10.0
 description: >-
   指导 AI 与外部系统集成方如何正确调用 EADAF 平台 API（鉴权、业务数据 API、参数 filter、
   OpenAPI 发现、用户 SSO、文件存储；以及授权 bizdata 内置 API 后在平台外建模、物化、Mock、编排 API 服务）。
@@ -10,7 +10,7 @@ description: >-
 
 # EADAF API 调用 Skill
 
-> **版本** `1.9.4` · 面向外部应用后端、AI Agent、自动化脚本。
+> **版本** `1.10.0` · 面向外部应用后端、AI Agent、自动化脚本。
 > 下文路径前都要拼部署地址 `{base_url}`（例：`https://eadaf.example.com`）。
 
 ## 1. 快速认知
@@ -454,13 +454,14 @@ Content-Type: application/json
 | 轻量上传 | POST | `/api/v1/storage/objects/upload` | multipart：`file` + `bucketCode`，成功 `201`，取 `data.objectId` |
 | 大文件 / 断点续传 | POST / HEAD / PATCH / DELETE | `/api/v1/storage/tus` | tus 1.0，默认上限 5GB，结果轮询 `GET /api/v1/storage/tus/{id}/result` |
 | MD5 去重预检 | POST | `/api/v1/storage/objects/dedup-check` | JSON `{bucketCode, md5}`（32 位 hex），返回 `data.duplicate` / `data.object` |
-| 下载 / 预览 | GET | `/api/v1/storage/objects/{objectId}/download`、`/preview` | 公开桶可匿名，其余按桶策略 |
+| 下载 / 预览 | GET / HEAD | `/api/v1/storage/objects/{objectId}/download`、`/preview` | 公开桶可匿名，其余按桶策略；支持单段 `Range` 断点续传（206 / 416），见下 |
 | 图片裁剪 | GET | `/api/v1/storage/objects/{objectId}/crop?w=&h=&fit=` | 见下 |
 
 - 鉴权用**应用 Token**（采集接口只认它）。采集接口对用户令牌 / OAuth 令牌一律 `401`；存储接口接受**平台密钥签发**的用户令牌与应用 Token，但不接受**应用密钥签发的用户 JWT（已停用）**或 OAuth（RS256）访问令牌。业务表只存返回的 **objectId（UUID）**，不要把文件二进制塞进数据 API。
 - `Upload-Metadata` 必填 `bucketCode`；`filename` 缺省为 `file`，建议显式传；可选 `contentType`、`md5`、`applicationId`。
 - 通道选择：普通文件走 multipart，但受"按类别"上限约束（默认图片 5MB / 文档 50MB / 视频 500MB，平台可调）；超限或要断点续传走 tus（tus 也能传小文件）。
 - 最后一次 PATCH 后轮询 `/result`：`uploading` / `pending_finalize` / `finalizing` 继续等（`202`）；`completed` / `duplicate` 取 `data.object`；`failed` / `expired` 失败。同 Bucket 内 MD5 相同自动去重，不重复落盘。
+- 大文件断点续传下载：先 `HEAD` 下载地址取 `Content-Length` 与 `ETag`；失败后带 `Range: bytes=<已写字节数>-` 续传（关闭区间用 `bytes=start-end`），`206` 响应含 `Content-Range`，`Content-Length` 为本次范围长度。建议同时带 `If-Range: <ETag>`：文件被替换时服务端退回 `200` 全量，客户端应丢弃已下部分重下；范围越界返回 `416`（`Content-Range: bytes */总大小`）。只支持单段 Range，多段或非法 Range 按规范忽略并返回 `200` 全量。每次请求都要重新带 Token，不能假设续传 URL 免鉴权。
 - 裁剪：`w`/`h` 取值 1–4096，都没传则默认 `w=480`；同时给 `w`+`h` 时 `fit=cover` 裁到精确尺寸、`fit=contain`（默认）等比缩进框内（输出未必等于 w×h）；只给一边则按比例算另一边并忽略 `fit`。正常返回 `image/webp`（源图无法处理时回退原类型，SVG 占位为 png）。
 
 ## 9. 调用检查清单

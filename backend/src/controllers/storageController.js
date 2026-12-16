@@ -1,6 +1,10 @@
 const path = require('path');
 const storageService = require('../services/storage/storageService');
 const objectStore = require('../services/storage/objectStore');
+const {
+  resolveRangeRequest,
+  normalizeEntityTag,
+} = require('../services/storage/downloadRange');
 const imgCropService = require('../services/storage/imgCropService');
 const { assertObjectAccess } = require('../services/storage/storageAccessService');
 const { getSession, isOwner } = require('../services/storage/tusProgressStore');
@@ -308,9 +312,43 @@ class StorageController {
         return;
       }
 
+      const size = Number(stored.size);
+      const etag = normalizeEntityTag(stored.etag);
+      const range = resolveRangeRequest({
+        rangeHeader: ctx.headers.range,
+        ifRange: ctx.headers['if-range'],
+        etag: stored.etag,
+        size,
+      });
+
+      ctx.set('Accept-Ranges', 'bytes');
+      if (etag) ctx.set('ETag', etag);
+
+      if (range && range.unsatisfiable) {
+        ctx.status = 416;
+        ctx.set('Content-Range', `bytes */${size}`);
+        if (ctx.method === 'HEAD') return;
+        ctx.body = { code: 416, message: '请求范围超出文件大小', data: null };
+        return;
+      }
+
+      const partial = Boolean(range);
+      const start = partial ? range.start : 0;
+      const end = partial ? range.end : size - 1;
+      const length = partial ? end - start + 1 : size;
+
+      ctx.status = partial ? 206 : 200;
       ctx.set('Content-Type', objectRow.mime_type || 'application/octet-stream');
       ctx.set('Content-Disposition', `${disposition}; filename="${encodeURIComponent(objectRow.name)}"`);
-      ctx.body = await objectStore.getStream(objectRow.relative_path);
+      ctx.set('Content-Length', String(length));
+      if (partial) ctx.set('Content-Range', `bytes ${start}-${end}/${size}`);
+
+      // HEAD 只回元数据，不打开对象流
+      if (ctx.method === 'HEAD') return;
+
+      ctx.body = partial
+        ? await objectStore.getPartialStream(objectRow.relative_path, { offset: start, length })
+        : await objectStore.getStream(objectRow.relative_path);
     } catch (error) {
       StorageController.sendError(ctx, error, error.status || 403);
     }
