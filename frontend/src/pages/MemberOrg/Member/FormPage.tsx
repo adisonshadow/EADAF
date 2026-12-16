@@ -28,6 +28,7 @@ import {
   userEditFormColumns,
   useDepartmentOptions,
 } from './Schemas';
+import { useSecurityAdminReadOnly } from '@/hooks/useSecurityAdminReadOnly';
 
 export type MemberPageMode = 'create' | 'edit';
 
@@ -102,7 +103,8 @@ const MemberFormPage: React.FC<MemberFormPageProps> = ({ mode }) => {
   );
 
   const threeOn = Boolean(initialState?.systemFeatures?.threeMemberEnabled);
-  const canGovern = !threeOn || initialState?.currentUser?.three_member_role === 'security_admin';
+  const readOnly = useSecurityAdminReadOnly();
+  const canGovern = !threeOn || initialState?.currentUser?.three_member_role === 'system_admin';
 
   const formColumns = useMemo(() => {
     const source = mode === 'create'
@@ -180,6 +182,10 @@ const MemberFormPage: React.FC<MemberFormPageProps> = ({ mode }) => {
   }, [loadDetail, mode]);
 
   const handleFinish = async (value: Record<string, unknown>) => {
+    if (readOnly) {
+      message.warning('安全保密管理员在「身份与权限」中只读');
+      return false;
+    }
     try {
       setSaving(true);
       if (mode === 'create') {
@@ -369,7 +375,7 @@ const MemberFormPage: React.FC<MemberFormPageProps> = ({ mode }) => {
         title={<PageContainerTitleWithBack title={PAGE_TITLE[mode]} backTo={LIST_PATH} />}
         extra={
           <Space>
-            {mode === 'edit' && (
+            {!readOnly && mode === 'edit' && (
               <>
                 <Button
                   danger
@@ -390,9 +396,13 @@ const MemberFormPage: React.FC<MemberFormPageProps> = ({ mode }) => {
                 </Button>
               </>
             )}
-            <Button type="primary" loading={saving} onClick={() => formRef.current?.submit()}>
-              保存
-            </Button>
+            {readOnly ? (
+              <Button disabled>只读</Button>
+            ) : (
+              <Button type="primary" loading={saving} onClick={() => formRef.current?.submit()}>
+                保存
+              </Button>
+            )}
           </Space>
         }
       >
@@ -403,6 +413,7 @@ const MemberFormPage: React.FC<MemberFormPageProps> = ({ mode }) => {
             columns={formColumns}
             initialValues={mode === 'edit' ? detailData ?? undefined : undefined}
             submitter={false}
+            readonly={readOnly}
             onFinish={handleFinish}
             grid
             rowProps={{ gutter: [16, 16] }}

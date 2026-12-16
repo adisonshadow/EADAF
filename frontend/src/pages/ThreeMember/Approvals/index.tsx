@@ -83,6 +83,7 @@ export default function ThreeMemberApprovalsPage() {
         loading={loading}
         dataSource={items}
         pagination={false}
+        scroll={{ x: 'max-content' }}
         columns={[
           {
             title: '时间',
@@ -97,7 +98,12 @@ export default function ThreeMemberApprovalsPage() {
             render: (value) => ACTION_LABEL[value] || value,
           },
           { title: '说明', dataIndex: 'summary' },
-          { title: '提交人', dataIndex: 'requesterName', width: 140 },
+          {
+            title: '提交人',
+            dataIndex: 'requesterName',
+            width: 140,
+            render: (value) => value || '—',
+          },
           {
             title: '操作',
             width: 90,
@@ -136,6 +142,11 @@ export default function ThreeMemberApprovalsPage() {
         onOk={() => void submit()}
       >
         <Typography.Paragraph>{target?.summary}</Typography.Paragraph>
+        <Typography.Paragraph type="secondary">
+          提交人：{target?.requesterName || '—'}
+          {'　'}
+          提交时间：{target?.createdAt ? dayjs(target.createdAt).format('YYYY-MM-DD HH:mm:ss') : '—'}
+        </Typography.Paragraph>
         <Input.TextArea
           rows={3}
           placeholder="审批意见（可选）"

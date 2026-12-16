@@ -19,8 +19,9 @@ import {
 } from '@/utils/rememberedLogin';
 import { getApiErrorMessage } from '@/utils/apiResponse';
 import { resolveLoginErrorMessage } from '@/utils/loginError';
-import { buildFirstLoginUrl, readAccountRedirectFromLocation } from '@/utils/accountCenter';
+import { trimLoginCredentials, trimLoginField } from '@/utils/loginCredentials';
 import { normalizeUploadFileId } from '@/utils/image';
+import { buildFirstLoginUrl, readAccountRedirectFromLocation } from '@/utils/accountCenter';
 import {
   resolveBrandingDisplay,
   resolveLoginPageDescription,
@@ -156,6 +157,15 @@ const LoginPage: React.FC = () => {
 
   /** 刚从登出中转页过来：显示"已退出"，且不自动 SSO（见 SSO 方案计划 现象 1） */
   const loggedOut = new URLSearchParams(window.location.search).get('logged_out') === '1';
+
+  // 粘贴进来的用户名 / 密码常带首尾空白：离开输入框时就裁掉，用户能直接看见
+  // 「实际会提交什么」，而不是提交后收到一句「用户名或密码错误」。
+  const trimFieldOnBlur = (field: 'username' | 'password') => () => {
+    const value = form.getFieldValue(field);
+    if (typeof value !== 'string') return;
+    const trimmed = trimLoginField(value);
+    if (trimmed !== value) form.setFieldValue(field, trimmed);
+  };
 
   // 独立的SSO回调方法（显式传入 SSO 应用信息，避免闭包读取到过期的 applicationInfo）
   const submitSsoCallback = (
@@ -617,7 +627,10 @@ const LoginPage: React.FC = () => {
     }
   };
 
-  const handleLogin = async (loginData: LoginParams) => {
+  const handleLogin = async (rawLoginData: LoginParams) => {
+    // 所有登录入口（首次提交、滑块通过后重试）都汇到这里，统一裁掉粘贴带进来的
+    // 首尾空白：请求体、记住登录名、回填的用户名都用裁剪后的值。
+    const loginData = trimLoginCredentials(rawLoginData);
     try {
       setLoading(true);
       // SSO：URL 带 app 时必须把 application_id 传给登录接口，
@@ -874,7 +887,8 @@ const LoginPage: React.FC = () => {
             form={form}
             name="login"
             initialValues={{
-              username: rememberedUsername,
+              // 旧 cookie 里可能留着带空格的用户名，回填前也裁一次
+              username: trimLoginField(rememberedUsername),
             }}
             onFinish={async (values) => {
               await handleSubmit(values as LoginParams);
@@ -886,12 +900,14 @@ const LoginPage: React.FC = () => {
               rules={[
                 {
                   required: true,
+                  whitespace: true,
                   message: '请输入用户名!',
                 },
               ]}
             >
               <Input
                 placeholder="用户名"
+                onBlur={trimFieldOnBlur('username')}
               />
             </Form.Item>
 
@@ -900,12 +916,14 @@ const LoginPage: React.FC = () => {
               rules={[
                 {
                   required: true,
+                  whitespace: true,
                   message: '请输入密码！',
                 },
               ]}
             >
               <Input.Password
                 placeholder="密码"
+                onBlur={trimFieldOnBlur('password')}
               />
             </Form.Item>
 

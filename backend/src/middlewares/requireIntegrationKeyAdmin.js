@@ -9,8 +9,10 @@ const requireDutyOrSuperAdmin = require('./requireDutyOrSuperAdmin');
  * ctx.state.user，会直接回 401「未认证」——前端把 401 当会话失效，会立刻登出。
  * 这与 `requireDeveloperSecretAdmin` 的处理方式一致。
  *
- * @param {{ reveal?: boolean }} [options]
- *   reveal=true 时只允许超级管理员（查看密钥明文）；否则允许超管或三员中的系统管理员。
+ * @param {{ reveal?: boolean, readOnly?: boolean }} [options]
+ *   reveal=true 时只允许超级管理员（查看密钥明文）；
+ *   readOnly=true 时允许安全保密管理员只读查看（列表/详情）；
+ *   否则允许超管或三员中的系统管理员。
  */
 
 /**
@@ -43,7 +45,12 @@ function createGuard(authFn, dutyGuard, options = {}) {
 }
 
 module.exports = function requireIntegrationKeyAdmin(options = {}) {
-  const guard = requireDutyOrSuperAdmin(options.reveal === true ? [] : ['system_admin']);
+  const duties = options.reveal === true
+    ? []
+    : options.readOnly === true
+      ? ['system_admin', 'security_admin']
+      : ['system_admin'];
+  const guard = requireDutyOrSuperAdmin(duties);
   return createGuard(auth, guard, options);
 };
 

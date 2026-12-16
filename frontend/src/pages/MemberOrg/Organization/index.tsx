@@ -24,6 +24,7 @@ import { buildDepartmentReference } from '@/ai/chatReferenceBuilders';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useOpenDetail } from '@/hooks/useReturnToList';
 import { getApiData, getApiErrorMessage, isApiSuccess } from '@/utils/apiResponse';
+import { useSecurityAdminReadOnly } from '@/hooks/useSecurityAdminReadOnly';
 
 interface DepartmentRecord {
   department_id: string;
@@ -115,6 +116,7 @@ const Page: React.FC = () => {
   });
 
   const { tableColumns: actionColumns } = state;
+  const readOnly = useSecurityAdminReadOnly();
 
   useEffect(() => {
     const highlight = new URLSearchParams(location.search).get('highlight');
@@ -214,11 +216,14 @@ const Page: React.FC = () => {
       width: 240,
     };
 
+    const source = readOnly
+      ? actionColumns.filter((col) => col.dataIndex !== 'option')
+      : actionColumns;
     return [
       nameColumn,
-      ...actionColumns.filter((col) => col.dataIndex !== 'name'),
+      ...source.filter((col) => col.dataIndex !== 'name'),
     ] as ProColumns<DepartmentWithChildren>[];
-  }, [actionColumns]);
+  }, [actionColumns, readOnly]);
 
   return (
     <>
@@ -247,16 +252,18 @@ const Page: React.FC = () => {
             defaultCollapsed: false,
           }}
           columns={proTableColumns}
-          toolBarRender={() => [
-            <Button
-              type="primary" className="btn-gradient-primary"
-              key="create"
-              icon={<PlusOutlined />}
-              onClick={() => navigate('/member_org/organization/create')}
-            >
-              新建
-            </Button>,
-          ]}
+          toolBarRender={() => (readOnly
+            ? []
+            : [
+              <Button
+                type="primary" className="btn-gradient-primary"
+                key="create"
+                icon={<PlusOutlined />}
+                onClick={() => navigate('/member_org/organization/create')}
+              >
+                新建
+              </Button>,
+            ])}
           request={loadDepartments}
           pagination={false}
           options={DEFAULT_PRO_TABLE_OPTIONS}

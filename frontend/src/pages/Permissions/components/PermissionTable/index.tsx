@@ -26,6 +26,7 @@ import { enableDisableStatusEnum } from '@/enums';
 import { passthroughStatusCell } from '@/utils/statusBadge';
 import { useInitialState } from '@/providers/InitialStateProvider';
 import { THREE_MEMBER_DUTY_OPTIONS, effectiveThreeMemberDuty } from '@/utils/threeMember';
+import { useSecurityAdminReadOnly } from '@/hooks/useSecurityAdminReadOnly';
 
 const PermissionTable: React.FC<PermissionTableProps> = ({
   resourceType,
@@ -48,7 +49,9 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
   const isMenuOrButton = resourceType === 'MENU' || resourceType === 'BUTTON';
   const { initialState } = useInitialState();
   const threeOn = Boolean(initialState?.systemFeatures?.threeMemberEnabled);
-  const canEditDuty = threeOn && initialState?.currentUser?.three_member_role === 'security_admin';
+  const readOnly = useSecurityAdminReadOnly();
+  // 安全保密管理员只读；三员性质由系统管理员维护
+  const canEditDuty = threeOn && initialState?.currentUser?.three_member_role === 'system_admin';
   const { references } = useChatReference();
   const chatPrompts = useMemo(
     () => buildPermissionPrompts(resourceType, references),
@@ -108,6 +111,10 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
 
   // 处理保存详情
   const handleSaveDetails = async (values: any) => {
+    if (readOnly) {
+      message.warning('安全保密管理员在「身份与权限」中只读');
+      return;
+    }
     try {
       setLoading(true);
       setSaving(true);
@@ -249,7 +256,7 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
         );
       },
     }] : [])] : []),
-    {
+    ...(!readOnly ? [{
       ...TABLE_ACTION_COLUMN_BASE,
       dataIndex: 'option',
       width: 70,
@@ -351,7 +358,7 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
           </TableActions>
         );
       },
-    },
+    }] : []),
   ];
 
   const handleCreate = () => {
@@ -393,17 +400,19 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
             defaultCollapsed: false,
           }}
           headerTitle={RESOURCE_TYPES[resourceType].label}
-          toolBarRender={() => [
-            <Button
-              type="primary" className="btn-gradient-primary"
-              key="create"
-              icon={<PlusOutlined />}
-              loading={createLoading}
-              onClick={handleCreate}
-            >
-              新建
-            </Button>
-          ]}
+          toolBarRender={() => (readOnly
+            ? []
+            : [
+              <Button
+                type="primary" className="btn-gradient-primary"
+                key="create"
+                icon={<PlusOutlined />}
+                loading={createLoading}
+                onClick={handleCreate}
+              >
+                新建
+              </Button>,
+            ])}
           request={async (params) => {
             try {
               setLoading(true);
@@ -678,4 +687,4 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
   );
 };
 
-export default PermissionTable; 
+export default PermissionTable;

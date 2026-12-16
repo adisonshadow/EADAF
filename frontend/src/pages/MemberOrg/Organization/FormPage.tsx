@@ -22,6 +22,7 @@ import {
 } from '@/services/EADAF/api/departments';
 import { getApplications } from '@/services/EADAF/api/applications';
 import { departmentEditFormColumns, departmentCreateFormColumns } from './Schemas';
+import { useSecurityAdminReadOnly } from '@/hooks/useSecurityAdminReadOnly';
 
 export type OrganizationPageMode = 'create' | 'edit';
 
@@ -56,6 +57,7 @@ const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({ mode }) => 
   const [applicationOptions, setApplicationOptions] = useState<{ label: string; value: string }[]>([]);
   /** 临时组开关：关掉时隐藏过期时间，并在提交时把它清空 */
   const [isTemporary, setIsTemporary] = useState(false);
+  const readOnly = useSecurityAdminReadOnly();
 
   const loadDepartmentTree = useCallback(async () => {
     try {
@@ -209,6 +211,10 @@ const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({ mode }) => 
   }, [loadDetail, mode]);
 
   const handleFinish = async (value: Record<string, unknown>) => {
+    if (readOnly) {
+      message.warning('安全保密管理员在「身份与权限」中只读');
+      return false;
+    }
     try {
       setSaving(true);
       const temporary = Boolean(value.is_temporary);
@@ -325,7 +331,7 @@ const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({ mode }) => 
         title={<PageContainerTitleWithBack title={PAGE_TITLE[mode]} backTo={LIST_PATH} />}
         extra={
           <Space>
-            {mode === 'edit' && (
+            {!readOnly && mode === 'edit' && (
               <Button
                 danger
                 ghost
@@ -336,9 +342,13 @@ const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({ mode }) => 
                 删除
               </Button>
             )}
-            <Button type="primary" loading={saving} onClick={() => formRef.current?.submit()}>
-              保存
-            </Button>
+            {readOnly ? (
+              <Button disabled>只读</Button>
+            ) : (
+              <Button type="primary" loading={saving} onClick={() => formRef.current?.submit()}>
+                保存
+              </Button>
+            )}
           </Space>
         }
       >
@@ -348,6 +358,7 @@ const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({ mode }) => 
             layoutType="Form"
             columns={formColumns}
             submitter={false}
+            readonly={readOnly}
             onFinish={handleFinish}
             onValuesChange={(_, allValues) => setIsTemporary(Boolean(allValues.is_temporary))}
             grid

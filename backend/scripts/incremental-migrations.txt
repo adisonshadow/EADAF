@@ -52,3 +52,5 @@ migrate-department-type.sql
 migrate-application-roles.sql
 # PCS 默认角色（pcs:admin/quality/operator/viewer）+ 最小权限 + 绑定到 NAILIPCS 应用
 migrate-pcs-roles.sql
+# 三员只读：安全保密管理员在身份与权限 / 系统运维只读；角色、权限写操作改由系统管理员执行
+migrate-security-admin-readonly.sql

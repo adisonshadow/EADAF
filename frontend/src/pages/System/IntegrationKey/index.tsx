@@ -46,6 +46,7 @@ import { message } from '@/utils/antdAppApis';
 import { isSuperAdmin } from '@/utils/auth';
 import { useApplicationOptions } from '@/hooks/useApplicationOptions';
 import { useInitialState } from '@/providers/InitialStateProvider';
+import { useSecurityAdminReadOnly } from '@/hooks/useSecurityAdminReadOnly';
 
 const { Text, Paragraph, Link } = Typography;
 
@@ -59,14 +60,19 @@ function formatMaskedKey(item: API.IntegrationKeyItem) {
   return `${item.prefix || ''}…${item.suffix || ''}`;
 }
 
-/** 与开发者密钥页判定一致：超管，或启用三员后的系统管理员 */
+/** 与开发者密钥页判定一致：超管可管理；三员开启时系统管理员可管理、安全保密管理员只读 */
 function useCanManage() {
   const { initialState } = useInitialState();
   const currentUser = initialState?.currentUser;
   const threeMemberEnabled = Boolean(initialState?.systemFeatures?.threeMemberEnabled);
-  const canManage = isSuperAdmin(currentUser)
-    || (threeMemberEnabled && currentUser?.three_member_role === 'system_admin');
-  return { canManage, currentUser };
+  const threeMemberRole = currentUser?.three_member_role;
+  const readOnly = useSecurityAdminReadOnly();
+  const canView = isSuperAdmin(currentUser)
+    || (threeMemberEnabled && (threeMemberRole === 'system_admin' || threeMemberRole === 'security_admin'));
+  const canManage = !readOnly
+    && (isSuperAdmin(currentUser)
+      || (threeMemberEnabled && threeMemberRole === 'system_admin'));
+  return { canView, canManage, currentUser };
 }
 
 interface CreateFormValues {
@@ -104,7 +110,7 @@ interface SecretDialogState {
  * 明文仅超级管理员可见（默认展开、可隐藏），关闭抽屉即丢弃，不落 localStorage。
  */
 const IntegrationKeyPage: React.FC = () => {
-  const { canManage, currentUser } = useCanManage();
+  const { canView, canManage, currentUser } = useCanManage();
   const superAdmin = isSuperAdmin(currentUser);
   const { applicationOptions, applicationOptionsLoading } = useApplicationOptions();
   const appNameOf = useMemo(() => {
@@ -140,7 +146,7 @@ const IntegrationKeyPage: React.FC = () => {
   const [editForm] = Form.useForm<EditFormValues>();
 
   const load = useCallback(async () => {
-    if (!canManage) return;
+    if (!canView) return;
     setLoading(true);
     try {
       const res = await getIntegrationKeys();
@@ -154,7 +160,7 @@ const IntegrationKeyPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [canManage]);
+  }, [canView]);
 
   useEffect(() => {
     void load();
@@ -212,6 +218,7 @@ const IntegrationKeyPage: React.FC = () => {
   };
 
   const openCreate = () => {
+    if (!canManage) return;
     createForm.resetFields();
     createForm.setFieldsValue({ rateLimitPerMin: 600 });
     setCreateOpen(true);
@@ -251,6 +258,7 @@ const IntegrationKeyPage: React.FC = () => {
   };
 
   const handleStatus = async (record: API.IntegrationKeyItem) => {
+    if (!canManage) return;
     if (!record.id) return;
     const next: API.IntegrationKeyStatus = record.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE';
     setBusyId(record.id);
@@ -269,6 +277,7 @@ const IntegrationKeyPage: React.FC = () => {
   };
 
   const handleRegenerate = async (record: API.IntegrationKeyItem) => {
+    if (!canManage) return;
     const keyId = record.id;
     if (!keyId) {
       message.error('缺少密钥标识，无法重新生成');
@@ -303,6 +312,7 @@ const IntegrationKeyPage: React.FC = () => {
   };
 
   const openEdit = () => {
+    if (!canManage) return;
     const item = detail?.item;
     if (!item) return;
     editForm.setFieldsValue({
@@ -345,6 +355,7 @@ const IntegrationKeyPage: React.FC = () => {
   };
 
   const handleDelete = async (record: API.IntegrationKeyItem) => {
+    if (!canManage) return;
     if (!record.id) return;
     setBusyId(record.id);
     try {
@@ -421,21 +432,23 @@ const IntegrationKeyPage: React.FC = () => {
             icon={<AppIcon icon="ant-design:eye-outlined" />}
             onClick={() => void openDetail(record)}
           />
-          <TableActionButton
-            title={record.status === 'ACTIVE' ? '禁用' : '启用'}
-            icon={
-              <AppIcon
-                icon={
-                  record.status === 'ACTIVE'
-                    ? 'ant-design:lock-outlined'
-                    : 'ant-design:unlock-outlined'
-                }
-              />
-            }
-            loading={busyId === record.id}
-            onClick={() => void handleStatus(record)}
-          />
-          {superAdmin ? (
+          {canManage ? (
+            <TableActionButton
+              title={record.status === 'ACTIVE' ? '禁用' : '启用'}
+              icon={
+                <AppIcon
+                  icon={
+                    record.status === 'ACTIVE'
+                      ? 'ant-design:lock-outlined'
+                      : 'ant-design:unlock-outlined'
+                  }
+                />
+              }
+              loading={busyId === record.id}
+              onClick={() => void handleStatus(record)}
+            />
+          ) : null}
+          {canManage && superAdmin ? (
             <Popconfirm
               title="删除后立即失效，确定删除？"
               okText="删除"
@@ -457,14 +470,14 @@ const IntegrationKeyPage: React.FC = () => {
     },
   ];
 
-  if (!canManage) {
+  if (!canView) {
     return (
       <PageContainer title="外部应用和密钥">
         <Alert
           type="error"
           showIcon
-          message="无权管理外部应用"
-          description="只有超级管理员，或启用三员后的系统管理员，可以签发 / 禁用集成密钥；删除与查看完整明文仅超级管理员可用。"
+          message="无权查看外部应用"
+          description="只有超级管理员，或启用三员后的系统管理员 / 安全保密管理员，可以查看外部应用与集成密钥。"
         />
       </PageContainer>
     );
@@ -481,6 +494,14 @@ const IntegrationKeyPage: React.FC = () => {
           message="外部应用 = 与 EADAF 技术栈无关、只通过 API 交互的第三方系统"
           description="每个外部应用用一把集成密钥调用我方 API（也用于我方推送外部时自报身份）。区别于「平台应用」——后者是基于 EADAF 开发、在平台应用里登记的应用。外部应用只能调用 API 服务里勾选了「允许的第三方应用」的服务；授权在服务侧配置，不在这把密钥上；同一外部应用可签发多把密钥（如测试 / 生产分开）。"
         />
+        {!canManage ? (
+          <Alert
+            type="info"
+            showIcon
+            message="安全保密管理员只读"
+            description="可以查看外部应用与集成密钥列表，但不能签发、编辑、禁用或删除密钥。"
+          />
+        ) : null}
 
         {!enabled && (
           <Alert
@@ -498,9 +519,11 @@ const IntegrationKeyPage: React.FC = () => {
               <Button icon={<ReloadOutlined />} onClick={() => void load()}>
                 刷新
               </Button>
-              <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-                签发集成密钥
-              </Button>
+              {canManage ? (
+                <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+                  签发集成密钥
+                </Button>
+              ) : null}
             </Space>
           )}
         >
@@ -631,7 +654,7 @@ const IntegrationKeyPage: React.FC = () => {
         open={detailOpen}
         onClose={closeDetail}
         width={720}
-        extra={detailItem ? (
+        extra={detailItem && canManage ? (
           <Space>
             <Button onClick={openEdit}>编辑</Button>
             {superAdmin ? (
@@ -683,7 +706,7 @@ const IntegrationKeyPage: React.FC = () => {
               title="密钥"
               extra={(
                 <Space>
-                  {superAdmin ? (
+                  {canManage && superAdmin ? (
                     <Popconfirm
                       title="重新生成后旧密钥立即失效，确定？"
                       okText="重新生成"

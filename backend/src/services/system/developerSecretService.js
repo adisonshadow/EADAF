@@ -198,6 +198,23 @@ async function isDeveloperSecretAdmin(ctx) {
   return user?.three_member_role === 'system_admin';
 }
 
+/**
+ * 谁可以查看开发者密钥列表：超级管理员；三员开启时系统管理员、安全保密管理员都可查看。
+ * 安全保密管理员只读，写操作仍由 isDeveloperSecretAdmin / auth 只读守卫拦截。
+ */
+async function isDeveloperSecretViewer(ctx) {
+  if (ctx.state?.developerSecret) return true;
+  const userId = ctx.state?.user?.user_id;
+  if (!userId) return false;
+  if (await isSuperAdminUser(userId)) return true;
+
+  const { isThreeMemberEnabled } = require('./threeMember');
+  if (!(await isThreeMemberEnabled())) return false;
+  const user = await User.findByPk(userId, { attributes: ['three_member_role'] });
+  return user?.three_member_role === 'system_admin'
+    || user?.three_member_role === 'security_admin';
+}
+
 module.exports = {
   SECRET_PREFIX,
   STATUSES,
@@ -214,4 +231,5 @@ module.exports = {
   authenticateDeveloperSecret,
   isSuperAdminUser,
   isDeveloperSecretAdmin,
+  isDeveloperSecretViewer,
 };

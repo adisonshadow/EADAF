@@ -223,6 +223,8 @@ router.delete(
 const integrationKeyAdmin = requireIntegrationKeyAdmin();
 // 查看明文：仅超级管理员
 const integrationKeyRevealAdmin = requireIntegrationKeyAdmin({ reveal: true });
+// 列表/详情：安全保密管理员也可只读查看（掩码）
+const integrationKeyReadAdmin = requireIntegrationKeyAdmin({ readOnly: true });
 
 /**
  * @swagger
@@ -269,7 +271,7 @@ const integrationKeyRevealAdmin = requireIntegrationKeyAdmin({ reveal: true });
  *     responses:
  *       200: { description: 创建成功，data.secret 为明文密钥 }
  */
-router.get('/integration-keys', integrationKeyAdmin, SystemController.listIntegrationKeys);
+router.get('/integration-keys', integrationKeyReadAdmin, SystemController.listIntegrationKeys);
 router.post(
   '/integration-keys',
   integrationKeyAdmin,
@@ -332,7 +334,7 @@ router.post(
  *     responses:
  *       200: { description: 删除成功 }
  */
-router.get('/integration-keys/:id', integrationKeyAdmin, SystemController.getIntegrationKey);
+router.get('/integration-keys/:id', integrationKeyReadAdmin, SystemController.getIntegrationKey);
 router.put(
   '/integration-keys/:id',
   integrationKeyAdmin,

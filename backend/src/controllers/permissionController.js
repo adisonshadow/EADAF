@@ -352,10 +352,9 @@ class PermissionController {
 
       // 创建权限
       const { normalizeDuty } = require('../services/system/threeMemberRules');
-      const { assertCallerRole, isThreeMemberEnabled } = require('../services/system/threeMember');
+      const { isThreeMemberEnabled } = require('../services/system/threeMember');
       let duty = 'business';
       if (three_member_duty !== undefined && (resource_type === 'MENU' || resource_type === 'BUTTON') && await isThreeMemberEnabled()) {
-        await assertCallerRole(ctx.state.user.user_id, 'security_admin');
         duty = normalizeDuty(three_member_duty);
       }
       const permission = await Permission.create({
@@ -512,9 +511,8 @@ class PermissionController {
       };
       if (three_member_duty !== undefined && (permission.resource_type === 'MENU' || permission.resource_type === 'BUTTON')) {
         const { normalizeDuty } = require('../services/system/threeMemberRules');
-        const { assertCallerRole, isThreeMemberEnabled } = require('../services/system/threeMember');
+        const { isThreeMemberEnabled } = require('../services/system/threeMember');
         if (await isThreeMemberEnabled()) {
-          await assertCallerRole(ctx.state.user.user_id, 'security_admin');
           updateData.three_member_duty = normalizeDuty(three_member_duty);
         }
       }
@@ -682,4 +680,4 @@ class PermissionController {
   }
 }
 
-module.exports = PermissionController; 
+module.exports = PermissionController;

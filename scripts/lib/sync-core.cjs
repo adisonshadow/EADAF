@@ -307,6 +307,9 @@ function defaultAppMounts(appName) {
       container: `${appName}-web`,
       localRel: 'frontend/dist',
       remotePath: '/usr/share/nginx/html',
+      // web 容器的 entrypoint 会在启动时重写 runtime-config.js，
+      // 挂 ro 会让 nginx 容器直接退出（can't create ... Read-only file system）
+      readOnly: false,
     },
   ];
 }
@@ -360,7 +363,8 @@ function appOverrideYaml({ appName, mounts, appDirRel = null }) {
     const hostPath = appDirRel
       ? `./${appDirRel}/${mountDirName(mount.localRel)}`
       : `./apps/${appName}/sync/${mountDirName(mount.localRel)}`;
-    byContainer.get(mount.container).push(`      - ${hostPath}:${mount.remotePath}:ro`);
+    const mode = mount.readOnly === false ? 'rw' : 'ro';
+    byContainer.get(mount.container).push(`      - ${hostPath}:${mount.remotePath}:${mode}`);
   }
   for (const [container, volumes] of byContainer) {
     lines.push(`  ${container}:`);

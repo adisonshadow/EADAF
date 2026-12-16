@@ -22,6 +22,7 @@ import { TableActionButton, TableActions, TABLE_ACTION_COLUMN_BASE } from '@/com
 import { augmentColumnsWithChatReference } from '@/utils/augmentColumnsWithChatReference';
 import { buildUserReference } from '@/ai/chatReferenceBuilders';
 import { useRoleOptions } from '@/hooks/useRoleOptions';
+import { useSecurityAdminReadOnly } from '@/hooks/useSecurityAdminReadOnly';
 
 const PAGE_SIZE = 30;
 
@@ -49,6 +50,7 @@ const Page: React.FC = () => {
   const chatPrompts = useMemo(() => buildMemberPrompts(references), [references]);
   useAIChatPrompts(chatPrompts);
   const search = useProTableSearchCollapse('member-org.member', { defaultCollapsed: false });
+  const readOnly = useSecurityAdminReadOnly();
 
   const [state] = useSetState({
     tableColumns: augmentColumnsWithChatReference<UserRecord>(
@@ -103,8 +105,15 @@ const Page: React.FC = () => {
 
   const { tableColumns: baseColumns } = state;
 
+  const visibleColumns = useMemo(
+    () => (readOnly
+      ? baseColumns.filter((column) => column.dataIndex !== 'option')
+      : baseColumns),
+    [baseColumns, readOnly],
+  );
+
   const proTableColumns = useMemo(() => {
-    return baseColumns.map((column: ProColumns<UserRecord>) => {
+    return visibleColumns.map((column: ProColumns<UserRecord>) => {
       if (column.dataIndex === 'department_id') {
         return {
           ...column,
@@ -125,7 +134,7 @@ const Page: React.FC = () => {
       }
       return column;
     });
-  }, [baseColumns, departmentOptions, roleOptions]);
+  }, [visibleColumns, departmentOptions, roleOptions]);
 
   const loadMembers = useCallback(async (params: Record<string, unknown>) => {
     try {
@@ -174,16 +183,18 @@ const Page: React.FC = () => {
           rowKey="user_id"
           scroll={{ x: 'max-content' }}
           search={search}
-          toolBarRender={() => [
-            <Button
-              type="primary" className="btn-gradient-primary"
-              key="create"
-              icon={<PlusOutlined />}
-              onClick={() => navigate('/member_org/member/create')}
-            >
-              新建
-            </Button>,
-          ]}
+          toolBarRender={() => (readOnly
+            ? []
+            : [
+              <Button
+                type="primary" className="btn-gradient-primary"
+                key="create"
+                icon={<PlusOutlined />}
+                onClick={() => navigate('/member_org/member/create')}
+              >
+                新建
+              </Button>,
+            ])}
           request={loadMembers}
           columns={proTableColumns}
           pagination={{ showQuickJumper: false, showSizeChanger: false }}

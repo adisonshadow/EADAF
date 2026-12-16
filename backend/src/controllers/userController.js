@@ -180,9 +180,8 @@ class UserController {
         };
         if (ctx.request.body.three_member_role !== undefined) {
           const { normalizeRole } = require('../services/system/threeMemberRules');
-          const { assertCallerRole, isThreeMemberEnabled } = require('../services/system/threeMember');
+          const { isThreeMemberEnabled } = require('../services/system/threeMember');
           if (await isThreeMemberEnabled()) {
-            await assertCallerRole(ctx.state.user.user_id, 'security_admin');
             createPayload.three_member_role = normalizeRole(ctx.request.body.three_member_role);
           }
         }
@@ -312,11 +311,10 @@ class UserController {
 
       if (Object.prototype.hasOwnProperty.call(updateData, 'three_member_role')) {
         const { normalizeRole } = require('../services/system/threeMemberRules');
-        const { assertCallerRole, isThreeMemberEnabled } = require('../services/system/threeMember');
+        const { isThreeMemberEnabled } = require('../services/system/threeMember');
         if (!(await isThreeMemberEnabled())) {
           delete updateData.three_member_role;
         } else {
-          await assertCallerRole(ctx.state.user.user_id, 'security_admin');
           updateData.three_member_role = normalizeRole(updateData.three_member_role);
         }
       }
@@ -1238,8 +1236,6 @@ class UserController {
     }
 
     try {
-      const { assertCallerRole } = require('../services/system/threeMember');
-      await assertCallerRole(ctx.state.user.user_id, 'security_admin');
       const user = await User.findByPk(user_id);
       if (!user) {
         ctx.status = 404;
@@ -1252,6 +1248,7 @@ class UserController {
       }
 
       const roles = await _sequelize.transaction((t) => assignRolesToEntity(user, role_ids, { transaction: t }));
+      invalidateUserSecurityCache(user_id);
 
       ctx.state.auditContext = {
         resource_id: user_id,

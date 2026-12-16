@@ -30,6 +30,7 @@ import { TableActionButton, TableActions, TABLE_ACTION_COLUMN_BASE } from '@/com
 import { Form } from 'antd';
 import { augmentColumnsWithChatReference, wrapWithChatReference } from '@/utils/augmentColumnsWithChatReference';
 import { buildRoleReference } from '@/ai/chatReferenceBuilders';
+import { useSecurityAdminReadOnly } from '@/hooks/useSecurityAdminReadOnly';
 
 type PermissionOption = { label: string; value: string; code?: string };
 
@@ -55,6 +56,7 @@ const Page: React.FC = () => {
   const { references } = useChatReference();
   const chatPrompts = useMemo(() => buildRolePrompts(references), [references]);
   useAIChatPrompts(chatPrompts);
+  const readOnly = useSecurityAdminReadOnly();
 
   // 递归获取所有角色的 ID
   const getAllRoleIds = (roles: Role[]): string[] => {
@@ -145,6 +147,10 @@ const Page: React.FC = () => {
 
   // 处理保存详情
   const handleSaveDetails = async (values: any) => {
+    if (readOnly) {
+      message.warning('安全保密管理员在「身份与权限」中只读');
+      return;
+    }
     try {
       setLoading(true);
       setSaving(true);
@@ -340,40 +346,42 @@ const Page: React.FC = () => {
               }
             }}
             />
-            <TableActionButton
-              title="删除"
-              key="delete"
-              danger
-              icon={<DeleteOutlined />}
-              loading={deleteLoading}
-              onClick={() => {
-              modal.confirm({
-                title: '确认删除',
-                content: '确定要删除该角色吗？',
-                onOk: async () => {
-                  try {
-                    setDeleteLoading(true);
-                    const response = await deleteRolesRoleId({
-                      role_id: record.role_id,
-                    });
-                    if (response.code && response.code >= 200 && response.code < 300) {
-                      message.success('删除角色成功');
-                      if (actionRef.current) {
-                        actionRef.current.reload();
+            {!readOnly ? (
+              <TableActionButton
+                title="删除"
+                key="delete"
+                danger
+                icon={<DeleteOutlined />}
+                loading={deleteLoading}
+                onClick={() => {
+                modal.confirm({
+                  title: '确认删除',
+                  content: '确定要删除该角色吗？',
+                  onOk: async () => {
+                    try {
+                      setDeleteLoading(true);
+                      const response = await deleteRolesRoleId({
+                        role_id: record.role_id,
+                      });
+                      if (response.code && response.code >= 200 && response.code < 300) {
+                        message.success('删除角色成功');
+                        if (actionRef.current) {
+                          actionRef.current.reload();
+                        }
+                      } else {
+                        message.error(response.message || '删除失败');
                       }
-                    } else {
-                      message.error(response.message || '删除失败');
+                    } catch (error: any) {
+                      const errMsg = error?.response?.data?.message || '删除失败';
+                      message.error(errMsg);
+                    } finally {
+                      setDeleteLoading(false);
                     }
-                  } catch (error: any) {
-                    const errMsg = error?.response?.data?.message || '删除失败';
-                    message.error(errMsg);
-                  } finally {
-                    setDeleteLoading(false);
-                  }
-                },
-              });
-            }}
-            />
+                  },
+                });
+              }}
+              />
+            ) : null}
           </TableActions>
         );
       },
@@ -409,24 +417,26 @@ const Page: React.FC = () => {
             defaultCollapsed: false,
           }}
           headerTitle="角色管理"
-          toolBarRender={() => [
-            <Button
-              type="primary" className="btn-gradient-primary"
-              key="create"
-              icon={<PlusOutlined />}
-              loading={createLoading}
-              onClick={() => {
-                setState({
-                  isCreateModalOpen: true,
-                  createValue: {
-                    status: 'ACTIVE',
-                  },
-                });
-              }}
-            >
-              新建
-            </Button>
-          ]}
+          toolBarRender={() => (readOnly
+            ? []
+            : [
+              <Button
+                type="primary" className="btn-gradient-primary"
+                key="create"
+                icon={<PlusOutlined />}
+                loading={createLoading}
+                onClick={() => {
+                  setState({
+                    isCreateModalOpen: true,
+                    createValue: {
+                      status: 'ACTIVE',
+                    },
+                  });
+                }}
+              >
+                新建
+              </Button>,
+            ])}
           request={async (params) => {
             try {
               setLoading(true);
@@ -505,7 +515,7 @@ const Page: React.FC = () => {
               });
             }}
             title={"角色详情 " + (detailsValue?.role_name || '')}
-            extra={
+            extra={readOnly ? null : (
               <Space>
                 {isDetailsEditable ? (
                   <>
@@ -582,14 +592,14 @@ const Page: React.FC = () => {
                   </>
                 )}
               </Space>
-            }
+            )}
           >
             <Spin spinning={loading}>
               <BetaSchemaForm
                 key={`form-${detailsValue.role_id}`}
                 layoutType="Form"
                 columns={isDetailsEditable ? detailColumns.edit : detailColumns.detail}
-                readonly={!isDetailsEditable}
+                readonly={readOnly || !isDetailsEditable}
                 title={detailsValue.role_name}
                 initialValues={{
                   ...detailsValue,
@@ -700,4 +710,4 @@ const Page: React.FC = () => {
   );
 };
 
-export default Page; 
+export default Page;

@@ -26,7 +26,9 @@ function formatRow(row) {
     reviewerId: data.reviewer_id,
     reviewerName: data.reviewer_name,
     reviewedAt: data.reviewed_at,
-    createdAt: data.created_at,
+    // findAll 不带 attributes 时 Sequelize 的 toJSON 会输出 camelCase 的 createdAt；
+    // 显式选 created_at 时才是 snake_case。两种都兼容，避免审批列表时间显示成「—」。
+    createdAt: data.createdAt || data.created_at,
   };
 }
 
@@ -37,7 +39,7 @@ function formatPendingThreeMemberDisable(row) {
     actionType: data.action_type,
     summary: data.summary,
     requesterName: data.requester_name || '',
-    createdAt: data.created_at,
+    createdAt: data.createdAt || data.created_at,
   };
 }
 

@@ -60,7 +60,12 @@ class AuthController {
    * 用户登录 
    */
   static async login(ctx) {
-    const { username, password, captcha_data, application_id, login_app_id, dev } = ctx.request.body;
+    const { username: rawUsername, password: rawPassword, captcha_data, application_id, login_app_id, dev } = ctx.request.body;
+    // 粘贴账密时首尾多半带着空白（从聊天 / Excel / 网页复制最常见），先裁再判空和查库。
+    // 前端登录页也裁（frontend utils/loginCredentials.ts），这里兜住直接调 API 的客户端；
+    // 只动首尾，用户名 / 密码中间的空格照旧，非字符串保持原样交给下面的判空。
+    const username = typeof rawUsername === 'string' ? rawUsername.trim() : rawUsername;
+    const password = typeof rawPassword === 'string' ? rawPassword.trim() : rawPassword;
     const captcha_id = captcha_data?.captcha_id;
 
     try {
@@ -1065,7 +1070,7 @@ class AuthController {
         ctx.status = 403;
         ctx.body = {
           code: 403,
-          message: '请先在 EADAF 首登改密页修改初始密码，再进入业务应用',
+          message: '请先在 EADAF 个人中心修改初始密码，再进入业务应用',
           error_code: 'PASSWORD_CHANGE_REQUIRED',
           data: null,
         };

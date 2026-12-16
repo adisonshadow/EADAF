@@ -28,6 +28,7 @@ import {
   useProTableDensity,
   type ProTableDensity,
 } from '@/theme/proTableDensity';
+import { useSecurityAdminReadOnly } from '@/hooks/useSecurityAdminReadOnly';
 
 function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
@@ -157,10 +158,11 @@ export const GeneralSettingsTab: React.FC = () => {
     auditor: '',
   });
   const memberRole = initialState?.currentUser?.three_member_role || null;
+  const readOnly = useSecurityAdminReadOnly();
   // 三员开启时只有系统管理员能发起关闭（提交后进入审批）；
   // 安全保密管理员只在「三员 → 审批」里批准或驳回，避免自己审自己。
-  const canGovern = !threeMemberEnabled || memberRole === 'system_admin';
-  const canMaintain = !threeMemberEnabled || memberRole === 'system_admin';
+  const canGovern = !readOnly && (!threeMemberEnabled || memberRole === 'system_admin');
+  const canMaintain = !readOnly && (!threeMemberEnabled || memberRole === 'system_admin');
 
   const applyLogFields = (data?: API.SystemFeatures) => {
     const size = splitLogSize(data?.logMaxSize);
@@ -515,6 +517,7 @@ export const GeneralSettingsTab: React.FC = () => {
           <Switch
             checked={metadataEnabled}
             loading={saving || loading}
+            disabled={!canMaintain}
             onChange={(checked) => void handleMetadataChange(checked)}
           />
         </div>
@@ -699,6 +702,7 @@ export const GeneralSettingsTab: React.FC = () => {
               max={fileStorageHardMaxMb}
               addonAfter="MB"
               value={fileStorageImageMaxMb}
+              disabled={!canMaintain}
               onChange={(value) => setFileStorageImageMaxMb(typeof value === 'number' ? value : 1)}
             />
           </div>
@@ -714,6 +718,7 @@ export const GeneralSettingsTab: React.FC = () => {
               max={fileStorageHardMaxMb}
               addonAfter="MB"
               value={fileStorageDocumentMaxMb}
+              disabled={!canMaintain}
               onChange={(value) => setFileStorageDocumentMaxMb(typeof value === 'number' ? value : 1)}
             />
           </div>
@@ -729,6 +734,7 @@ export const GeneralSettingsTab: React.FC = () => {
               max={fileStorageHardMaxMb}
               addonAfter="MB"
               value={fileStorageVideoMaxMb}
+              disabled={!canMaintain}
               onChange={(value) => setFileStorageVideoMaxMb(typeof value === 'number' ? value : 1)}
             />
           </div>
@@ -742,6 +748,7 @@ export const GeneralSettingsTab: React.FC = () => {
             <Select
               mode="tags"
               allowClear
+              disabled={!canMaintain}
               tokenSeparators={[',', '，', ' ']}
               style={{ minWidth: 280 }}
               options={IMAGE_FORMAT_OPTIONS}
@@ -765,7 +772,11 @@ export const GeneralSettingsTab: React.FC = () => {
                 开启后 JPEG/PNG 落库前压成 WebP（质量 80），体积更小；GIF 保留动画、SVG 保留矢量，均不转换
               </div>
             </div>
-            <Switch checked={fileStorageImageCompress} onChange={setFileStorageImageCompress} />
+            <Switch
+              checked={fileStorageImageCompress}
+              disabled={!canMaintain}
+              onChange={setFileStorageImageCompress}
+            />
           </div>
           <div
             style={{
@@ -827,11 +838,13 @@ export const GeneralSettingsTab: React.FC = () => {
                 min={1}
                 max={1024}
                 value={logAmount}
+                disabled={!canMaintain}
                 onChange={(value) => setLogAmount(typeof value === 'number' ? value : 1)}
               />
               <Select
                 value={logUnit}
                 options={LOG_SIZE_UNITS}
+                disabled={!canMaintain}
                 onChange={(value) => setLogUnit(value)}
                 style={{ width: 72 }}
               />
@@ -849,6 +862,7 @@ export const GeneralSettingsTab: React.FC = () => {
               max={3650}
               addonAfter="天"
               value={logRetentionDays}
+              disabled={!canMaintain}
               onChange={(value) => setLogRetentionDays(typeof value === 'number' ? value : 1)}
             />
           </div>
@@ -864,6 +878,7 @@ export const GeneralSettingsTab: React.FC = () => {
               max={3650}
               addonAfter="天"
               value={logErrorRetentionDays}
+              disabled={!canMaintain}
               onChange={(value) => setLogErrorRetentionDays(typeof value === 'number' ? value : 1)}
             />
           </div>
@@ -874,7 +889,11 @@ export const GeneralSettingsTab: React.FC = () => {
                 滚动后的旧文件打成 gzip
               </div>
             </div>
-            <Switch checked={logZippedArchive} onChange={setLogZippedArchive} />
+            <Switch
+              checked={logZippedArchive}
+              disabled={!canMaintain}
+              onChange={setLogZippedArchive}
+            />
           </div>
           <Space>
             <Button
@@ -1271,6 +1290,7 @@ export const BackupSettingsTab: React.FC = () => {
 };
 
 export const ApiServiceSettingsTab: React.FC = () => {
+  const readOnly = useSecurityAdminReadOnly();
   const [loading, setLoading] = useState(false);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [allowWriteOperations, setAllowWriteOperations] = useState(false);
@@ -1348,6 +1368,7 @@ export const ApiServiceSettingsTab: React.FC = () => {
           </div>
           <Switch
             checked={allowWriteOperations}
+            disabled={readOnly}
             loading={savingKey === 'apiServiceAllowWriteOperations'}
             onChange={(checked) => void handleSave('apiServiceAllowWriteOperations', checked)}
           />
@@ -1365,7 +1386,7 @@ export const ApiServiceSettingsTab: React.FC = () => {
           </div>
           <Switch
             checked={testAutoRollback}
-            disabled={!allowWriteOperations}
+            disabled={readOnly || !allowWriteOperations}
             loading={savingKey === 'apiServiceTestAutoRollback'}
             onChange={(checked) => void handleSave('apiServiceTestAutoRollback', checked)}
           />
@@ -1383,6 +1404,7 @@ export const ApiServiceSettingsTab: React.FC = () => {
           </div>
           <Select
             value={writeValidationMode}
+            disabled={readOnly}
             loading={savingKey === 'writeValidationMode'}
             style={{ width: 160, flex: '0 0 auto' }}
             onChange={(value) => void handleWriteValidationMode(value as 'off' | 'warn' | 'reject')}

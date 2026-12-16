@@ -14,12 +14,21 @@ module.exports = async (ctx, next) => {
       return;
     }
 
-    const { isDeveloperSecretAdmin } = require('../services/system/developerSecretService');
-    if (!(await isDeveloperSecretAdmin(ctx))) {
+    const {
+      isDeveloperSecretAdmin,
+      isDeveloperSecretViewer,
+    } = require('../services/system/developerSecretService');
+    const isRead = ctx.method === 'GET' || ctx.method === 'HEAD';
+    const allowed = isRead
+      ? await isDeveloperSecretViewer(ctx)
+      : await isDeveloperSecretAdmin(ctx);
+    if (!allowed) {
       ctx.status = 403;
       ctx.body = {
         code: 403,
-        message: '只有超级管理员（或三员中的系统管理员）可以管理开发者密钥',
+        message: isRead
+          ? '只有超级管理员或三员管理员可以查看开发者密钥'
+          : '只有超级管理员（或三员中的系统管理员）可以管理开发者密钥',
         data: null,
       };
       return;

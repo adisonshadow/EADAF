@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PageContainer, type ProColumns, type ActionType as ProActionType } from '@ant-design/pro-components';
-import { Button, Drawer, Form, Radio, Space, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Button, Drawer, Form, Radio, Space, Tag, Tooltip, Typography } from 'antd';
 import { message } from '@/utils/antdAppApis';
 import { ControlOutlined, ThunderboltOutlined, BlockOutlined } from '@ant-design/icons';
 import {
@@ -18,6 +18,7 @@ import { DEFAULT_PRO_TABLE_OPTIONS } from '@/constants/proTable';
 import { TableActionButton, TableActions, TABLE_ACTION_COLUMN_BASE } from '@/components/TableActions';
 import { UnifiedProTable } from '@/components/UnifiedProTable';
 import { ProFormSelect } from '@ant-design/pro-components';
+import { useSecurityAdminReadOnly } from '@/hooks/useSecurityAdminReadOnly';
 
 /** 超级管理员角色 code —— 默认拥有全部权限，配置限制时从角色列表中排除 */
 const SUPER_ADMIN_ROLE_CODE = 'SUPER_ADMIN';
@@ -132,6 +133,7 @@ const BuiltinApiPage: React.FC = () => {
   const mode = Form.useWatch('mode', form);
   const [roleOptions, setRoleOptions] = useState<{ label: string; value: string }[]>([]);
   const [roleOptionsLoading, setRoleOptionsLoading] = useState(false);
+  const readOnly = useSecurityAdminReadOnly();
 
   const treeRows = useMemo(() => buildTreeRows(rows), [rows]);
 
@@ -253,6 +255,36 @@ const BuiltinApiPage: React.FC = () => {
     }
   };
 
+  const actionColumn: ProColumns<BuiltinApiTreeRow> = {
+    ...TABLE_ACTION_COLUMN_BASE,
+    dataIndex: 'option',
+    width: 60,
+    render: (_, record) => {
+      if (!record.routePath) {
+        return (
+          <TableActions>
+            <TableActionButton
+              title="批量配置"
+              key="batch-config"
+              icon={<BlockOutlined />}
+              onClick={() => openBatchConfig(record.code, record.label)}
+            />
+          </TableActions>
+        );
+      }
+      return (
+        <TableActions>
+          <TableActionButton
+            title="配置限制"
+            key="config"
+            icon={<ControlOutlined />}
+            onClick={() => openConfig(record)}
+          />
+        </TableActions>
+      );
+    },
+  };
+
   const columns: ProColumns<BuiltinApiTreeRow>[] = [
     {
       title: '内置 API',
@@ -308,39 +340,19 @@ const BuiltinApiPage: React.FC = () => {
         return renderRestriction(record);
       },
     },
-    {
-      ...TABLE_ACTION_COLUMN_BASE,
-      dataIndex: 'option',
-      width: 60,
-      render: (_, record) => {
-        if (!record.routePath) {
-          return (
-            <TableActions>
-              <TableActionButton
-                title="批量配置"
-                key="batch-config"
-                icon={<BlockOutlined />}
-                onClick={() => openBatchConfig(record.code, record.label)}
-              />
-            </TableActions>
-          );
-        }
-        return (
-          <TableActions>
-            <TableActionButton
-              title="配置限制"
-              key="config"
-              icon={<ControlOutlined />}
-              onClick={() => openConfig(record)}
-            />
-          </TableActions>
-        );
-      },
-    },
+    ...(!readOnly ? [actionColumn] : []),
   ];
 
   return (
     <PageContainer pageHeaderRender={() => <></>}>
+      {readOnly ? (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="安全保密管理员只读，不能修改平台接口访问限制"
+        />
+      ) : null}
       <UnifiedProTable<BuiltinApiTreeRow>
         headerTitle="平台接口权限"
         actionRef={actionRef}

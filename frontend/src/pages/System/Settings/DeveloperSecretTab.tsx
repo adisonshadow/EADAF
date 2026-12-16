@@ -28,6 +28,7 @@ import { isSuperAdmin } from '@/utils/auth';
 import { useInitialState } from '@/providers/InitialStateProvider';
 import { AppIcon } from '@/components/AppIcon';
 import { TableActionButton } from '@/components/TableActions';
+import { useSecurityAdminReadOnly } from '@/hooks/useSecurityAdminReadOnly';
 
 /** 密钥前缀展示：`eadaf_dev_xxxxxxxxxxxx_` 后省略 */
 function formatPrefix(prefix?: string) {
@@ -49,8 +50,13 @@ export const DeveloperSecretTab: React.FC = () => {
   const { initialState, setInitialState } = useInitialState();
   const currentUser = initialState?.currentUser;
   const threeMemberEnabled = Boolean(initialState?.systemFeatures?.threeMemberEnabled);
-  const canManage = isSuperAdmin(currentUser)
-    || (threeMemberEnabled && currentUser?.three_member_role === 'system_admin');
+  const threeMemberRole = currentUser?.three_member_role;
+  const readOnly = useSecurityAdminReadOnly();
+  const canView = isSuperAdmin(currentUser)
+    || (threeMemberEnabled && (threeMemberRole === 'system_admin' || threeMemberRole === 'security_admin'));
+  const canManage = !readOnly
+    && (isSuperAdmin(currentUser)
+      || (threeMemberEnabled && threeMemberRole === 'system_admin'));
 
   const [loading, setLoading] = useState(false);
   const [enabled, setEnabled] = useState(false);
@@ -64,7 +70,7 @@ export const DeveloperSecretTab: React.FC = () => {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    if (!canManage) return;
+    if (!canView) return;
     setLoading(true);
     try {
       const res = await getDeveloperSecrets();
@@ -76,7 +82,7 @@ export const DeveloperSecretTab: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [canManage]);
+  }, [canView]);
 
   useEffect(() => {
     void load();
@@ -111,6 +117,7 @@ export const DeveloperSecretTab: React.FC = () => {
   };
 
   const handleToggle = (checked: boolean) => {
+    if (!canManage) return;
     if (!checked) {
       void saveEnabled(false);
       return;
@@ -128,6 +135,7 @@ export const DeveloperSecretTab: React.FC = () => {
   };
 
   const openCreate = () => {
+    if (!canManage) return;
     setCreateName('');
     setCreateOpen(true);
   };
@@ -157,6 +165,7 @@ export const DeveloperSecretTab: React.FC = () => {
   };
 
   const handleStatus = async (record: API.DeveloperSecretItem) => {
+    if (!canManage) return;
     if (!record.id) return;
     const next: API.DeveloperSecretStatus = record.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE';
     setBusyId(record.id);
@@ -174,6 +183,7 @@ export const DeveloperSecretTab: React.FC = () => {
   };
 
   const handleDelete = async (record: API.DeveloperSecretItem) => {
+    if (!canManage) return;
     if (!record.id) return;
     setBusyId(record.id);
     try {
@@ -201,6 +211,47 @@ export const DeveloperSecretTab: React.FC = () => {
   const closeCreatedModal = () => {
     setCreatedSecret('');
     setCreatedName('');
+  };
+
+  const actionColumn: ColumnsType<API.DeveloperSecretItem>[number] = {
+    title: '操作',
+    key: 'actions',
+    width: 90,
+    fixed: 'right',
+    align: 'center',
+    render: (_, record) => (
+      <Space size={0}>
+        <TableActionButton
+          title={record.status === 'ACTIVE' ? '禁用' : '启用'}
+          icon={
+            <AppIcon
+              icon={
+                record.status === 'ACTIVE'
+                  ? 'ant-design:lock-outlined'
+                  : 'ant-design:unlock-outlined'
+              }
+            />
+          }
+          loading={busyId === record.id}
+          onClick={() => void handleStatus(record)}
+        />
+        <Popconfirm
+          title="删除后立即失效，确定删除？"
+          okText="删除"
+          okButtonProps={{ danger: true }}
+          cancelText="取消"
+          onConfirm={() => void handleDelete(record)}
+        >
+          <Button
+            type="link"
+            size="small"
+            danger
+            disabled={busyId === record.id}
+            icon={<AppIcon icon="ant-design:delete-outlined" />}
+          />
+        </Popconfirm>
+      </Space>
+    ),
   };
 
   const columns: ColumnsType<API.DeveloperSecretItem> = [
@@ -245,55 +296,16 @@ export const DeveloperSecretTab: React.FC = () => {
       render: (value?: string | null) => formatTime(value),
     },
     // 操作按钮：图标 + Tooltip，与其他列表页保持一致
-    {
-      title: '操作',
-      key: 'actions',
-      width: 90,
-      fixed: 'right',
-      align: 'center',
-      render: (_, record) => (
-        <Space size={0}>
-          <TableActionButton
-            title={record.status === 'ACTIVE' ? '禁用' : '启用'}
-            icon={
-              <AppIcon
-                icon={
-                  record.status === 'ACTIVE'
-                    ? 'ant-design:lock-outlined'
-                    : 'ant-design:unlock-outlined'
-                }
-              />
-            }
-            loading={busyId === record.id}
-            onClick={() => void handleStatus(record)}
-          />
-          <Popconfirm
-            title="删除后立即失效，确定删除？"
-            okText="删除"
-            okButtonProps={{ danger: true }}
-            cancelText="取消"
-            onConfirm={() => void handleDelete(record)}
-          >
-            <Button
-              type="link"
-              size="small"
-              danger
-              disabled={busyId === record.id}
-              icon={<AppIcon icon="ant-design:delete-outlined" />}
-            />
-          </Popconfirm>
-        </Space>
-      ),
-    },
+    ...(canManage ? [actionColumn] : []),
   ];
 
-  if (!canManage) {
+  if (!canView) {
     return (
       <Alert
         type="error"
         showIcon
-        message="无权管理开发者密钥"
-        description="只有超级管理员，或启用三员后的系统管理员，可以开启开发者密钥并创建 / 禁用密钥。"
+        message="无权查看开发者密钥"
+        description="只有超级管理员，或启用三员后的系统管理员 / 安全保密管理员，可以查看开发者密钥。"
       />
     );
   }
@@ -306,6 +318,14 @@ export const DeveloperSecretTab: React.FC = () => {
         message="仅建议在开发 / 测试服务器开启"
         description="开发者密钥拥有 EADAF 全部内置 API 权限，等同于超级管理员。请勿写入前端、Git、日志或公开聊天记录；生产系统建议保持关闭，开发完成后及时禁用或删除密钥。"
       />
+      {!canManage ? (
+        <Alert
+          type="info"
+          showIcon
+          message="安全保密管理员只读"
+          description="可以查看开发者密钥列表，但不能开关功能、创建、禁用或删除密钥。"
+        />
+      ) : null}
 
       <Card
         title="开发者密钥功能"
@@ -313,6 +333,7 @@ export const DeveloperSecretTab: React.FC = () => {
         extra={(
           <Switch
             checked={enabled}
+            disabled={!canManage}
             loading={toggling}
             checkedChildren="已开启"
             unCheckedChildren="已关闭"
@@ -333,14 +354,16 @@ export const DeveloperSecretTab: React.FC = () => {
       <Card
         title="已创建的密钥"
         extra={(
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            disabled={!enabled}
-            onClick={openCreate}
-          >
-            新建密钥
-          </Button>
+          canManage ? (
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              disabled={!enabled}
+              onClick={openCreate}
+            >
+              新建密钥
+            </Button>
+          ) : null
         )}
       >
         {!enabled && (

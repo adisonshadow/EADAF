@@ -5,6 +5,7 @@ const Application = require('../models/application');
 const User = require('../models/user');
 const ssoSession = require('../utils/ssoSession');
 const { getPublicKey } = require('../utils/ssoKeys');
+const { isSecurityAdminReadOnlyViolation } = require('../services/system/securityAdminReadOnly');
 
 /**
  * 查一个 `?app=` 显式声明的 SSO 应用。
@@ -93,10 +94,14 @@ async function loadUserSecurityState(userId) {
   const now = Date.now();
   if (cached && now - cached.at < USER_SECURITY_TTL_MS) return cached.state;
   const user = await User.findByPk(userId, {
-    attributes: ['user_id', 'status', 'must_change_password'],
+    attributes: ['user_id', 'status', 'must_change_password', 'three_member_role'],
   });
   const state = user
-    ? { status: user.status, mustChangePassword: Boolean(user.must_change_password) }
+    ? {
+        status: user.status,
+        mustChangePassword: Boolean(user.must_change_password),
+        threeMemberRole: user.three_member_role || null,
+      }
     : null;
   userSecurityCache.set(key, { state, at: now });
   return state;
@@ -443,6 +448,31 @@ module.exports = async (ctx, next) => {
         data: null,
       };
       return;
+    }
+
+    // 三员开启时，安全保密管理员在「身份与权限」「系统运维」只读。
+    // 未登录/应用令牌/开发者密钥/集成密钥不走这里；三员关闭时角色不生效。
+    if (!ctx.state.developerSecret && securityState.threeMemberRole === 'security_admin') {
+      // 先做纯路径判断，只有确实命中受保护写接口时才查三员开关
+      const wouldBlock = isSecurityAdminReadOnlyViolation({
+        method: ctx.method,
+        path: ctx.path,
+        userId: payload.user_id,
+        threeMemberEnabled: true,
+        threeMemberRole: securityState.threeMemberRole,
+      });
+      if (wouldBlock) {
+        const { isThreeMemberEnabled } = require('../services/system/threeMember');
+        if (await isThreeMemberEnabled()) {
+          ctx.status = 403;
+          ctx.body = {
+            code: 403,
+            message: '安全保密管理员在「身份与权限」「系统运维」中只读，不能执行写操作',
+            data: null,
+          };
+          return;
+        }
+      }
     }
     
     logger.debug('认证成功', {
