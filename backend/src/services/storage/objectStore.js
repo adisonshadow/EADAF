@@ -135,6 +135,26 @@ async function getStream(key) {
   return null;
 }
 
+/**
+ * 按字节范围读取对象流：offset 从 0 开始，length 为要读取的字节数。
+ * MinIO SDK 会以 HTTP Range 请求底层对象，只拉取这一段。
+ */
+async function getPartialStream(key, { offset, length } = {}) {
+  const objectKey = assertObjectKey(key);
+  await ensureBucket();
+  try {
+    return await getClient().getPartialObject(bucketName(), objectKey, offset, length);
+  } catch (error) {
+    if (isNotFound(error)) {
+      const err = new Error('对象不存在');
+      err.status = 404;
+      throw err;
+    }
+    wrapStoreError(error);
+  }
+  return null;
+}
+
 async function getBuffer(key) {
   const stream = await getStream(key);
   const chunks = [];
@@ -197,6 +217,7 @@ module.exports = {
   putFile,
   putBuffer,
   getStream,
+  getPartialStream,
   getBuffer,
   stat,
   remove,

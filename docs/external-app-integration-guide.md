@@ -480,6 +480,14 @@ GET {base_url}/api/v1/storage/objects/{objectId}/download
 Authorization: Bearer {token}
 ```
 
+大文件支持 HTTP Range 断点续传：
+
+- 先 `HEAD` 同一地址，从 `Content-Length` 取总大小、从 `ETag` 取版本；
+- 续传时带 `Range: bytes=<已写字节数>-`（或 `bytes=start-end`），响应 `206` 并带 `Content-Range`；
+- 建议同时带 `If-Range: <ETag>`：文件变化时服务端返回 `200` 全量，客户端应从头重下；
+- 范围越界返回 `416`；多段或非法 `Range` 会被忽略并返回 `200` 全量；
+- 每次请求都需要重新带 `Authorization`，`/preview` 同样支持 Range。
+
 ### 预览图片
 
 ```http
