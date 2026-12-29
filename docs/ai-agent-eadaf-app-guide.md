@@ -17,7 +17,7 @@ Agent 不能猜这些。缺一项就先停下来问，不要写死一个看起�
 | --- | --- | --- |
 | EADAF 已经在跑 | 换 Token、建模型、物化、发布 API | 开发后端 `localhost:29526`，开发前端 `localhost:29527`；部署后端 `9526`，部署前端 `9527` |
 | 应用代号 | 公开目录、数据范围、实体前缀 | `NCDP` |
-| 开发者密钥（仅开发/测试） | 应用还没创建时，让 Agent 自己建应用、配授权、建模；拥有全部平台接口权限 | 系统运维 → 开发者密钥 → 开启 → 新建，交付形如 `eadaf_dev_...` 的串；只放 Agent 的服务端环境变量 |
+| 开发者密钥（仅开发/测试） | 应用还没创建时，让 Agent 自己建应用、配授权、建模；根等效凭据，拥有全部平台接口与业务数据 API 访问能力（由直接超管或开发者密钥本身管理） | 系统运维 → 开发者密钥 → 开启 → 新建，交付形如 `eadaf_dev_...` 的串；只放 Agent 的服务端环境变量 |
 | 应用密钥（应用已存在时） | 只放在本应用服务端，用来换应用 Token | 人交给 Agent 写入服务端环境变量，变量名不要带 `VITE_` |
 | 本应用端口 | 浏览器只访问这一处 | 开发和部署都是 `9006` |
 | 公开目录地址 | 用代号解析 `application_id`，不要把 UUID 写死 | `GET /api/v1/applications-public/NCDP/api-catalog`（应用创建并启用 API 后才有内容） |
@@ -47,7 +47,7 @@ Agent 不能猜这些。缺一项就先停下来问，不要写死一个看起�
    ```
    响应 `data.application_id` 就是后面所有接口要用的应用 UUID。`code` 只能由字母、数字、下划线组成，且会用于数据范围 / 实体前缀。
 
-3. **给应用配范围并启用 API。** 先 `GET /api/v1/applications/{application_id}` 读当前值，再合并后 `PUT`，不要只提交要改的字段，否则没传的字段会被写成空：
+3. **给应用配范围、启用 API，并配置应用权限。** 先 `GET /api/v1/applications/{application_id}` 读当前值，再合并后 `PUT`，不要只提交要改的字段，否则没传的字段会被写成空：
    ```http
    PUT {base_url}/api/v1/applications/{application_id}
    Authorization: Bearer {EADAF_DEVELOPER_SECRET}
@@ -61,12 +61,27 @@ Agent 不能猜这些。缺一项就先停下来问，不要写死一个看起�
      "sso_enabled": false,
      "api_enabled": true,
      "api_data_scope": { "domainCodes": ["NCDP"] },
-     "bizdata_scope_codes": ["NCDP"],
-     "builtin_api_scope": { "permissionCodes": ["bizdata:entity:create", "bizdata:entity:save_fields", "bizdata:materialization:execute", "storage:bucket:create"] }
+     "bizdata_scope_codes": ["NCDP"]
    }
    ```
-   - `builtin_api_scope` 的 code 必须来自平台清单：`GET /api/v1/admin/builtin-apis`。
-   - 应用创建后默认没开 API、没配任何范围；不配就会出现公开目录为空、业务数据接口 `403`。
+   - `api_data_scope` 只表示数据范围 / 归属 / 文档数据域，**不再决定应用 Token 能调什么**。
+   - 启用 API 后，用应用权限接口配置 **App Token 可调用的范围**（`PUT` 默认以本次清单替换；`replace: false` 为追加）：
+     ```http
+     GET {base_url}/api/v1/applications/{application_id}/permissions
+     PUT {base_url}/api/v1/applications/{application_id}/permissions
+     Authorization: Bearer {EADAF_DEVELOPER_SECRET}
+     Content-Type: application/json
+
+     {
+       "replace": true,
+       "platformApis": ["bizdata:entity:create", "bizdata:entity:save_fields", "bizdata:materialization:execute", "storage:bucket:create"],
+       "businessApis": [],
+       "outboundWebhooks": []
+     }
+     ```
+   - `platformApis` 的 code 必须来自平台清单：`GET /api/v1/admin/builtin-apis`；`businessApis` 用已发布 API 服务的 code（如 `NCDP:studio:ProjectFind`）；`outboundWebhooks` 用 webhook code。逐条 code，不支持通配。
+   - 应用创建后默认没开 API、没有任何应用权限；不配就会出现公开目录为空、业务数据 / 平台接口 `403`。`builtin_api_scope` 旧字段由后端保存应用权限时同步一个版本，**不要再直接写**。
+   - 应用权限只决定应用 Token；用户 Token 的权限由平台的用户权限决定，不在这里配。
    - 用开发者密钥时，Agent 自己就有全权，但应用本身仍要按最小权限配好，业务运行时只拿应用 Token。
 
 4. **生成应用自己的密钥。**
@@ -83,9 +98,9 @@ Agent 不能猜这些。缺一项就先停下来问，不要写死一个看起�
 
    { "application_id": "{application_id}", "app_secret": "{app_secret}" }
    ```
-   用返回的 `data.token` 调一条已授权的内置 API 或公开目录。应用 Token 只能做 `builtin_api_scope` 里授过的操作；开发者密钥不受这个限制，两者不要混用。
+   用返回的 `data.token` 调一条已授权的平台接口或公开目录。应用 Token 只能做应用权限里授过的操作（业务数据 API / 平台接口）；开发者密钥不受这个限制，两者不要混用。
 
-6. **继续建模 / 物化 / 发布。** 开发者密钥可以直接调用 `bizdata:*`、API 服务、存储等全部内置 API；按下面「Agent 按这个顺序做」继续即可。交付给业务运行时前，确认应用 Token 已能满足需要。
+6. **继续建模 / 物化 / 发布。** 开发者密钥可以直接调用 `bizdata:*`、API 服务、存储等全部平台接口与业务数据 API；按下面「Agent 按这个顺序做」继续即可。交付给业务运行时前，确认应用 Token 已能满足需要。
 
 7. **收尾。** 把开发者密钥禁用或删除（系统运维 → 开发者密钥）。生产系统保持总开关关闭。密钥只保存在 Agent 的运行环境里，任务结束后清掉。
 
@@ -103,12 +118,13 @@ Agent 不能猜这些。缺一项就先停下来问，不要写死一个看起�
 
 ## Agent 按这个顺序做
 
-1. **选凭据。** 如果人给的是开发者密钥（`eadaf_dev_...`），直接 `Authorization: Bearer` 使用，不需要换 Token；如果应用已存在并给了 `application_id` + `app_secret`，则 `POST /api/v1/applications/token` 换应用 Token。`application_id` 也可以从公开目录读。调内置 API 一律用 `Authorization: Bearer`，不要加 `?app=`。
-2. **建应用并写应用范围**（应用不存在时先按上一节建）。没有范围时，公开目录 `apis.json` 是空的，业务数据接口也会 403。
+1. **选凭据。** 如果人给的是开发者密钥（`eadaf_dev_...`），直接 `Authorization: Bearer` 使用，不需要换 Token；如果应用已存在并给了 `application_id` + `app_secret`，则 `POST /api/v1/applications/token` 换应用 Token。`application_id` 也可以从公开目录读。调平台接口一律用 `Authorization: Bearer`，不要加 `?app=`；应用维度只认验签后的令牌声明，`?app=` 不产生应用归属。
+2. **建应用、写应用范围与应用权限**（应用不存在时先按上一节建）。没有范围 / 应用权限时，公开目录 `apis.json` 是空的，业务数据 / 平台接口也会 403。
    - `api_data_scope.domainCodes` 含应用代号，例如 `["NCDP"]`
    - `bizdata_scope_codes` 含同一个代号
-   - `builtin_api_scope.permissionCodes` 至少含这次要用的存储和建模权限
+   - 应用权限（平台接口）至少含这次要用的存储和建模权限；要让应用 Token 调业务数据 API，再在应用权限（业务数据 API）里加已发布的 API code
    - 更新应用用 `PUT /api/v1/applications/{id}` 时要带上原来的名称、状态、SSO 和 API 开关，避免把没传的字段写成空
+   - 应用权限用 `PUT /api/v1/applications/{id}/permissions` 保存（默认完整替换；`replace: false` 追加）；不要再用应用 `PUT` 写 `builtin_api_scope`
    - 应用 Token 如果改不了这些，停下来，把管理台要勾的名字原样告诉人。不要假装已经授权。开发者密钥可以改，但也要按最小权限配好应用本身
 3. **建实体和字段，然后物化。** 先 `materialization/preview` 看连接和 SQL，再 `execute`。没物化成功就不要写业务数据。物化 / 建 API 服务前先让域通过模型 AI 检验（见下节）。
 4. **一个服务只启用一个 operation，然后发布。** `enabledOperations` 只放一项，名字必须来自平台目录（`find`、`findOne`、`findById`、`insertOne`、`updateOne`、`deleteOne`）。编码是 `{实体 code}{后缀}`，例如 `NCDP:studio:ProjectFind`。创建前用 `by-code` 查重。发布后的路径是 `/api/v1/data/{routePath}`。
