@@ -4,13 +4,6 @@ export type ResourceType = 'MENU' | 'BUTTON' | 'API';
 
 export type ActionType = 'read' | 'create' | 'update' | 'delete';
 
-/** 访问限制（菜单/按钮运行时可见性） */
-export interface AccessRestriction {
-  mode: 'none' | 'role' | 'department';
-  roleIds?: string[];
-  departmentIds?: string[];
-}
-
 export interface Permission {
   permission_id: string;
   code: string;
@@ -20,7 +13,6 @@ export interface Permission {
   actions: ActionType[];
   parent_id?: string;
   status?: 'ACTIVE' | 'DISABLED';
-  access_restriction?: AccessRestriction | null;
   three_member_duty?: 'business' | 'system_admin' | 'security_admin' | 'auditor' | null;
   created_at?: string;
   updated_at?: string;
@@ -42,4 +34,4 @@ export interface PermissionFormProps {
   loading?: boolean;
   readonly?: boolean;
   form?: FormInstance;
-} 
+}

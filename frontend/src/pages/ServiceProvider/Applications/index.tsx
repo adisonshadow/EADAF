@@ -2,7 +2,8 @@ import {
   PlusOutlined,
   FileDoneOutlined,
   QuestionCircleOutlined,
-  EyeOutlined,
+  UploadOutlined,
+  DownloadOutlined,
 } from "@ant-design/icons";
 import { AppIcon } from '@/components/AppIcon';
 import {
@@ -19,9 +20,8 @@ import {
 } from '@ant-design/pro-components';
 import { UrlSyncedProTable } from '@/components/UrlSyncedProTable';
 import { useSetState } from "ahooks";
-import { Button, Modal, Space, Form, Typography, Tabs, Checkbox, Col, Collapse, Input, Tooltip } from 'antd';
-import { message, modal } from '@/utils/antdAppApis';
-import { LinkOutlined } from '@ant-design/icons';
+import { Button, Modal, Form, Typography, Checkbox, Col, Collapse, Input, Tooltip } from 'antd';
+import { message } from '@/utils/antdAppApis';
 import React, { useRef, useState, useMemo, useEffect } from "react";
 import { useAIChatPrompts, useChatReference } from '@eadaf/ai-base';
 import { buildApplicationPrompts } from '@/ai/pageChatPrompts';
@@ -30,23 +30,11 @@ import { tableColumns, SYSTEM_APPLICATION_CODE } from "./Schemas";
 import SsoLoginAsideUpload from '@/components/SsoLoginAsideUpload';
 import { BizdataScopePickerModal } from '@/components/BizdataScopePicker';
 import AppSecretUsageModal from './AppSecretUsageModal';
-import {
-  buildApiDataScopePayload,
-  parseApiDataScopeValue,
-  useApiDomainTreeData,
-} from '@/components/ApiDomainTreePicker';
-import SearchableScopeTree, { fromApiDomainTree, fromBuiltinApiTree } from '@/components/SearchableScopeTree';
-import { getBuiltinApis, type BuiltinApiTreeNode } from '@/services/EADAF/api/builtinApis';
-import { getOutboundWebhooks } from '@/services/EADAF/api/outboundWebhooks';
-import {
-  attachApiServicesToDomainTree,
-  buildApiServiceDomainTree,
-  collectDomainCodes,
-  type ApiServiceDomainTreeItem,
-  type ApiServiceListItem,
-} from '@/utils/buildApiServiceDomainTree';
-import { buildApplicationApiDocsUrl } from '@/utils/applicationApiDocsUrl';
 import { getApplications, putApplicationsId, postApplicationsIdGenerateSecret } from '@/services/EADAF/api/applications';
+import ApplicationPermissionsModal from './ApplicationPermissionsModal';
+import OrganizationScopeDrawer from './OrganizationScopeDrawer';
+import BatchPermissionsExportModal from './BatchPermissionsExportModal';
+import PermissionImportModal from './PermissionImportModal';
 import { isApiSuccess, parseApiListResponse, getApiData } from '@/utils/apiResponse';
 import { isMaskedSecret } from '@/utils/secretMask';
 import { DEFAULT_PRO_TABLE_OPTIONS } from '@/constants/proTable';
@@ -67,48 +55,6 @@ interface ApplicationRecord extends API.Application {
   bizdata_scope_codes?: string[];
   /** 后端脱敏后仍告知「是否已生成统一密钥」；已生成的密钥只回显掩码 */
   secret_configured?: boolean;
-}
-
-/** 从 outbound_webhook_scope 解析 Tree 勾选 keys */
-function parseOutboundWebhookScopeValue(scope: unknown): string[] {
-  if (!scope) return [];
-  if (typeof scope !== 'object') return [];
-  const record = scope as Record<string, unknown>;
-  const domainCodes = Array.isArray(record.domainCodes)
-    ? record.domainCodes.map(String).filter(Boolean)
-    : [];
-  const webhookCodes = Array.isArray(record.webhookCodes)
-    ? record.webhookCodes.map(String).filter(Boolean)
-    : [];
-  return [...domainCodes, ...webhookCodes];
-}
-
-/** 将 Tree 勾选 keys 序列化为 outbound_webhook_scope */
-function buildOutboundWebhookScopePayload(
-  checkedKeys: string[],
-  domainCodes: Set<string>,
-): API.OutboundWebhookScope {
-  const payload = buildApiDataScopePayload(checkedKeys, domainCodes);
-  return {
-    domainCodes: payload.domainCodes || [],
-    ...(payload.serviceCodes?.length ? { webhookCodes: payload.serviceCodes } : { webhookCodes: [] }),
-  };
-}
-
-/**
- * 「API 配置」弹窗打开时的初始值快照。
- * 弹窗内的勾选都是本地 state，未点「保存」就不会落到后端；打开 API 文档前要靠它判断是否有未保存修改。
- */
-interface ApiConfigSnapshot {
-  apiEnabled: boolean;
-  apiScope: string[];
-  builtinApiScope: string[];
-  outboundWebhookScope: string[];
-}
-
-/** 作用域勾选值归一化：去重 + 排序，忽略勾选先后顺序带来的差异 */
-function normalizeScopeKeys(keys: readonly string[] | undefined): string {
-  return [...new Set((keys ?? []).map(String))].sort().join('\u0001');
 }
 
 /** 预览「跟随本系统域名/IP」时拼出的完整重定向 URI */
@@ -307,114 +253,21 @@ const SsoAsideAssetField: React.FC = () => {
 const Page: React.FC = () => {
   const actionRef = useRef<ActionType | undefined>(undefined);
   const navigate = useNavigate();
-  const [apiConfigModalVisible, setApiConfigModalVisible] = useState(false);
+  const [permissionModalVisible, setPermissionModalVisible] = useState(false);
+  const [organizationDrawerVisible, setOrganizationDrawerVisible] = useState(false);
+  const [batchExportVisible, setBatchExportVisible] = useState(false);
+  const [batchImportVisible, setBatchImportVisible] = useState(false);
   const [ssoConfigModalVisible, setSsoConfigModalVisible] = useState(false);
   const [keyManagementModalVisible, setKeyManagementModalVisible] = useState(false);
   const [secretUsageModalVisible, setSecretUsageModalVisible] = useState(false);
   const [scopeModalVisible, setScopeModalVisible] = useState(false);
   const [scopeSaving, setScopeSaving] = useState(false);
   const [currentApplication, setCurrentApplication] = useState<ApplicationRecord | null>(null);
-  /** API 配置弹窗的初始值快照，用于判断是否有未保存修改 */
-  const [apiConfigSnapshot, setApiConfigSnapshot] = useState<ApiConfigSnapshot | null>(null);
-  const [apiConfigForm] = Form.useForm();
-  const apiEnabledInConfig = Form.useWatch('api_enabled', apiConfigForm);
   const [ssoConfigForm] = Form.useForm();
-  const [apiScopeSelection, setApiScopeSelection] = useState<string[]>([]);
-  const [builtinApiSelection, setBuiltinApiSelection] = useState<string[]>([]);
-  const [outboundWebhookSelection, setOutboundWebhookSelection] = useState<string[]>([]);
-  const [builtinApiTree, setBuiltinApiTree] = useState<BuiltinApiTreeNode[]>([]);
-  const [builtinApiTreeLoading, setBuiltinApiTreeLoading] = useState(false);
-  const [outboundWebhookItems, setOutboundWebhookItems] = useState<ApiServiceListItem[]>([]);
-  const [outboundWebhookTreeLoading, setOutboundWebhookTreeLoading] = useState(false);
-  const [activeApiTab, setActiveApiTab] = useState<'business' | 'builtin' | 'outbound'>('business');
-  // 业务 API 配置：展示具体 API（叶子），域节点可勾选并级联到子节点
-  const apiDomainTree = useApiDomainTreeData({
-    showApiSelectable: true,
-    enabled: apiConfigModalVisible,
-  });
-
-  // 内置 API 树数据（自行加载，供 SearchableScopeTree 使用）
-  useEffect(() => {
-    if (!apiConfigModalVisible) return;
-    let cancelled = false;
-    const load = async () => {
-      setBuiltinApiTreeLoading(true);
-      try {
-        const res = await getBuiltinApis();
-        if (!cancelled && isApiSuccess(res)) {
-          setBuiltinApiTree(getApiData<{ tree: BuiltinApiTreeNode[] }>(res)?.tree || []);
-        }
-      } catch {
-        if (!cancelled) setBuiltinApiTree([]);
-      } finally {
-        if (!cancelled) setBuiltinApiTreeLoading(false);
-      }
-    };
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [apiConfigModalVisible]);
-
-  // 提交外部 API 树（按 code 域分层，样式对齐业务 API）
-  useEffect(() => {
-    if (!apiConfigModalVisible) return;
-    let cancelled = false;
-    const load = async () => {
-      setOutboundWebhookTreeLoading(true);
-      try {
-        const res = await getOutboundWebhooks({ size: -1 });
-        if (!cancelled && isApiSuccess(res)) {
-          const items = getApiData<{ items?: API.OutboundWebhook[] }>(res)?.items || [];
-          setOutboundWebhookItems(
-            items
-              .filter((w) => w.code && w.status !== 'deleted')
-              .map((w) => ({
-                id: w.id || w.code!,
-                code: w.code!,
-                name: w.name || w.code,
-                status: w.status,
-              })),
-          );
-        }
-      } catch {
-        if (!cancelled) setOutboundWebhookItems([]);
-      } finally {
-        if (!cancelled) setOutboundWebhookTreeLoading(false);
-      }
-    };
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [apiConfigModalVisible]);
-
-  const businessScopeTree = useMemo(
-    () => fromApiDomainTree(apiDomainTree.treeData),
-    [apiDomainTree.treeData],
-  );
-  const builtinScopeTree = useMemo(() => fromBuiltinApiTree(builtinApiTree), [builtinApiTree]);
-
-  const outboundDomainTree = useMemo(() => {
-    const domains = buildApiServiceDomainTree(outboundWebhookItems);
-    return attachApiServicesToDomainTree(domains, outboundWebhookItems);
-  }, [outboundWebhookItems]);
-  const outboundScopeTree = useMemo(
-    () => fromApiDomainTree(outboundDomainTree as ApiServiceDomainTreeItem[]),
-    [outboundDomainTree],
-  );
-  const outboundDomainCodes = useMemo(
-    () => collectDomainCodes(outboundDomainTree as ApiServiceDomainTreeItem[]),
-    [outboundDomainTree],
-  );
   const { references } = useChatReference();
   const chatPrompts = useMemo(() => buildApplicationPrompts(references), [references]);
   useAIChatPrompts(chatPrompts);
   const search = useProTableSearchCollapse('service-provider.applications', { labelWidth: 120 });
-  const apiDocsPreviewUrl = useMemo(
-    () => (currentApplication?.code ? buildApplicationApiDocsUrl(currentApplication.code) : ''),
-    [currentApplication?.code],
-  );
   // 生成成功后本页持有完整密钥；再次打开时后端只回显「头 + ***** + 尾」的掩码
   const displayedAppSecret = currentApplication?.api_connect_config?.app_secret
     || currentApplication?.sso_config?.client_secret;
@@ -427,10 +280,10 @@ const Page: React.FC = () => {
         {
       ...TABLE_ACTION_COLUMN_BASE,
       dataIndex: "option",
-      // 7 个图标按钮：图标尺寸由 overrides.scss 的 .table-action-btn 统一控制（12px），
-      // 本页不再单独传 size；24px 热区 × 7，列宽 190 刚好放下
+      // 8 个图标按钮：图标尺寸由 overrides.scss 的 .table-action-btn 统一控制（12px），
+      // 本页不再单独传 size；24px 热区 × 8，列宽 220 刚好放下
       // 图标名必须先在 components/AppIcon/icons.json 收录，否则编译期报错
-      width: 190,
+      width: 220,
       render: (_: unknown, record: ApplicationRecord) => (
         <TableActions>
           <TableActionButton
@@ -465,27 +318,23 @@ const Page: React.FC = () => {
             }}
           />
           <TableActionButton
-            title="API 配置"
-            key="api-config"
+            title="应用权限"
+            key="application-permissions"
             icon={<AppIcon icon="ant-design:api-outlined" />}
             disabled={record.code === SYSTEM_APPLICATION_CODE}
             onClick={() => {
               setCurrentApplication(record);
-              const snapshot: ApiConfigSnapshot = {
-                apiEnabled: !!record.api_enabled,
-                apiScope: parseApiDataScopeValue(record.api_data_scope),
-                builtinApiScope: record.builtin_api_scope?.permissionCodes ?? [],
-                outboundWebhookScope: parseOutboundWebhookScopeValue(record.outbound_webhook_scope),
-              };
-              setApiConfigSnapshot(snapshot);
-              setApiScopeSelection(snapshot.apiScope);
-              setBuiltinApiSelection(snapshot.builtinApiScope);
-              setOutboundWebhookSelection(snapshot.outboundWebhookScope);
-              setActiveApiTab('business');
-              apiConfigForm.setFieldsValue({
-                api_enabled: record.api_enabled,
-              });
-              setApiConfigModalVisible(true);
+              setPermissionModalVisible(true);
+            }}
+          />
+          <TableActionButton
+            title="组织范围"
+            key="organization-scope"
+            icon={<AppIcon icon="fa7-solid:user-group" />}
+            disabled={record.code === SYSTEM_APPLICATION_CODE}
+            onClick={() => {
+              setCurrentApplication(record);
+              setOrganizationDrawerVisible(true);
             }}
           />
           <TableActionButton
@@ -544,127 +393,6 @@ const Page: React.FC = () => {
   });
 
   const { tableColumns: columns } = state;
-
-  /**
-   * 保存「API 配置」。返回是否保存成功，供「保存后再打开 API 文档」的流程复用。
-   * closeModal=false 时保留弹窗（如用户只是想先保存再看文档），并把快照刷新为已保存的值。
-   */
-  const saveApiConfig = async (
-    values: { api_enabled?: boolean },
-    options: { closeModal?: boolean } = {},
-  ): Promise<boolean> => {
-    const { closeModal = true } = options;
-    try {
-      const response = await putApplicationsId(
-        { id: currentApplication?.application_id || '' },
-        {
-          api_enabled: values.api_enabled,
-          api_data_scope: buildApiDataScopePayload(apiScopeSelection, apiDomainTree.domainCodes),
-          // 系统应用拥有全部内置 API，不发送 builtin_api_scope（避免清空语义混淆）
-          ...(currentApplication?.code === SYSTEM_APPLICATION_CODE
-            ? {}
-            : { builtin_api_scope: { permissionCodes: builtinApiSelection } }),
-          outbound_webhook_scope: buildOutboundWebhookScopePayload(
-            outboundWebhookSelection,
-            outboundDomainCodes,
-          ),
-        }
-      );
-
-      if (isApiSuccess(response)) {
-        message.success('保存成功');
-        if (closeModal) {
-          setApiConfigModalVisible(false);
-        } else {
-          // 已保存：同步更新快照，避免重复提示「有未保存修改」
-          setApiConfigSnapshot({
-            apiEnabled: !!values.api_enabled,
-            apiScope: apiScopeSelection,
-            builtinApiScope: builtinApiSelection,
-            outboundWebhookScope: outboundWebhookSelection,
-          });
-        }
-        if (actionRef.current) {
-          actionRef.current.reload();
-        }
-        return true;
-      }
-      message.error(response.message || '保存失败');
-      return false;
-    } catch (error) {
-      message.error('保存失败');
-      return false;
-    }
-  };
-
-  const handleSaveApiConfig = async (
-    options: { closeModal?: boolean } = {},
-  ): Promise<boolean> => {
-    if (!currentApplication) return false;
-
-    let values: { api_enabled?: boolean };
-    try {
-      values = await apiConfigForm.validateFields();
-    } catch (error) {
-      message.error('保存失败');
-      return false;
-    }
-
-    return saveApiConfig(values, options);
-  };
-
-  /** 弹窗内是否有未保存的修改（勾选是本地 state，需与打开时的快照比对） */
-  const hasUnsavedApiConfigChanges = (): boolean => {
-    if (!apiConfigSnapshot) return false;
-    return (
-      !!apiConfigForm.getFieldValue('api_enabled') !== apiConfigSnapshot.apiEnabled ||
-      normalizeScopeKeys(apiScopeSelection) !== normalizeScopeKeys(apiConfigSnapshot.apiScope) ||
-      normalizeScopeKeys(builtinApiSelection) !== normalizeScopeKeys(apiConfigSnapshot.builtinApiScope) ||
-      normalizeScopeKeys(outboundWebhookSelection) !==
-        normalizeScopeKeys(apiConfigSnapshot.outboundWebhookScope)
-    );
-  };
-
-  /**
-   * 打开 API 文档。
-   * 文档页读取的是**后端已保存**的配置，所以有未保存修改时先确认是否保存后再打开，
-   * 否则用户会看到与当前勾选不一致的内容。
-   */
-  const handleOpenApiDocsClick = (event: React.MouseEvent<HTMLElement>) => {
-    const docsUrl = apiDocsPreviewUrl;
-    if (!docsUrl) return;
-    // 用户按修饰键自行开新标签时不做拦截
-    if (event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (!hasUnsavedApiConfigChanges()) return; // 无修改：走链接默认行为（新标签打开）
-
-    event.preventDefault();
-    modal.confirm({
-      title: 'API 配置尚未保存',
-      content: '当前 API 配置有未保存的修改，API 文档只会展示已保存的配置。是否保存后再打开 API 文档？',
-      okText: '保存并打开',
-      cancelText: '直接打开',
-      centered: true,
-      // 只允许通过两个按钮明确选择，避免 Esc 误触发「直接打开」
-      keyboard: false,
-      onOk: async () => {
-        // 在点击事件的同步阶段先开占位窗口，规避保存耗时后被浏览器弹窗拦截
-        const pendingWindow = window.open('', '_blank');
-        const saved = await handleSaveApiConfig({ closeModal: false });
-        if (!saved) {
-          pendingWindow?.close();
-          return;
-        }
-        if (pendingWindow && !pendingWindow.closed) {
-          pendingWindow.location.replace(docsUrl);
-        } else if (!window.open(docsUrl, '_blank', 'noopener,noreferrer')) {
-          message.warning('新窗口被浏览器拦截，请重新点击「打开 API 文档」');
-        }
-      },
-      onCancel: () => {
-        window.open(docsUrl, '_blank', 'noopener,noreferrer');
-      },
-    });
-  };
 
   const handleGenerateAppSecret = async () => {
     try {
@@ -765,6 +493,20 @@ const Page: React.FC = () => {
         search={search}
         toolBarRender={() => [
           <Button
+            key="batch-export-permissions"
+            icon={<DownloadOutlined />}
+            onClick={() => setBatchExportVisible(true)}
+          >
+            批量导出权限
+          </Button>,
+          <Button
+            key="batch-import-permissions"
+            icon={<UploadOutlined />}
+            onClick={() => setBatchImportVisible(true)}
+          >
+            批量导入权限
+          </Button>,
+          <Button
             key="button"
             icon={<PlusOutlined />}
             type="primary" className="btn-gradient-primary"
@@ -818,110 +560,37 @@ const Page: React.FC = () => {
         options={DEFAULT_PRO_TABLE_OPTIONS}
       />
 
-      <Modal
-        title="API 配置"
-        open={apiConfigModalVisible}
-        onCancel={() => {
-          setApiConfigModalVisible(false);
-          setApiConfigSnapshot(null);
+      <ApplicationPermissionsModal
+        open={permissionModalVisible}
+        application={currentApplication}
+        onClose={() => setPermissionModalVisible(false)}
+        onSaved={() => {
+          actionRef.current?.reload();
         }}
-        width={640}
-        onOk={() => {
-          void handleSaveApiConfig();
+      />
+
+      <OrganizationScopeDrawer
+        open={organizationDrawerVisible}
+        application={currentApplication}
+        onClose={() => setOrganizationDrawerVisible(false)}
+        onChanged={() => {
+          actionRef.current?.reload();
         }}
-        okText="保存"
-        cancelText="取消"
-        centered
-        destroyOnHidden
-      >
-        <ProForm
-          form={apiConfigForm}
-          submitter={false}
-          layout="horizontal"
-        >
-          <ProFormSwitch
-            name="api_enabled"
-            label="启用 API"
-          />
-          {apiEnabledInConfig ? (
-            <Tabs
-              activeKey={activeApiTab}
-              onChange={(k) => setActiveApiTab(k as 'business' | 'builtin' | 'outbound')}
-              items={[
-                {
-                  key: 'business',
-                  label: '业务API配置',
-                  children: (
-                    <SearchableScopeTree
-                      treeData={businessScopeTree}
-                      value={apiScopeSelection}
-                      onChange={setApiScopeSelection}
-                      loading={apiDomainTree.loading}
-                      valueStrategy="all"
-                      emptyText="暂无 API 域，请先在 API 服务中创建服务"
-                      searchPlaceholder="检索域 / API 名称"
-                    />
-                  ),
-                },
-                ...(currentApplication?.code === SYSTEM_APPLICATION_CODE
-                  ? []
-                  : [
-                      {
-                        key: 'builtin',
-                        label: '内置API配置',
-                        children: (
-                          <SearchableScopeTree
-                            treeData={builtinScopeTree}
-                            value={builtinApiSelection}
-                            onChange={setBuiltinApiSelection}
-                            loading={builtinApiTreeLoading}
-                            valueStrategy="leaf"
-                            emptyText="暂无内置 API 清单"
-                            searchPlaceholder="检索内置 API 名称 / code"
-                          />
-                        ),
-                      },
-                    ]),
-                {
-                  key: 'outbound',
-                  label: '提交外部API配置',
-                  children: (
-                    <SearchableScopeTree
-                      treeData={outboundScopeTree}
-                      value={outboundWebhookSelection}
-                      onChange={setOutboundWebhookSelection}
-                      loading={outboundWebhookTreeLoading}
-                      valueStrategy="all"
-                      emptyText="暂无提交外部API，请先在「提交外部API」中创建"
-                      searchPlaceholder="检索域 / 提交外部API 名称"
-                    />
-                  ),
-                },
-              ]}
-            />
-          ) : null}
-        </ProForm>
-        {apiEnabledInConfig && apiDocsPreviewUrl ? (
-          <div style={{ marginTop: 8 }}>
-            <div style={{ marginBottom: 8, fontWeight: 500 }}>
-              <span style={{ marginRight: 8 }}>API 地址</span>
-              <Typography.Link
-                href={apiDocsPreviewUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={handleOpenApiDocsClick}
-              >
-                <EyeOutlined /> 打开 API 文档
-              </Typography.Link>
-            </div>
-            <Space orientation="vertical" size={4} style={{ width: '100%' }}>
-              <Typography.Paragraph copyable={{ text: apiDocsPreviewUrl }} style={{ marginBottom: 0 }}>
-                <LinkOutlined /> {apiDocsPreviewUrl}
-              </Typography.Paragraph>
-            </Space>
-          </div>
-        ) : null}
-      </Modal>
+      />
+
+      <BatchPermissionsExportModal
+        open={batchExportVisible}
+        onClose={() => setBatchExportVisible(false)}
+      />
+
+      <PermissionImportModal
+        open={batchImportVisible}
+        target={{ mode: 'batch' }}
+        onClose={() => setBatchImportVisible(false)}
+        onImported={() => {
+          actionRef.current?.reload();
+        }}
+      />
 
       <Modal
         title={currentApplication?.code ? `${currentApplication.code} SSO 配置` : 'SSO 配置'}
@@ -1141,4 +810,4 @@ const Page: React.FC = () => {
   );
 };
 
-export default Page; 
+export default Page;

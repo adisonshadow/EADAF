@@ -21,6 +21,7 @@ import { useUiTheme } from '@/theme/uiTheme';
 import { useSystemHealth } from '@/hooks/useSystemHealth';
 import { recordRecentVisit } from '@/utils/recentVisits';
 import { pathAllowedWhenThreeMember } from '@/utils/threeMember';
+import { EMPTY_EFFECTIVE_PERMISSIONS } from '@/services/EADAF/api/userPermissions';
 
 type DecoratedMenuItem = MenuDataItem & { menuLevel?: number };
 
@@ -80,17 +81,21 @@ export default function AppLayout() {
    */
   const navLayout: 'top' | 'side' = systemFeatures?.navLayout === 'side' ? 'side' : 'top';
   const routeMeta = findRouteMeta(location.pathname);
+  // 菜单可见性以有效权限首选：接口失败时 initialState 中已是 fail-closed 空权限；
+  // 初始加载中或嵌入页用空权限兜底，受限菜单隐藏（公开节点仍可见）。
+  const effectivePermissions = initialState?.effectivePermissions ?? EMPTY_EFFECTIVE_PERMISSIONS;
 
   const baseMenu = useMemo(
     () =>
       buildMenuData(
         systemFeatures,
         initialState?.menuPermissions as Parameters<typeof buildMenuData>[1],
-        buildMenuAccessContext(currentUser, systemFeatures),
+        buildMenuAccessContext(currentUser, systemFeatures, effectivePermissions),
       ),
     [
       systemFeatures,
       initialState?.menuPermissions,
+      effectivePermissions,
       currentUser?.role_ids,
       currentUser?.role_codes,
       currentUser?.department_id,
@@ -99,11 +104,13 @@ export default function AppLayout() {
   );
 
   // 只有能看到「系统运维 → 系统健康」的账号才轮询健康检查。
-  // menuPermissions 未取回前菜单按“无限制”渲染，此时若先发健康请求，
-  // 受限账号可能因 401 被误判成会话失效（等菜单定稿再决定更稳）。
+  // 有效权限未取回前菜单按 fail-closed 渲染，此时若先发健康请求，
+  // 受限账号可能因 401 被误判成会话失效（等权限定稿再决定更稳）。
   const canSeeHealth = useMemo(
-    () => initialState?.menuPermissions !== undefined && menuContainsPath(baseMenu, '/system/health'),
-    [baseMenu, initialState?.menuPermissions],
+    () =>
+      initialState?.effectivePermissions !== undefined
+      && menuContainsPath(baseMenu, '/system/health'),
+    [baseMenu, initialState?.effectivePermissions],
   );
   const { report } = useSystemHealth(Boolean(currentUser?.username) && canSeeHealth);
   const unhealthyCount = (report?.errorCount || 0) + (report?.warningCount || 0);

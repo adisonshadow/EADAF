@@ -1,4 +1,4 @@
-import React, { useRef, useState, useMemo } from 'react';
+import React, { useRef, useState, useMemo, useCallback, useEffect } from 'react';
 import { useAIChatPrompts, useChatReference } from '@eadaf/ai-base';
 import { buildPermissionPrompts } from '@/ai/pageChatPrompts';
 import {
@@ -7,17 +7,48 @@ import {
   type ProColumns,
 } from '@ant-design/pro-components';
 import { UrlSyncedProTable } from '@/components/UrlSyncedProTable';
-import { Button, Select, Space, Modal, Drawer, Spin, Tag, Typography } from 'antd';
+import { Alert, Button, Select, Space, Modal, Drawer, Spin, Tag, Typography } from 'antd';
 import { message, modal } from '@/utils/antdAppApis';
-import { EyeOutlined, PlusOutlined, EditOutlined, DeleteOutlined, SaveOutlined, CloseOutlined, ControlOutlined } from "@ant-design/icons";
+import {
+  EyeOutlined,
+  PlusOutlined,
+  EditOutlined,
+  DeleteOutlined,
+  SaveOutlined,
+  CloseOutlined,
+  KeyOutlined,
+  SafetyCertificateOutlined,
+  TeamOutlined,
+} from '@ant-design/icons';
 import { Form } from 'antd';
-import { useSetState } from "ahooks";
+import { useSetState } from 'ahooks';
 import { Permission, PermissionTableProps, ActionType } from '../../types';
-import { getPermissions, postPermissions, putPermissionsPermissionId, deletePermissionsPermissionId, getPermissionsPermissionId } from "@/services/EADAF/api/permissions";
+import {
+  getPermissions,
+  postPermissions,
+  putPermissionsPermissionId,
+  deletePermissionsPermissionId,
+  getPermissionsPermissionId,
+} from '@/services/EADAF/api/permissions';
+import {
+  getUserPermissionCatalog,
+  normalizeCatalogItems,
+  type ScopeCatalogItem,
+  type ScopeType,
+} from '@/services/EADAF/api/userPermissions';
+import {
+  formatRequestError,
+  getApiData,
+  getApiErrorMessage,
+  isApiSuccess,
+} from '@/utils/apiResponse';
 import { buildPermissionTree, getAllPermissionIds, getNodeLevel, getCurrentLevelCode } from '../../utils';
+import { isCatalogActive } from '../../utils/grants';
 import { RESOURCE_TYPES, ACTION_LABELS } from '../../constants';
 import PermissionForm from '../PermissionForm';
-import AccessRestrictionConfigDrawer from '../AccessRestrictionConfigDrawer';
+import GrantPermissionsDrawer, { type GrantDrawerMode } from '../GrantPermissionsDrawer';
+import EffectivePermissionsDrawer from '../EffectivePermissionsDrawer';
+import GrantSummaryTags from '../GrantSummaryTags';
 import { DEFAULT_PRO_TABLE_OPTIONS } from '@/constants/proTable';
 import { TableActionButton, TableActions, TABLE_ACTION_COLUMN_BASE } from '@/components/TableActions';
 import { wrapWithChatReference } from '@/utils/augmentColumnsWithChatReference';
@@ -27,11 +58,13 @@ import { passthroughStatusCell } from '@/utils/statusBadge';
 import { useInitialState } from '@/providers/InitialStateProvider';
 import { THREE_MEMBER_DUTY_OPTIONS, effectiveThreeMemberDuty } from '@/utils/threeMember';
 import { useSecurityAdminReadOnly } from '@/hooks/useSecurityAdminReadOnly';
+import { usePermission } from '@/hooks/usePermission';
+
+const ALL_SCOPE_TYPES: ScopeType[] = ['MENU', 'BUTTON', 'PLATFORM_API', 'BUSINESS_API'];
 
 const PermissionTable: React.FC<PermissionTableProps> = ({
   resourceType,
   allowedActions,
-  title,
 }) => {
   const actionRef = useRef<ProActionType | undefined>(undefined);
   const [loading, setLoading] = useState(false);
@@ -43,10 +76,6 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
   const [isHighlighted, setIsHighlighted] = useState(false);
   const highlightTimerRef = useRef<number | undefined>(undefined);
   const [editform] = Form.useForm();
-  // 访问限制配置抽屉（仅菜单/按钮使用）
-  const [arDrawerOpen, setArDrawerOpen] = useState(false);
-  const [arPermission, setArPermission] = useState<Permission | null>(null);
-  const isMenuOrButton = resourceType === 'MENU' || resourceType === 'BUTTON';
   const { initialState } = useInitialState();
   const threeOn = Boolean(initialState?.systemFeatures?.threeMemberEnabled);
   const readOnly = useSecurityAdminReadOnly();
@@ -58,6 +87,64 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
     [resourceType, references],
   );
   useAIChatPrompts(chatPrompts);
+
+  const scopeType: ScopeType =
+    resourceType === 'MENU' ? 'MENU' : resourceType === 'BUTTON' ? 'BUTTON' : 'PLATFORM_API';
+
+  // 开通 / 有效权限相关能力
+  const canGrantAction = usePermission('permission:grant') && !readOnly;
+  const canViewEffective =
+    usePermission('permission:grant')
+    || usePermission('console:authorization:permission_grant:read');
+
+  // 权限目录（开通情况 / 开通来源）
+  const [catalogItems, setCatalogItems] = useState<ScopeCatalogItem[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const scopeCatalog = useMemo(
+    () => catalogItems.filter((item) => item.scopeType === scopeType),
+    [catalogItems, scopeType],
+  );
+  const catalogByCode = useMemo(
+    () => new Map(scopeCatalog.map((item) => [item.scopeCode, item])),
+    [scopeCatalog],
+  );
+
+  // 已加载权限行的索引（permission_id -> 真实权限行），用于批量操作时映射至权限目录
+  const rowIndexRef = useRef<Map<string, Permission>>(new Map());
+  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
+  const [grantDrawer, setGrantDrawer] = useState<{
+    mode: GrantDrawerMode;
+    targets: ScopeCatalogItem[];
+  } | null>(null);
+  const [effectiveOpen, setEffectiveOpen] = useState(false);
+
+  const loadCatalog = useCallback(async () => {
+    setCatalogLoading(true);
+    setCatalogError(null);
+    try {
+      const res = await getUserPermissionCatalog(
+        { types: ALL_SCOPE_TYPES },
+        { skipErrorHandler: true },
+      );
+      if (!isApiSuccess(res)) {
+        setCatalogError(getApiErrorMessage(res, '权限目录加载失败'));
+        setCatalogItems([]);
+        return;
+      }
+      const payload = getApiData<{ items?: ScopeCatalogItem[] }>(res);
+      setCatalogItems(normalizeCatalogItems(payload?.items ?? payload));
+    } catch (error) {
+      setCatalogError(formatRequestError(error, '权限目录加载失败'));
+      setCatalogItems([]);
+    } finally {
+      setCatalogLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
 
   const [state, setState] = useSetState<{
     isCreateModalOpen: boolean;
@@ -109,61 +196,71 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
     return walk(nodes);
   };
 
-  // 处理保存详情
-  const handleSaveDetails = async (values: any) => {
-    if (readOnly) {
-      message.warning('安全保密管理员在「身份与权限」中只读');
+  const canSelectRow = (record: Permission) => {
+    if (record.permission_id.startsWith('virtual-')) return false;
+    if (record.status === 'DISABLED') return false;
+    return isCatalogActive(catalogByCode.get(record.code));
+  };
+
+  const selectedTargets = useMemo(() => {
+    const result: ScopeCatalogItem[] = [];
+    const seen = new Set<string>();
+    selectedRowKeys.forEach((key) => {
+      const record = rowIndexRef.current.get(String(key));
+      if (!record) return;
+      const item = catalogByCode.get(record.code);
+      if (!item || !isCatalogActive(item)) return;
+      const itemKey = `${item.scopeType}:${item.scopeCode}`;
+      if (seen.has(itemKey)) return;
+      seen.add(itemKey);
+      result.push(item);
+    });
+    return result;
+  }, [selectedRowKeys, catalogByCode]);
+
+  const openSingleGrant = (record: Permission) => {
+    const item = catalogByCode.get(record.code);
+    if (!item) {
+      message.warning(
+        catalogError
+          ? '权限目录加载失败，暂不能开通'
+          : '权限目录未收录该权限项，暂不能开通',
+      );
       return;
     }
-    try {
-      setLoading(true);
-      setSaving(true);
-      if (!detailsValue.permission_id) {
-        message.error('权限ID不存在');
-        return;
-      }
-
-      const updateData = {
-        code: values.code,
-        description: values.description,
-        actions: values.actions as ActionType[],
-        resource_type: resourceType,
-      };
-      
-      const response = await putPermissionsPermissionId(
-        { permission_id: detailsValue.permission_id },
-        updateData
-      );
-
-      if (response.code && response.code >= 200 && response.code < 300) {
-        message.success('更新成功');
-        setState({ 
-          isDetailsEditable: false,
-          detailsValue: { 
-            ...detailsValue, 
-            ...updateData,
-          } as Permission,
-        });
-        if (actionRef.current) {
-          actionRef.current.reload();
-        }
-      } else {
-        message.error(response.message || '更新失败');
-      }
-    } catch (error) {
-      console.error('更新权限信息失败:', error);
-      message.error('更新失败');
-    } finally {
-      setLoading(false);
-      setSaving(false);
+    if (!isCatalogActive(item)) {
+      message.warning('该权限项已停用，需启用后再开通');
+      return;
     }
+    setGrantDrawer({ mode: 'single', targets: [item] });
+  };
+
+  const openBatch = (mode: 'batch-add' | 'batch-remove') => {
+    if (!selectedRowKeys.length) {
+      message.warning('请先勾选要操作的权限项');
+      return;
+    }
+    if (!selectedTargets.length) {
+      message.warning('所选权限项未在权限目录中或已停用，无法操作');
+      return;
+    }
+    if (selectedTargets.length < selectedRowKeys.length) {
+      message.warning('部分所选权限项未在权限目录中或已停用，已忽略');
+    }
+    setGrantDrawer({ mode, targets: selectedTargets });
+  };
+
+  const handleGrantSuccess = () => {
+    setSelectedRowKeys([]);
+    void loadCatalog();
+    actionRef.current?.reload();
   };
 
   // 添加操作列
   const columns: ProColumns<Permission>[] = [
     {
-      title: "权限编码",
-      dataIndex: "code",
+      title: '权限编码',
+      dataIndex: 'code',
       width: 240,
       render: (dom: React.ReactNode, record: Permission) => {
         const text = String(dom || '');
@@ -179,8 +276,8 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
       },
     },
     {
-      title: "描述",
-      dataIndex: "description",
+      title: '描述',
+      dataIndex: 'description',
       width: 200,
       render: (_, record: Permission) => {
         if (record.permission_id.startsWith('virtual-')) {
@@ -190,38 +287,45 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
       },
     },
     {
-      title: "操作权限",
-      dataIndex: "actions",
-      width: 200,
+      title: '操作权限',
+      dataIndex: 'actions',
+      width: 180,
       render: (_: unknown, record: Permission) => {
         if (!record.actions || !Array.isArray(record.actions)) {
           return '-';
         }
-        return record.actions.map(action => ACTION_LABELS[action]).join(', ');
+        return record.actions.map((action) => ACTION_LABELS[action]).join(', ');
       },
     },
     {
-      title: "状态",
-      dataIndex: "status",
+      title: '已开通情况',
+      dataIndex: 'grantSummary',
+      width: 240,
+      render: (_: unknown, record: Permission) => {
+        if (record.permission_id.startsWith('virtual-')) return null;
+        if (catalogError) {
+          return <Tag color="default">目录不可用</Tag>;
+        }
+        const item = catalogByCode.get(record.code);
+        if (!item) {
+          if (catalogLoading) {
+            return <Tag color="default">加载中...</Tag>;
+          }
+          return <Tag color="default">未收录</Tag>;
+        }
+        return <GrantSummaryTags grants={item.grants} fallback={item.grantSummary} />;
+      },
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
       valueType: 'select',
       valueEnum: enableDisableStatusEnum,
       width: 100,
       render: (dom, record: Permission) =>
         passthroughStatusCell(dom, record.permission_id.startsWith('virtual-')),
     },
-    ...(isMenuOrButton ? [{
-      title: "访问限制",
-      dataIndex: "access_restriction",
-      width: 110,
-      render: (_: unknown, record: Permission) => {
-        if (record.permission_id.startsWith('virtual-')) return null;
-        const r = record.access_restriction;
-        if (!r || r.mode === 'none') return <Tag color="green">无限制</Tag>;
-        if (r.mode === 'role') return <Tag color="purple">限制角色</Tag>;
-        if (r.mode === 'department') return <Tag color="geekblue">限制组织</Tag>;
-        return <Tag color="default">无限制</Tag>;
-      },
-    }, ...(threeOn ? [{
+    ...(threeOn ? [{
       title: '三员性质',
       dataIndex: 'three_member_duty',
       width: 160,
@@ -255,72 +359,79 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
           />
         );
       },
-    }] : [])] : []),
+    }] : []),
     ...(!readOnly ? [{
       ...TABLE_ACTION_COLUMN_BASE,
       dataIndex: 'option',
-      width: 70,
+      width: 120,
       render: (_: unknown, record: Permission) => {
         if (record.permission_id.startsWith('virtual-')) {
           return null;
         }
         return (
           <TableActions>
-            {isMenuOrButton ? (
-              <TableActionButton
-                title="配置限制"
-                key="access-restriction"
-                icon={<ControlOutlined />}
-                onClick={() => {
-                  setArPermission(record);
-                  setArDrawerOpen(true);
-                }}
-              />
-            ) : (
-              <TableActionButton
-                title="查看"
-                key="view"
-                icon={<EyeOutlined />}
-                onClick={async () => {
-              try {
-                setLoading(true);
-                setState({
-                  isDetailsViewOpen: false,
-                  detailsValue: {},
-                  isDetailsEditable: false,
-                });
-                
-                const response = await getPermissionsPermissionId({
-                  permission_id: record.permission_id,
-                });
-                
-                if (response.code === 200 && response.data) {
-                  const processedData = {
-                    ...response.data,
-                    resource_type: resourceType,
-                    actions: response.data.actions as ActionType[],
-                  } as Permission;
-                  
-                  setTimeout(() => {
-                    setState({
-                      detailsValue: processedData,
-                      isDetailsViewOpen: true,
-                      isDetailsEditable: false,
-                    });
-                  }, 0);
-
-                  editform.setFieldsValue(processedData);
-                } else {
+            <TableActionButton
+              title="查看 / 编辑"
+              key="view"
+              icon={<EyeOutlined />}
+              onClick={async () => {
+                try {
+                  setLoading(true);
+                  setState({
+                    isDetailsViewOpen: false,
+                    detailsValue: {},
+                    isDetailsEditable: false,
+                  });
+                  const response = await getPermissionsPermissionId({
+                    permission_id: record.permission_id,
+                  });
+                  if (response.code === 200 && response.data) {
+                    const processedData = {
+                      ...response.data,
+                      resource_type: resourceType,
+                      actions: response.data.actions as ActionType[],
+                    } as Permission;
+                    setTimeout(() => {
+                      setState({
+                        detailsValue: processedData,
+                        isDetailsViewOpen: true,
+                        isDetailsEditable: false,
+                      });
+                    }, 0);
+                    editform.setFieldsValue(processedData);
+                  } else {
+                    message.error('获取权限详情失败');
+                  }
+                } catch (error) {
                   message.error('获取权限详情失败');
+                } finally {
+                  setLoading(false);
                 }
-              } catch (error) {
-                message.error('获取权限详情失败');
-              } finally {
-                setLoading(false);
-              }
-            }}
+              }}
             />
-            )}
+            {canGrantAction
+              ? (() => {
+                  const item = catalogByCode.get(record.code);
+                  const active = isCatalogActive(item);
+                  return (
+                    <TableActionButton
+                      title={
+                        !item
+                          ? catalogError
+                            ? '权限目录加载失败'
+                            : '权限目录未收录，不可开通'
+                          : !active
+                            ? '已停用，不可开通'
+                            : '开通权限'
+                      }
+                      key="grant"
+                      icon={<KeyOutlined />}
+                      disabled={!active}
+                      onClick={() => openSingleGrant(record)}
+                    />
+                  );
+                })()
+              : null}
             <TableActionButton
               title="删除"
               key="delete"
@@ -328,32 +439,33 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
               icon={<DeleteOutlined />}
               loading={deleteLoading}
               onClick={() => {
-              modal.confirm({
-                title: '确认删除',
-                content: '确定要删除该权限吗？',
-                onOk: async () => {
-                  try {
-                    setDeleteLoading(true);
-                    const response = await deletePermissionsPermissionId({
-                      permission_id: record.permission_id,
-                    });
-                    if (response.code && response.code >= 200 && response.code < 300) {
-                      message.success('删除权限成功');
-                      if (actionRef.current) {
-                        actionRef.current.reload();
+                modal.confirm({
+                  title: '确认删除',
+                  content: '确定要删除该权限吗？',
+                  onOk: async () => {
+                    try {
+                      setDeleteLoading(true);
+                      const response = await deletePermissionsPermissionId({
+                        permission_id: record.permission_id,
+                      });
+                      if (response.code && response.code >= 200 && response.code < 300) {
+                        message.success('删除权限成功');
+                        if (actionRef.current) {
+                          actionRef.current.reload();
+                        }
+                        void loadCatalog();
+                      } else {
+                        message.error(response.message || '删除失败');
                       }
-                    } else {
-                      message.error(response.message || '删除失败');
+                    } catch (error: any) {
+                      const errMsg = error?.response?.data?.message || '删除失败';
+                      message.error(errMsg);
+                    } finally {
+                      setDeleteLoading(false);
                     }
-                  } catch (error: any) {
-                    const errMsg = error?.response?.data?.message || '删除失败';
-                    message.error(errMsg);
-                  } finally {
-                    setDeleteLoading(false);
-                  }
-                },
-              });
-            }}
+                  },
+                });
+              }}
             />
           </TableActions>
         );
@@ -371,6 +483,55 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
     });
   };
 
+  // 工具栏：新建（保留）/ 批量开通 / 批量收回 / 已开通权限
+  const toolBarButtons: React.ReactNode[] = [];
+  if (!readOnly) {
+    toolBarButtons.push(
+      <Button
+        type="primary"
+        className="btn-gradient-primary"
+        key="create"
+        icon={<PlusOutlined />}
+        loading={createLoading}
+        onClick={handleCreate}
+      >
+        新建
+      </Button>,
+    );
+  }
+  if (canGrantAction) {
+    toolBarButtons.push(
+      <Button
+        key="batch-add"
+        icon={<SafetyCertificateOutlined />}
+        disabled={selectedRowKeys.length === 0}
+        onClick={() => openBatch('batch-add')}
+      >
+        批量开通权限{selectedRowKeys.length ? `（${selectedRowKeys.length}）` : ''}
+      </Button>,
+      <Button
+        key="batch-remove"
+        danger
+        icon={<SafetyCertificateOutlined />}
+        disabled={selectedRowKeys.length === 0}
+        onClick={() => openBatch('batch-remove')}
+      >
+        批量收回权限{selectedRowKeys.length ? `（${selectedRowKeys.length}）` : ''}
+      </Button>,
+    );
+  }
+  if (canViewEffective) {
+    toolBarButtons.push(
+      <Button
+        key="effective"
+        icon={<TeamOutlined />}
+        onClick={() => setEffectiveOpen(true)}
+      >
+        已开通权限
+      </Button>,
+    );
+  }
+
   return (
     <>
       <PageContainer
@@ -378,6 +539,20 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
           return <></>;
         }}
       >
+        {catalogError ? (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message="权限目录加载失败，开通情况与开通操作暂不可用"
+            description={catalogError}
+            action={
+              <Button size="small" loading={catalogLoading} onClick={() => void loadCatalog()}>
+                重试
+              </Button>
+            }
+          />
+        ) : null}
         <UrlSyncedProTable
           engine="nuqs"
           urlFilterKeys={['code', 'status']}
@@ -389,7 +564,7 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
           onRow={(record) => ({
             id: `permission-row-${record.permission_id}`,
             style: {
-              backgroundColor: record.status === 'DISABLED' ? '#f5f5f5' : 
+              backgroundColor: record.status === 'DISABLED' ? '#f5f5f5' :
                 highlightedRowId === record.permission_id && isHighlighted ? '#fffbe6' : undefined,
               transition: 'background-color 0.3s',
               opacity: record.status === 'DISABLED' ? 0.8 : 1,
@@ -400,19 +575,18 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
             defaultCollapsed: false,
           }}
           headerTitle={RESOURCE_TYPES[resourceType].label}
-          toolBarRender={() => (readOnly
-            ? []
-            : [
-              <Button
-                type="primary" className="btn-gradient-primary"
-                key="create"
-                icon={<PlusOutlined />}
-                loading={createLoading}
-                onClick={handleCreate}
-              >
-                新建
-              </Button>,
-            ])}
+          toolBarRender={() => toolBarButtons}
+          rowSelection={
+            canGrantAction
+              ? {
+                  selectedRowKeys,
+                  onChange: (keys) => setSelectedRowKeys(keys),
+                  getCheckboxProps: (record) => ({
+                    disabled: !canSelectRow(record),
+                  }),
+                }
+              : undefined
+          }
           request={async (params) => {
             try {
               setLoading(true);
@@ -421,6 +595,19 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
 
               if (response.code === 200 && response.data?.items) {
                 let treeData = buildPermissionTree(response.data.items);
+
+                // 索引全部真实权限行（在搜索过滤前），供批量操作解析选中项
+                const index = new Map<string, Permission>();
+                const collect = (nodes: Permission[]) => {
+                  nodes.forEach((node) => {
+                    if (!node.permission_id.startsWith('virtual-')) {
+                      index.set(node.permission_id, node);
+                    }
+                    if (node.children?.length) collect(node.children);
+                  });
+                };
+                collect(treeData);
+                rowIndexRef.current = index;
 
                 // ProTable 内置 search 过滤：编码 / 状态
                 const keyword = (params.code as string | undefined)?.trim().toLowerCase();
@@ -479,7 +666,7 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
           open={isDetailsViewOpen}
           destroyOnHidden={true}
           onClose={() => {
-            setState({ 
+            setState({
               isDetailsViewOpen: false,
               isDetailsEditable: false,
               detailsValue: {},
@@ -538,7 +725,7 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
                             });
                             if (response.code && response.code >= 200 && response.code < 300) {
                               message.success('删除成功');
-                              setState({ 
+                              setState({
                                 isDetailsViewOpen: false,
                                 detailsValue: {},
                                 isDetailsEditable: false,
@@ -546,6 +733,7 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
                               if (actionRef.current) {
                                 actionRef.current.reload();
                               }
+                              void loadCatalog();
                             } else {
                               message.error(response.message || '删除失败');
                             }
@@ -580,7 +768,7 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
                       ...values,
                       resource_type: resourceType,
                     });
-                    
+
                     if (response.code === 200) {
                       message.success('更新权限成功');
                       setState({
@@ -591,6 +779,7 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
                       if (actionRef.current) {
                         actionRef.current.reload();
                       }
+                      void loadCatalog();
                       return true;
                     } else {
                       message.error(response.message || '更新权限失败');
@@ -617,7 +806,7 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
           title={`新建${RESOURCE_TYPES[resourceType].label}`}
           open={isCreateModalOpen}
           onCancel={() => {
-            setState({ 
+            setState({
               isCreateModalOpen: false,
               createValue: {},
             });
@@ -637,10 +826,8 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
                   description: values.description,
                   resource_type: resourceType,
                   actions: values.actions as ActionType[],
-                  // 菜单/按钮创建时默认无限制，后续可通过「配置限制」调整
-                  ...(isMenuOrButton ? { access_restriction: { mode: 'none', roleIds: [], departmentIds: [] } } : {}),
                 } as any);
-                
+
                 if (response.code && response.code >= 200 && response.code < 300) {
                   message.success('创建成功');
                   setState({
@@ -659,6 +846,7 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
                       setHighlightedRowId(null);
                     }, 3000);
                   }
+                  void loadCatalog();
                   return true;
                 } else {
                   message.error(response.message || '创建失败');
@@ -674,15 +862,22 @@ const PermissionTable: React.FC<PermissionTableProps> = ({
             loading={createLoading}
           />
         </Modal>
-        {isMenuOrButton ? (
-          <AccessRestrictionConfigDrawer
-            open={arDrawerOpen}
-            permission={arPermission}
-            onClose={() => setArDrawerOpen(false)}
-            onSuccess={() => actionRef.current?.reload()}
-          />
-        ) : null}
       </PageContainer>
+
+      {grantDrawer ? (
+        <GrantPermissionsDrawer
+          open
+          mode={grantDrawer.mode}
+          targets={grantDrawer.targets}
+          catalogItems={catalogItems}
+          onClose={() => setGrantDrawer(null)}
+          onSuccess={handleGrantSuccess}
+        />
+      ) : null}
+
+      {effectiveOpen ? (
+        <EffectivePermissionsDrawer open onClose={() => setEffectiveOpen(false)} />
+      ) : null}
     </>
   );
 };

@@ -2,6 +2,7 @@ import {
   DeleteOutlined,
   EditOutlined,
   PlusOutlined,
+  SafetyCertificateOutlined,
 } from "@ant-design/icons";
 import { UrlSyncedProTable } from '@/components/UrlSyncedProTable';
 import { ActionType, PageContainer } from '@ant-design/pro-components';
@@ -9,7 +10,7 @@ import type { ProColumns } from '@ant-design/pro-components';
 import { useSetState } from "ahooks";
 import { Button } from 'antd';
 import { message, modal } from '@/utils/antdAppApis';
-import React, { useCallback, useMemo, useRef } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useAIChatPrompts, useChatReference } from '@eadaf/ai-base';
 import { buildMemberPrompts } from '@/ai/pageChatPrompts';
 import { useNavigate } from 'react-router-dom';
@@ -23,6 +24,7 @@ import { augmentColumnsWithChatReference } from '@/utils/augmentColumnsWithChatR
 import { buildUserReference } from '@/ai/chatReferenceBuilders';
 import { useRoleOptions } from '@/hooks/useRoleOptions';
 import { useSecurityAdminReadOnly } from '@/hooks/useSecurityAdminReadOnly';
+import EffectivePermissionsDrawer from '@/pages/Permissions/components/EffectivePermissionsDrawer';
 
 const PAGE_SIZE = 30;
 
@@ -51,6 +53,10 @@ const Page: React.FC = () => {
   useAIChatPrompts(chatPrompts);
   const search = useProTableSearchCollapse('member-org.member', { defaultCollapsed: false });
   const readOnly = useSecurityAdminReadOnly();
+  const [effectiveDrawer, setEffectiveDrawer] = useState<{
+    open: boolean;
+    userId?: string;
+  }>({ open: false });
 
   const [state] = useSetState({
     tableColumns: augmentColumnsWithChatReference<UserRecord>(
@@ -59,9 +65,17 @@ const Page: React.FC = () => {
         {
           ...TABLE_ACTION_COLUMN_BASE,
           dataIndex: "option",
-          width: 70,
+          width: 100,
           render: (_: unknown, record: UserRecord) => (
             <TableActions>
+              <TableActionButton
+                title="已开通权限"
+                key="effective"
+                icon={<SafetyCertificateOutlined />}
+                onClick={() =>
+                  setEffectiveDrawer({ open: true, userId: record.user_id })
+                }
+              />
               <TableActionButton
                 title="编辑"
                 key="edit"
@@ -183,9 +197,17 @@ const Page: React.FC = () => {
           rowKey="user_id"
           scroll={{ x: 'max-content' }}
           search={search}
-          toolBarRender={() => (readOnly
-            ? []
-            : [
+          toolBarRender={() => [
+            <Button
+              key="effective"
+              icon={<SafetyCertificateOutlined />}
+              onClick={() => setEffectiveDrawer({ open: true })}
+            >
+              已开通权限
+            </Button>,
+            ...(readOnly
+              ? []
+              : [
               <Button
                 type="primary" className="btn-gradient-primary"
                 key="create"
@@ -194,13 +216,22 @@ const Page: React.FC = () => {
               >
                 新建
               </Button>,
-            ])}
+                ]),
+          ]}
           request={loadMembers}
           columns={proTableColumns}
           pagination={{ showQuickJumper: false, showSizeChanger: false }}
           options={DEFAULT_PRO_TABLE_OPTIONS}
         />
       </PageContainer>
+      {effectiveDrawer.open ? (
+        <EffectivePermissionsDrawer
+          open
+          subjectType="user"
+          userId={effectiveDrawer.userId}
+          onClose={() => setEffectiveDrawer({ open: false })}
+        />
+      ) : null}
     </>
   );
 };

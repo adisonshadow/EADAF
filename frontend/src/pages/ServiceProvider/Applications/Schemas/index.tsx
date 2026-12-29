@@ -2,13 +2,14 @@ import type { MixedFieldType } from "@/types/schema";
 import UUIDDisplay from "@/components/UUIDDisplay";
 import ApplicationLogoUpload from "@/components/ApplicationLogoUpload";
 import TitleWithHelp from '@/components/TitleWithHelp';
-import { Button, Modal, Space, Tooltip } from 'antd';
+import { Button, Modal, Space, Tooltip, Typography } from 'antd';
 import { message, modal } from '@/utils/antdAppApis';
-import { QuestionCircleOutlined } from "@ant-design/icons";
+import { LinkOutlined, QuestionCircleOutlined } from "@ant-design/icons";
 import { useState, useMemo } from "react";
 import { Form } from 'antd';
 import { postApplicationsIdGenerateSecret } from "@/services/EADAF/api/applications";
 import { isMaskedSecret } from '@/utils/secretMask';
+import { buildApplicationApiDocsUrl } from '@/utils/applicationApiDocsUrl';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -49,6 +50,31 @@ interface FormValues {
 export const SYSTEM_APPLICATION_CODE = 'EADAF';
 
 import { booleanEnabledEnum, enableDisableStatusEnum } from '@/enums';
+
+/**
+ * API 接入信息：展示已保存后的 API 文档地址（由应用 code 派生）。
+ * 接口权限范围在应用列表「应用权限」中维护，这里只做接入配置与地址展示。
+ */
+const ApplicationApiDocsLink: React.FC = () => {
+  const code = Form.useWatch('code');
+  const normalizedCode = typeof code === 'string' ? code.trim() : '';
+  if (!normalizedCode) {
+    return (
+      <Typography.Text type="secondary">填写「缩写简称」后显示 API 文档地址</Typography.Text>
+    );
+  }
+  const url = buildApplicationApiDocsUrl(normalizedCode);
+  return (
+    <div>
+      <Typography.Paragraph copyable={{ text: url }} style={{ marginBottom: 4, wordBreak: 'break-all' }}>
+        <LinkOutlined /> {url}
+      </Typography.Paragraph>
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        应用 Token 的接口权限在应用列表「应用权限」中维护；用户权限在「身份与权限 → 权限管理」配置。
+      </Typography.Text>
+    </div>
+  );
+};
 
 // 基础字段定义
 const baseFields: MixedFieldType[] = [
@@ -391,7 +417,7 @@ const Page: React.FC = () => {
         ],
       },
       {
-        title: "API 配置",
+        title: "API 接入",
         dataIndex: "api_config",
         valueType: 'group',
         ifShowInTable: false,
@@ -405,6 +431,7 @@ const Page: React.FC = () => {
             title: "启用 API",
             dataIndex: "api_enabled",
             valueType: 'switch',
+            tooltip: "启用 API、密钥与 API 文档地址属于「API 接入」；应用 Token 可调用的权限范围请在应用列表的「应用权限」中配置",
             colProps: {
               span: 24,
             },
@@ -530,6 +557,15 @@ timestamp = 当前时间戳（毫秒）`}
                 : [];
             },
           },
+          {
+            title: "API 文档地址",
+            dataIndex: "api_docs_url",
+            valueType: 'text',
+            colProps: {
+              span: 24,
+            },
+            renderFormItem: () => <ApplicationApiDocsLink />,
+          },
         ],
       },
     ];
@@ -568,4 +604,4 @@ timestamp = 当前时间戳（毫秒）`}
   );
 };
 
-export default Page; 
+export default Page;

@@ -5,6 +5,9 @@ import { clearSsoAuth, getSsoAuth, saveSsoAuth } from './ssoTokenStore';
 
 import { getApiData } from './apiResponse';
 import { normalizeUploadFileId } from './image';
+import type { EffectivePermissions } from '@/services/EADAF/api/userPermissions';
+
+export type { EffectivePermissions };
 
 export interface CurrentUser {
   user_id: string;
@@ -17,9 +20,9 @@ export interface CurrentUser {
   status: 'ACTIVE' | 'DISABLED' | 'LOCKED' | 'ARCHIVED';
   department_id: string | null;
   must_change_password?: boolean;
-  /** 用户角色 id 列表（用于按 access_restriction 过滤菜单/按钮可见性） */
+  /** 用户角色 id 列表（旧字段，仅兼容旧权限判定与旧接口） */
   role_ids?: string[];
-  /** 用户角色 code 列表（含 SUPER_ADMIN 时拥有全部权限） */
+  /** 用户角色 code 列表（旧字段；新权限判定以 /auth/me/permissions 为准） */
   role_codes?: string[];
   /** 三员身份；空为普通用户。开关关闭时不参与判断 */
   three_member_role?: 'system_admin' | 'security_admin' | 'auditor' | null;
@@ -59,9 +62,36 @@ export function parseAuthUser(response: unknown): CurrentUser | undefined {
   };
 }
 
-/** 是否为超级管理员（默认拥有全部权限，不受 access_restriction 限制） */
-export function isSuperAdmin(user?: CurrentUser | null): boolean {
+/**
+ * 是否为超级管理员。
+ * 新权限模型以 `/auth/me/permissions` 返回的 `superAdmin` 为准；
+ * 未提供 effectivePermissions 时保留旧字段推断，兼容旧调用方。
+ */
+export function isSuperAdmin(
+  user?: CurrentUser | null,
+  effectivePermissions?: Pick<EffectivePermissions, 'superAdmin'> | null,
+): boolean {
+  if (effectivePermissions) return Boolean(effectivePermissions.superAdmin);
   return Boolean(user?.role_codes?.includes('SUPER_ADMIN'));
+}
+
+/** 判断当前用户有效权限码是否包含指定 code（任意命中）；仅用于前端显隐 */
+export function hasEffectivePermission(
+  effectivePermissions: EffectivePermissions | null | undefined,
+  code?: string | string[] | null,
+): boolean {
+  if (!code || (Array.isArray(code) && code.length === 0)) return true;
+  if (!effectivePermissions) return false;
+  if (effectivePermissions.superAdmin) return true;
+  const wanted = Array.isArray(code) ? code : [code];
+  const owned = new Set<string>([
+    ...(effectivePermissions.codes || []),
+    ...(effectivePermissions.menuCodes || []),
+    ...(effectivePermissions.actionCodes || []),
+    ...(effectivePermissions.platformApiCodes || []),
+    ...(effectivePermissions.businessApiCodes || []),
+  ]);
+  return wanted.some((item) => owned.has(item));
 }
 
 export function isAuthCheckSuccess(response: unknown): boolean {

@@ -990,7 +990,7 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
                 }}
               />
             ) : (
-              <Text type="secondary">暂无已授权的业务 API 域，请在应用 API 配置中勾选可访问域</Text>
+              <Text type="secondary">暂无已授权的业务数据 API 域，请在应用列表的「应用权限」中勾选可访问域</Text>
             )
           ) : tab === 'builtin' ? (
             builtinTreeNodes.length ? (
@@ -1006,7 +1006,7 @@ const ApplicationPublicApiCatalogPage: React.FC = () => {
                 }}
               />
             ) : (
-              <Text type="secondary">暂无已授权的内置 API，请在应用 API 配置中勾选可访问内置 API</Text>
+              <Text type="secondary">暂无已授权的平台接口，请在应用列表的「应用权限」中勾选可访问的平台接口</Text>
             )
           ) : collectionTreeNodes.length ? (
             <Tree
