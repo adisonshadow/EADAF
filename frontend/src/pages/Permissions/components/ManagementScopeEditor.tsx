@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Checkbox, Input, Select, Space, TreeSelect, Typography } from 'antd';
+import { Alert, Button, Checkbox, Input, Select, Space, TreeSelect, Typography } from 'antd';
 import { useApplicationOptions } from '@/hooks/useApplicationOptions';
 import { useDepartmentOptions } from '@/hooks/useDepartmentOptions';
 import type {
@@ -53,6 +53,11 @@ export interface ManagementScopeEditorProps {
   onChange?: (next: ManagementScope) => void;
   /** 全量权限目录，用于“应用权限上限”选项 */
   catalogItems?: ScopeCatalogItem[];
+  /** 目录正在按需加载（管理范围编辑器首次打开时） */
+  catalogLoading?: boolean;
+  /** 按需加载目录失败时的错误文案 */
+  catalogError?: string | null;
+  onRetryCatalog?: () => void;
   disabled?: boolean;
 }
 
@@ -65,6 +70,9 @@ const ManagementScopeEditor: React.FC<ManagementScopeEditorProps> = ({
   value,
   onChange,
   catalogItems = [],
+  catalogLoading,
+  catalogError,
+  onRetryCatalog,
   disabled,
 }) => {
   const { applicationOptions, applicationOptionsLoading } = useApplicationOptions();
@@ -294,6 +302,7 @@ const ManagementScopeEditor: React.FC<ManagementScopeEditorProps> = ({
             maxTagCount="responsive"
             style={{ width: '100%' }}
             placeholder="选择允许配置给应用的业务 API / 平台接口"
+            loading={catalogLoading}
             options={ceilingOptions}
             value={selectedCeilingValues}
             disabled={disabled}
@@ -311,6 +320,22 @@ const ManagementScopeEditor: React.FC<ManagementScopeEditorProps> = ({
               emitPatch('appPermissionCeiling', refs);
             }}
           />
+          {catalogError ? (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginTop: 6 }}
+              message="权限目录加载失败，应用权限上限的可选项可能不完整"
+              description={catalogError}
+              action={
+                onRetryCatalog ? (
+                  <Button size="small" onClick={onRetryCatalog}>
+                    重试
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : null}
         </div>
 
         <div>

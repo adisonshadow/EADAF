@@ -3,7 +3,8 @@
 /**
  * 用户权限 v3 控制器：
  * - GET  /api/v1/auth/me/permissions（本人静态有效权限，旧前端兼容）
- * - GET  /api/v1/user-permissions/catalog
+ * - GET  /api/v1/user-permissions/catalog（支持 domain/search/scopeCode/page/pageSize）
+ * - GET  /api/v1/user-permissions/catalog/business-groups（业务 API 分组汇总）
  * - GET  /api/v1/user-permissions/effective?userId=... | ?roleId=...
  * - POST /api/v1/user-permissions/grants/batch
  */
@@ -39,6 +40,27 @@ function isNonUserCredential(ctx) {
   );
 }
 
+/** 重复 query 参数（?a=1&a=2）取第一个值；其余原样返回 */
+function firstQueryValue(value) {
+  if (Array.isArray(value)) return value.length ? value[0] : '';
+  return value;
+}
+
+/**
+ * 读取字符串型 query：校验为字符串并 trim，空串视为未传（返回 null）。
+ * 支持按顺序尝试主参数名与别名（如 scopeCode / scope_code）。
+ */
+function readQueryString(ctx, ...keys) {
+  const query = ctx.query || {};
+  for (const key of keys) {
+    const value = firstQueryValue(query[key]);
+    if (typeof value !== 'string') continue;
+    const trimmed = value.trim();
+    if (trimmed) return trimmed;
+  }
+  return null;
+}
+
 class UserPermissionController {
   static async getMyPermissions(ctx) {
     try {
@@ -70,10 +92,26 @@ class UserPermissionController {
   static async getCatalog(ctx) {
     try {
       const rawTypes = ctx.query.types || ctx.query.type || null;
-      const data = await userPermissionService.getCatalog({ types: rawTypes });
+      const data = await userPermissionService.getCatalog({
+        types: rawTypes,
+        domain: readQueryString(ctx, 'domain'),
+        search: readQueryString(ctx, 'search'),
+        scopeCode: readQueryString(ctx, 'scopeCode', 'scope_code'),
+        page: readQueryString(ctx, 'page'),
+        pageSize: readQueryString(ctx, 'pageSize', 'page_size'),
+      });
       sendOk(ctx, data);
     } catch (error) {
       sendError(ctx, error, '获取权限目录失败');
+    }
+  }
+
+  static async getBusinessGroups(ctx) {
+    try {
+      const data = await userPermissionService.getBusinessApiGroups();
+      sendOk(ctx, data);
+    } catch (error) {
+      sendError(ctx, error, '获取业务 API 分组汇总失败');
     }
   }
 

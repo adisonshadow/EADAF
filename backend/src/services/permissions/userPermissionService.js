@@ -7,7 +7,8 @@
  * - getEffectiveCodesForUser(userId, { appId? }) → Set<string>
  * - hasPermission(userId, scopeType, scopeCode, opts?) / hasBusinessApi(...) / hasCapability(userId, code, context?)
  * - getEffectiveForUser(userId, opts?) / getEffectiveForRole(roleId)
- * - getCatalog({ types }) / getMyPermissions(userId) / listGrants(filter) / getAppBoundOrgScopeCodes()
+ * - getCatalog({ types, domain, search, scopeCode, page, pageSize }) / getBusinessApiGroups()
+ *   / getMyPermissions(userId) / listGrants(filter) / getAppBoundOrgScopeCodes()
  * - getManagementScope(userId, code) / getAppPermissionCeiling(userId, capabilityCode)
  * - assertCanManageApplication(userId, applicationId, opts?)
  * - applyGrantChanges(actor, items, opts?) / syncRolePermissionsToGrants(roleId, opts?)
@@ -42,6 +43,8 @@ const {
 const {
   buildScopeIndex,
   buildCatalogItems,
+  paginateCatalogItems,
+  summarizeBusinessApiGroups,
   listPlatformApiScopes,
   getScopeMeta: getPlatformScopeMeta,
   isAdminCapability,
@@ -852,10 +855,27 @@ async function assertCanManageApplication(userId, applicationId, opts = {}) {
   return { applicationId: String(applicationId), legacyExempt, ceiling, superAdmin: false };
 }
 
+/** 目录 query 值是否“已传”（空串/空白视为未传；非法非空值交由分页函数回退默认值） */
+function hasCatalogQueryValue(value) {
+  return value !== undefined && value !== null && String(value).trim() !== '';
+}
+
 /**
  * 权限目录（含 grants 与名称解析）。
+ *
+ * - domain 仅约束 BUSINESS_API（精确匹配 scope_code || 'business_api'）；
+ * - search / scopeCode 对全部类型生效；
+ * - 仅当传入 page / pageSize 时启用分页（page 从 1 开始，pageSize 默认 20、上限 200）；
+ *   未传分页参数时仍返回全部匹配 items，并附带 total（旧前端只读 items，多余字段兼容）。
  */
-async function getCatalog({ types = null } = {}) {
+async function getCatalog({
+  types = null,
+  domain = null,
+  search = null,
+  scopeCode = null,
+  page = null,
+  pageSize = null,
+} = {}) {
   const ref = await loadReferenceData({ fresh: true });
   const grants = await decorateGrants(ref.grants);
   const items = buildCatalogItems({
@@ -864,8 +884,27 @@ async function getCatalog({ types = null } = {}) {
     dependencyRows: ref.dependencyRows,
     grants,
     types,
+    domain,
+    search,
+    scopeCode,
   });
-  return { items };
+  // 非空即视为“传了分页参数”；page=abc / 0 等非法值由 paginateCatalogItems 回退默认值
+  if (!hasCatalogQueryValue(page) && !hasCatalogQueryValue(pageSize)) {
+    return { items, total: items.length };
+  }
+  return paginateCatalogItems(items, { page, pageSize });
+}
+
+/**
+ * 业务 API 分组汇总（多级 + 展开懒加载的第一、二层）：
+ * 只从 businessApiRows + grants 聚合，不解析 grant 主体名称（不调用 decorateGrants）。
+ */
+async function getBusinessApiGroups() {
+  const ref = await loadReferenceData({ fresh: true });
+  return summarizeBusinessApiGroups({
+    businessApiRows: ref.businessApiRows,
+    grants: ref.grants,
+  });
 }
 
 /**
@@ -1519,6 +1558,7 @@ module.exports = {
   getEffectiveForRole,
   getMyPermissions,
   getCatalog,
+  getBusinessApiGroups,
   getScopeMetadata,
   listGrants,
   getAppBoundOrgScopeCodes,

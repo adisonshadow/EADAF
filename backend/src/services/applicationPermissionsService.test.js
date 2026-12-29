@@ -760,3 +760,25 @@ test('读视图：系统应用 EADAF 返回全量只读', async () => {
   assert.deepEqual(summary.outboundWebhooks, ['crm.customer.changed']);
   assert.deepEqual(summary.legacyExempt, []);
 });
+
+test('列表角标计数：按应用统计 BUSINESS_API 行，忽略其他类型与未请求应用', () => {
+  const counts = svc.buildBusinessApiPermissionCounts(
+    ['app-1', 'app-2', 'app-3', ' app-1 ', ''],
+    [
+      { application_id: 'app-1', scope_type: 'BUSINESS_API' },
+      { applicationId: 'app-1', scopeType: 'business_api' },
+      { application_id: 'app-1', scope_type: 'PLATFORM_API' },
+      { application_id: 'app-2', scope_type: 'BUSINESS_API' },
+      { application_id: 'app-3', scopeType: 'PLATFORM_API' },
+      { application_id: 'ghost', scope_type: 'BUSINESS_API' },
+    ],
+  );
+
+  // 传入的应用全部初始化；无 BUSINESS_API 行的 app-3 计为 0，未请求的 ghost 不出现
+  assert.deepEqual(
+    [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0])),
+    [['app-1', 2], ['app-2', 1], ['app-3', 0]],
+  );
+  assert.equal(svc.buildBusinessApiPermissionCounts([], []).size, 0);
+  assert.equal(svc.buildBusinessApiPermissionCounts(undefined, undefined).size, 0);
+});

@@ -16,6 +16,14 @@ export interface Role {
   _searchText?: string;
   children?: Role[];
   permissions?: Permission[];
+  /** 已绑定的平台应用（角色可被这些应用在创建/编辑用户时分配） */
+  applications?: Array<{
+    application_id: string;
+    code?: string;
+    name?: string;
+    status?: string;
+  }>;
+  application_ids?: string[];
 }
 
 export interface RoleResponse {
@@ -31,4 +39,4 @@ export interface RoleDetailResponse {
   code: number;
   message: string;
   data: Role;
-} 
+}

@@ -105,6 +105,47 @@ function normalizeScopeTypes(types) {
   return list.length ? [...new Set(list)] : null;
 }
 
+/** 目录分页默认页大小与上限（GET /user-permissions/catalog） */
+const CATALOG_DEFAULT_PAGE_SIZE = 20;
+const CATALOG_MAX_PAGE_SIZE = 200;
+
+/**
+ * 归一化目录过滤条件：去空白，空串视为未传。
+ * search 统一转小写做大小写不敏感子串匹配。
+ */
+function normalizeCatalogFilters({ domain = null, search = null, scopeCode = null } = {}) {
+  const toText = (value) => (value === undefined || value === null ? '' : String(value).trim());
+  const searchText = toText(search).toLowerCase();
+  return {
+    domain: toText(domain) || null,
+    search: searchText || null,
+    scopeCode: toText(scopeCode) || null,
+  };
+}
+
+/** 任一字段（名称/编码/描述/域）包含搜索词即命中；searchLower 为空表示不过滤 */
+function matchesCatalogSearch(fields, searchLower) {
+  if (!searchLower) return true;
+  for (const field of fields) {
+    if (String(field === undefined || field === null ? '' : field).toLowerCase().includes(searchLower)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 业务 API 域名：行上的 scope_code，缺省回退 business_api */
+function businessApiDomain(row) {
+  return (row && row.scope_code) || 'business_api';
+}
+
+/** 域名第一段；无冒号时整段作为前缀 */
+function businessApiDomainPrefix(domain) {
+  const text = String(domain === undefined || domain === null ? '' : domain);
+  const idx = text.indexOf(':');
+  return idx === -1 ? text : text.slice(0, idx);
+}
+
 /** 平台接口目录（builtin + console），按 code 排序稳定输出 */
 function listPlatformApiScopes({ includeConsole = true, appGrantableOnly = false } = {}) {
   const items = [];
@@ -256,6 +297,9 @@ function normalizeGrantEntry(entry) {
  * @param {Array} [input.dependencyRows] user_permission_dependencies 行（缺省用代码清单）
  * @param {Array} [input.grants] user_permission_grants 行（已解析名称）
  * @param {string[]|string} [input.types] MENU,BUTTON,PLATFORM_API,BUSINESS_API
+ * @param {string} [input.domain] 仅 BUSINESS_API：精确匹配业务 API 的 domain（scope_code || 'business_api'）
+ * @param {string} [input.search] 全部类型：名称/编码/描述/域 大小写不敏感子串
+ * @param {string} [input.scopeCode] 全部类型：精确匹配 scopeCode
  * @returns {Array} ScopeCatalogItem[]
  */
 function buildCatalogItems({
@@ -264,8 +308,12 @@ function buildCatalogItems({
   dependencyRows = null,
   grants = [],
   types = null,
+  domain = null,
+  search = null,
+  scopeCode = null,
 } = {}) {
   const typeFilter = normalizeScopeTypes(types);
+  const filters = normalizeCatalogFilters({ domain, search, scopeCode });
   const depMap = buildDependencyMap(
     dependencyRows || require('./dependencies').listDependencyRows(),
   );
@@ -284,6 +332,12 @@ function buildCatalogItems({
       if (scopeType !== 'MENU' && scopeType !== 'BUTTON') continue;
       if (typeFilter && !typeFilter.includes(scopeType)) continue;
       const code = row.code;
+      // 过滤放在构造 item 之前：不匹配的行不产生目录对象与依赖/摘要计算
+      if (filters.scopeCode && String(code) !== filters.scopeCode) continue;
+      if (!matchesCatalogSearch(
+        [row.description || code, code, row.description, String(code).split(':')[0] || scopeType.toLowerCase()],
+        filters.search,
+      )) continue;
       const key = scopeKey(scopeType, code);
       const scopeGrants = grantsByKey.get(key) || [];
       items.push({
@@ -309,6 +363,11 @@ function buildCatalogItems({
 
   if (!typeFilter || typeFilter.includes('PLATFORM_API')) {
     for (const meta of listPlatformApiScopes({ includeConsole: true })) {
+      if (filters.scopeCode && meta.scopeCode !== filters.scopeCode) continue;
+      if (!matchesCatalogSearch(
+        [meta.name, meta.label, meta.scopeCode, meta.description, meta.domain],
+        filters.search,
+      )) continue;
       const key = scopeKey('PLATFORM_API', meta.scopeCode);
       const scopeGrants = grantsByKey.get(key) || [];
       items.push({
@@ -334,6 +393,14 @@ function buildCatalogItems({
   if (!typeFilter || typeFilter.includes('BUSINESS_API')) {
     for (const row of businessApiRows) {
       const code = row.code;
+      const domainText = businessApiDomain(row);
+      // domain 仅约束 BUSINESS_API；search/scopeCode 对三类数据统一生效
+      if (filters.domain && domainText !== filters.domain) continue;
+      if (filters.scopeCode && String(code) !== filters.scopeCode) continue;
+      if (!matchesCatalogSearch(
+        [row.name || code, code, row.description, domainText],
+        filters.search,
+      )) continue;
       const key = scopeKey('BUSINESS_API', code);
       const scopeGrants = grantsByKey.get(key) || [];
       const status = row.status === 'disabled' ? 'DISABLED' : 'ACTIVE';
@@ -343,7 +410,7 @@ function buildCatalogItems({
         name: row.name || code,
         label: row.name || code,
         description: row.description || '',
-        domain: row.scope_code || 'business_api',
+        domain: domainText,
         status,
         adminCapability: false,
         appGrantable: true,
@@ -358,6 +425,103 @@ function buildCatalogItems({
   }
 
   return items;
+}
+
+function normalizeCatalogPositiveInt(value, fallback) {
+  if (value === undefined || value === null || value === '') return fallback;
+  if (typeof value === 'boolean') return fallback;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  const int = Math.floor(parsed);
+  return int >= 1 ? int : fallback;
+}
+
+/**
+ * 目录分页（纯函数）：page 从 1 开始，非法值回退 1；pageSize 默认 20、上限 200。
+ * 越界页返回空 items，但 total 仍为过滤后的完整数量。
+ */
+function paginateCatalogItems(items, { page, pageSize } = {}) {
+  const list = Array.isArray(items) ? items : [];
+  const safePage = normalizeCatalogPositiveInt(page, 1);
+  const requestedPageSize = normalizeCatalogPositiveInt(pageSize, CATALOG_DEFAULT_PAGE_SIZE);
+  const safePageSize = Math.min(requestedPageSize, CATALOG_MAX_PAGE_SIZE);
+  const start = (safePage - 1) * safePageSize;
+  return {
+    items: list.slice(start, start + safePageSize),
+    total: list.length,
+    page: safePage,
+    pageSize: safePageSize,
+  };
+}
+
+/**
+ * 业务 API 分组汇总（纯函数，不解析 grant 主体名称）。
+ *
+ * - domain = row.scope_code || 'business_api'；prefix = domain 第一个冒号前的部分（无冒号则为整个 domain）；
+ * - grantedApiCount：该域下“至少存在一条 BUSINESS_API grant”的 API 数（任何来源类型都算）；
+ * - grantedDomainCount：grantedApiCount > 0 的域数；
+ * - groups 按 prefix、domains 按 domain 做 localeCompare 排序。
+ *
+ * @param {{ businessApiRows?: Array, grants?: Array }} [input]
+ * @returns {{ groups: Array, totalApis: number, totalDomains: number }}
+ */
+function summarizeBusinessApiGroups({ businessApiRows = [], grants = [] } = {}) {
+  // 只有 BUSINESS_API 类型的 grant 才算“已开通”；其他类型即便 code 相同也不计入
+  const grantedBusinessApiCodes = new Set();
+  for (const grant of grants || []) {
+    if (!grant) continue;
+    const scopeType = String(grant.scopeType || grant.scope_type || '').toUpperCase();
+    if (scopeType !== 'BUSINESS_API') continue;
+    const scopeCode = grant.scopeCode !== undefined ? grant.scopeCode : grant.scope_code;
+    if (scopeCode === undefined || scopeCode === null || scopeCode === '') continue;
+    grantedBusinessApiCodes.add(String(scopeCode));
+  }
+
+  const domainsByPrefix = new Map();
+  let totalApis = 0;
+  let totalDomains = 0;
+  for (const row of businessApiRows || []) {
+    if (!row) continue;
+    const domain = businessApiDomain(row);
+    const prefix = businessApiDomainPrefix(domain);
+    let domains = domainsByPrefix.get(prefix);
+    if (!domains) {
+      domains = new Map();
+      domainsByPrefix.set(prefix, domains);
+    }
+    let summary = domains.get(domain);
+    if (!summary) {
+      summary = { domain, apiCount: 0, grantedApiCount: 0 };
+      domains.set(domain, summary);
+      totalDomains += 1;
+    }
+    summary.apiCount += 1;
+    totalApis += 1;
+    if (grantedBusinessApiCodes.has(String(row.code))) summary.grantedApiCount += 1;
+  }
+
+  const groups = [...domainsByPrefix.entries()].map(([prefix, domainMap]) => {
+    const domains = [...domainMap.values()].sort((a, b) => a.domain.localeCompare(b.domain));
+    let apiCount = 0;
+    let grantedApiCount = 0;
+    let grantedDomainCount = 0;
+    for (const entry of domains) {
+      apiCount += entry.apiCount;
+      grantedApiCount += entry.grantedApiCount;
+      if (entry.grantedApiCount > 0) grantedDomainCount += 1;
+    }
+    return {
+      prefix,
+      apiCount,
+      domainCount: domains.length,
+      grantedApiCount,
+      grantedDomainCount,
+      domains,
+    };
+  });
+  groups.sort((a, b) => a.prefix.localeCompare(b.prefix));
+
+  return { groups, totalApis, totalDomains };
 }
 
 /**
@@ -407,12 +571,16 @@ module.exports = {
   isAppGrantable,
   scopeKey,
   normalizeScopeTypes,
+  CATALOG_DEFAULT_PAGE_SIZE,
+  CATALOG_MAX_PAGE_SIZE,
   listPlatformApiScopes,
   getPlatformApiScopeMeta,
   getScopeMeta,
   summarizeGrants,
   normalizeGrantEntry,
   buildCatalogItems,
+  paginateCatalogItems,
+  summarizeBusinessApiGroups,
   buildScopeIndex,
   dependencyKey,
 };

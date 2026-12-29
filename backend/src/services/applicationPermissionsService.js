@@ -1287,6 +1287,56 @@ async function hasBusinessApiPermission(applicationOrId, apiCode) {
   return codes.includes(code);
 }
 
+/**
+ * 列表角标用纯函数：按应用统计已保存的 BUSINESS_API 权限数量。
+ * - 传入的应用即使没有权限行也初始化为 0，便于区分「0 条」与「未统计」；
+ * - 只统计传入应用、只统计 BUSINESS_API，其他范围与未知应用忽略。
+ * @param {string[]} applicationIds
+ * @param {Array<{application_id?:string, applicationId?:string, scope_type?:string, scopeType?:string}>} permissionRows
+ * @returns {Map<string, number>}
+ */
+function buildBusinessApiPermissionCounts(applicationIds = [], permissionRows = []) {
+  const counts = new Map();
+  for (const rawId of applicationIds || []) {
+    const id = String(rawId || '').trim();
+    if (id) counts.set(id, 0);
+  }
+  for (const row of permissionRows || []) {
+    const id = String(row?.applicationId ?? row?.application_id ?? '').trim();
+    if (!counts.has(id)) continue;
+    const scopeType = String(row?.scopeType ?? row?.scope_type ?? '').trim().toUpperCase();
+    if (scopeType !== SCOPE_TYPE.BUSINESS_API) continue;
+    counts.set(id, counts.get(id) + 1);
+  }
+  return counts;
+}
+
+/**
+ * 批量统计应用已保存的业务数据 API 权限数量（应用列表「应用权限」按钮角标用）。
+ * 查询失败时返回 null，由调用方省略字段而不影响列表加载。
+ * @param {string[]} applicationIds
+ * @returns {Promise<Map<string, number>|null>}
+ */
+async function countBusinessApiPermissionsByApplication(applicationIds = []) {
+  const ids = [...new Set((applicationIds || []).map((id) => String(id || '').trim()).filter(Boolean))];
+  if (!ids.length) return new Map();
+  try {
+    const Model = getApplicationPermissionModel();
+    const rows = await Model.findAll({
+      attributes: ['application_id', 'scope_type'],
+      where: {
+        application_id: { [Op.in]: ids },
+        scope_type: SCOPE_TYPE.BUSINESS_API,
+      },
+      raw: true,
+    });
+    return buildBusinessApiPermissionCounts(ids, rows);
+  } catch (error) {
+    logger.warn('统计应用业务 API 权限数量失败，应用列表不展示角标', { error: error.message });
+    return null;
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* 保存（事务）                                                        */
 /* ------------------------------------------------------------------ */
@@ -1693,6 +1743,8 @@ module.exports = {
   listApplicationPermissionCodes,
   getApplicationBusinessApiCodes,
   hasBusinessApiPermission,
+  buildBusinessApiPermissionCounts,
+  countBusinessApiPermissionsByApplication,
   syncLegacyScopeFields,
   saveApplicationPermissionPlan,
   resolveOperatorFromCtx,

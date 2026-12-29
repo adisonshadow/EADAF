@@ -92,6 +92,8 @@ declare namespace API {
     role_ids?: string[];
     /** 是否已生成应用统一密钥（密钥本身只回显掩码） */
     secret_configured?: boolean;
+    /** 已保存的业务数据 API 权限数量（应用列表返回；系统应用 EADAF 不返回） */
+    business_api_permission_count?: number;
     /** 应用描述 */
     description?: string;
     /** 创建时间 */
@@ -599,6 +601,10 @@ declare namespace API {
     deleted_at?: string;
     /** 角色权限列表 */
     permissions?: Permission[];
+    /** 已绑定的平台应用（角色被这些应用用于创建/编辑用户） */
+    applications?: Application[];
+    /** 已绑定的平台应用 ID */
+    application_ids?: string[];
   };
 
   type RoleListResponse = {

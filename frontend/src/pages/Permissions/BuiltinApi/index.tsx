@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   PageContainer,
   type ProColumns,
@@ -7,9 +7,8 @@ import { Alert, Button, Space, Tabs, Tag, Typography } from 'antd';
 import { useLocation } from 'react-router-dom';
 import { message } from '@/utils/antdAppApis';
 import {
-  BlockOutlined,
-  KeyOutlined,
-  SafetyCertificateOutlined,
+  UnlockOutlined,
+  LockOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
 import {
@@ -43,7 +42,7 @@ import { isCatalogActive } from '../utils/grants';
 
 const { Text } = Typography;
 
-const ALL_SCOPE_TYPES: ScopeType[] = ['MENU', 'BUTTON', 'PLATFORM_API', 'BUSINESS_API'];
+const PLATFORM_SCOPE_TYPES: ScopeType[] = ['PLATFORM_API'];
 
 const METHOD_COLORS: Record<string, string> = {
   GET: 'blue',
@@ -137,14 +136,17 @@ const BuiltinApiPage: React.FC = () => {
   const [rows, setRows] = useState<BuiltinApiItem[]>([]);
   const [catalogItems, setCatalogItems] = useState<ScopeCatalogItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [builtinError, setBuiltinError] = useState<string | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [expandedRowKeys, setExpandedRowKeys] = useState<React.Key[]>([]);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [grantDrawer, setGrantDrawer] = useState<{
     mode: GrantDrawerMode;
     targets: ScopeCatalogItem[];
   } | null>(null);
   const [effectiveOpen, setEffectiveOpen] = useState(false);
+  const platformRequestedRef = useRef(false);
 
   const readOnly = useSecurityAdminReadOnly();
   const canGrantAction = usePermission('permission:grant') && !readOnly;
@@ -169,15 +171,20 @@ const BuiltinApiPage: React.FC = () => {
 
   const loadBuiltinApis = useCallback(async () => {
     setLoading(true);
+    setBuiltinError(null);
     try {
       const res = await getBuiltinApis();
       if (isApiSuccess(res)) {
         setRows(getApiData<{ items?: BuiltinApiItem[] }>(res)?.items || []);
       } else {
-        message.error(res?.message || '加载平台接口失败');
+        const errorMessage = getApiErrorMessage(res, '加载平台接口失败');
+        setBuiltinError(errorMessage);
+        message.error(errorMessage);
       }
-    } catch {
-      message.error('加载平台接口失败');
+    } catch (error) {
+      const errorMessage = formatRequestError(error, '加载平台接口失败');
+      setBuiltinError(errorMessage);
+      message.error(errorMessage);
     } finally {
       setLoading(false);
     }
@@ -188,7 +195,7 @@ const BuiltinApiPage: React.FC = () => {
     setCatalogError(null);
     try {
       const res = await getUserPermissionCatalog(
-        { types: ALL_SCOPE_TYPES },
+        { types: PLATFORM_SCOPE_TYPES },
         { skipErrorHandler: true },
       );
       if (!isApiSuccess(res)) {
@@ -206,10 +213,13 @@ const BuiltinApiPage: React.FC = () => {
     }
   }, []);
 
+  // 只有切到「平台接口权限」页签时才加载；业务 API 页签完全不请求平台接口数据。
   useEffect(() => {
+    if (activeTab !== 'platform' || platformRequestedRef.current) return;
+    platformRequestedRef.current = true;
     void loadBuiltinApis();
     void loadCatalog();
-  }, [loadBuiltinApis, loadCatalog]);
+  }, [activeTab, loadBuiltinApis, loadCatalog]);
 
   const leafRowMap = useMemo(() => {
     const map = new Map<string, BuiltinApiTreeRow>();
@@ -245,9 +255,11 @@ const BuiltinApiPage: React.FC = () => {
     const item = catalogByCode.get(record.code);
     if (!item) {
       message.warning(
-        catalogError
-          ? '权限目录加载失败，暂不能开通平台接口'
-          : '权限目录未收录该平台接口，暂不能开通',
+        catalogLoading
+          ? '权限目录加载中，请稍后再试'
+          : catalogError
+            ? '权限目录加载失败，暂不能开通平台接口'
+            : '权限目录未收录该平台接口，暂不能开通',
       );
       return;
     }
@@ -266,9 +278,11 @@ const BuiltinApiPage: React.FC = () => {
       .filter((item) => isCatalogActive(item));
     if (!targets.length) {
       message.warning(
-        catalogError
-          ? '权限目录加载失败，暂不能批量开通'
-          : '该域暂无可开通的平台接口（权限目录未收录或已停用）',
+        catalogLoading
+          ? '权限目录加载中，请稍后再试'
+          : catalogError
+            ? '权限目录加载失败，暂不能批量开通'
+            : '该域暂无可开通的平台接口（权限目录未收录或已停用）',
       );
       return;
     }
@@ -297,9 +311,9 @@ const BuiltinApiPage: React.FC = () => {
         return (
           <TableActions>
             <TableActionButton
-              title="批量开通权限（域内全部接口，仅追加来源）"
+              title="批量开通权限（当前分组下全部权限项，仅追加来源）"
               key="domain-batch"
-              icon={<BlockOutlined />}
+              icon={<UnlockOutlined />}
               onClick={() => openDomainBatch(record)}
             />
           </TableActions>
@@ -320,7 +334,7 @@ const BuiltinApiPage: React.FC = () => {
                   : '开通权限'
             }
             key="grant"
-            icon={<KeyOutlined />}
+            icon={<UnlockOutlined />}
             disabled={disabled}
             onClick={() => openSingleGrant(record)}
           />
@@ -379,6 +393,12 @@ const BuiltinApiPage: React.FC = () => {
       width: 240,
       render: (_, record) => {
         if (!record.routePath) {
+          if (catalogLoading && catalogItems.length === 0) {
+            return <Tag color="default">加载中...</Tag>;
+          }
+          if (catalogError && catalogItems.length === 0) {
+            return <Tag color="default">目录不可用</Tag>;
+          }
           const leaves = collectLeafRows(record);
           const items = leaves
             .map((leaf) => catalogByCode.get(leaf.code))
@@ -428,6 +448,23 @@ const BuiltinApiPage: React.FC = () => {
           }
         />
       ) : null}
+      {builtinError ? (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="平台接口清单加载失败，接口树暂不可用"
+          description={builtinError}
+          action={
+            <Button size="small" onClick={() => void loadBuiltinApis()}>
+              重试
+            </Button>
+          }
+        />
+      ) : null}
+      <Text type="secondary" style={{ display: 'block', marginBottom: 8, fontSize: 12 }}>
+        接口按「域 → 资源」分组并默认收起；展开对应分组时才显示接口明细，支持按分组批量开通。
+      </Text>
       <UnifiedProTable<BuiltinApiTreeRow>
         headerTitle="平台接口权限"
         rowKey="key"
@@ -438,7 +475,10 @@ const BuiltinApiPage: React.FC = () => {
         pagination={false}
         scroll={{ x: 'max-content' }}
         options={DEFAULT_PRO_TABLE_OPTIONS}
-        expandable={{ defaultExpandAllRows: true }}
+        expandable={{
+          expandedRowKeys,
+          onExpandedRowsChange: (keys) => setExpandedRowKeys([...keys]),
+        }}
         rowSelection={
           canGrantAction
             ? {
@@ -455,7 +495,7 @@ const BuiltinApiPage: React.FC = () => {
             ? [
                 <Button
                   key="batch-add"
-                  icon={<SafetyCertificateOutlined />}
+                  icon={<UnlockOutlined />}
                   disabled={selectedRowKeys.length === 0}
                   onClick={() => openBatch('batch-add')}
                 >
@@ -464,7 +504,7 @@ const BuiltinApiPage: React.FC = () => {
                 <Button
                   key="batch-remove"
                   danger
-                  icon={<SafetyCertificateOutlined />}
+                  icon={<LockOutlined />}
                   disabled={selectedRowKeys.length === 0}
                   onClick={() => openBatch('batch-remove')}
                 >
@@ -504,10 +544,6 @@ const BuiltinApiPage: React.FC = () => {
             label: '业务 API 用户权限',
             children: (
               <BusinessApiPermissions
-                catalogItems={catalogItems}
-                loading={catalogLoading}
-                error={catalogError}
-                onReload={loadCatalog}
                 canGrant={canGrantAction}
                 canViewEffective={canViewEffective}
                 focusScopeCode={focusScopeCode}
@@ -522,7 +558,6 @@ const BuiltinApiPage: React.FC = () => {
           open
           mode={grantDrawer.mode}
           targets={grantDrawer.targets}
-          catalogItems={catalogItems}
           onClose={() => setGrantDrawer(null)}
           onSuccess={handleGrantSuccess}
         />

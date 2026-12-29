@@ -117,6 +117,25 @@ function attachApplicationRoles(data, roles) {
   };
 }
 
+/**
+ * 应用列表项：附带已保存的业务数据 API 权限数量，供「应用权限」按钮的未配置角标使用。
+ * 系统内置应用 EADAF 拥有全部权限，不返回该字段；统计失败时也不返回，不影响列表加载。
+ */
+async function serializeApplicationListItems(rows) {
+  const items = (rows || []).map(toPublicApplication);
+  const targetIds = items
+    .filter((item) => item.code !== SYSTEM_APPLICATION_CODE && item.application_id)
+    .map((item) => String(item.application_id));
+  if (!targetIds.length) return items;
+  const counts = await appPermissions.countBusinessApiPermissionsByApplication(targetIds);
+  if (!counts) return items;
+  return items.map((item) => (
+    item.code === SYSTEM_APPLICATION_CODE
+      ? item
+      : { ...item, business_api_permission_count: counts.get(String(item.application_id)) ?? 0 }
+  ));
+}
+
 function normalizeBizdataScopeCodes(value) {
   if (value === undefined) return undefined;
   if (!Array.isArray(value)) {
@@ -739,7 +758,7 @@ class ApplicationController {
           message: 'success',
           data: {
             total: rows.length,
-            items: rows.map(toPublicApplication),
+            items: await serializeApplicationListItems(rows),
             current: 1,
             size: rows.length,
           },
@@ -758,7 +777,7 @@ class ApplicationController {
         message: 'success',
         data: {
           total: count,
-          items: rows.map(toPublicApplication),
+          items: await serializeApplicationListItems(rows),
           current: pageNum,
           size: sizeNum,
         },
