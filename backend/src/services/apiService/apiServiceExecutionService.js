@@ -570,7 +570,7 @@ async function runServiceOperation(serviceId, {
   const executionOptions = await getTestExecutionOptions();
   const serviceForTest = await enrichServiceTableName(service);
 
-  assertAccessAllowed(serviceForTest, authContext, { bypass: bypassAccessControl !== false });
+  await assertAccessAllowed(serviceForTest, authContext, { bypass: bypassAccessControl !== false });
 
   const enabledOps = serviceForTest.enabledOperations || [];
   const op = operation || pickDefaultOperation(enabledOps);

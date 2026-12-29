@@ -54,3 +54,6 @@ migrate-application-roles.sql
 migrate-pcs-roles.sql
 # 三员只读：安全保密管理员在身份与权限 / 系统运维只读；角色、权限写操作改由系统管理员执行
 migrate-security-admin-readonly.sql
+# 权限 v3（Issue #144）：用户权限 grants / 依赖 / 应用权限三张新表 + 菜单/按钮/依赖/初始 duty 来源
+# 旧数据回填由 scripts/backfill-unified-permissions.js 在本 SQL 之后执行
+migrate-user-permissions-v3.sql

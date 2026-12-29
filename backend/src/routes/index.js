@@ -2,6 +2,7 @@ const Router = require('koa-router');
 const roleRoutes = require('./roleRoutes');
 const userRoutes = require('./userRoutes');
 const authRoutes = require('./authRoutes');
+const userPermissionRoutes = require('./userPermissionRoutes');
 const permissionRoutes = require('./permissionRoutes');
 const departmentRoutes = require('./departmentRoutes');
 const captchaRoutes = require('./captchaRoutes');
@@ -441,6 +442,7 @@ const router = new Router();
  */
 
 // 注册各个模块的路由
+router.use(userPermissionRoutes.routes());
 router.use(authRoutes.routes());
 router.use(userRoutes.routes());
 router.use(roleRoutes.routes());
@@ -482,4 +484,4 @@ router.use(appDeploymentRoutes.routes());
 router.use(automationHookRoutes.routes());
 router.use(dashboardRoutes.routes());
 
-module.exports = router; 
+module.exports = router;

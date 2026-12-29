@@ -330,6 +330,24 @@ async function bootstrap() {
     const { attachApiServiceWebSocket } = require('./services/apiService/apiServiceWebSocket');
     const { startHookScheduler } = require('./services/automation/hookScheduler');
     attachApiServiceWebSocket(server);
+    // 权限 v3：SQL 迁移只建表/静态 seed；旧数据回填必须幂等且不阻塞 API 启动。
+    // 升级包只执行 SQL，因此这里补一次启动时回填（已回填会直接跳过）。
+    try {
+      const { runBackfillIfNeeded } = require('../scripts/backfill-unified-permissions');
+      runBackfillIfNeeded({ logger })
+        .then((result) => {
+          if (result && !result.skipped) {
+            logger.info('[permissions-v3] 旧权限数据回填完成', {
+              summary: result.report?.summary || result.summary || null,
+            });
+          }
+        })
+        .catch((error) => {
+          logger.warn('[permissions-v3] 旧权限数据回填失败（不阻塞启动）', { message: error.message });
+        });
+    } catch (error) {
+      logger.warn('[permissions-v3] 回填模块加载失败（不阻塞启动）', { message: error.message });
+    }
     startAutoBackupScheduler();
     startTusCleanupScheduler();
     recoverPendingFinalizes().catch((error) => {

@@ -1,8 +1,12 @@
 const Router = require('koa-router');
 const BuiltinApiController = require('../controllers/builtinApiController');
 const auth = require('../middlewares/auth');
-const requireDutyOrSuperAdmin = require('../middlewares/requireDutyOrSuperAdmin');
-const requireBuiltinApiAdmin = requireDutyOrSuperAdmin(['system_admin', 'security_admin']);
+const requireConsoleCapability = require('../middlewares/requireConsoleCapability');
+// 权限 v3（设计 3.9.7）：内置 API 配置归 L1 权限管理能力，不再写死三员职责。
+// 读 = 权限目录/已开通查看能力；写 = 开通/收回能力（初始 seed：system_admin 可写，
+// security_admin 只读，与旧职责保持一致；超管可继续委派给自定义角色）。
+const requireBuiltinApiRead = requireConsoleCapability('console:authorization:permission_grant:read');
+const requireBuiltinApiAdmin = requireConsoleCapability('console:authorization:permission_grant:update');
 
 const { operationAudit } = require('../middlewares/operationAudit');
 const router = new Router({ prefix: '/api/v1/admin/builtin-apis' });
@@ -91,7 +95,7 @@ const router = new Router({ prefix: '/api/v1/admin/builtin-apis' });
  *     responses:
  *       200: { description: 清除成功 }
  */
-router.get('/', auth, requireBuiltinApiAdmin, BuiltinApiController.list);
+router.get('/', auth, requireBuiltinApiRead, BuiltinApiController.list);
 router.put('/batch/access-restriction', auth, requireBuiltinApiAdmin, operationAudit({
   domain: 'system',
   operationType: 'UPDATE',

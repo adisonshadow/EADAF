@@ -966,16 +966,18 @@ class AuthController {
         return;
       }
 
-      // 组织绑定：带应用上下文的令牌（SSO 用户令牌 / ?app=）在读取资料时再校验一次，
-      // 用户被调离绑定组织后，已签发的应用令牌也不能继续用。
-      if (ctx.state.ssoApplicationId) {
+      // 组织绑定：只认验签后令牌声明的可信应用上下文（application_id / OAuth azp·aud 映射）。
+      // `?app=` 与未验签的 ssoApplicationId 不能建立应用维度校验；用户被调离绑定组织后，
+      // 已签发的应用令牌也不能继续用。
+      const trustedApplicationId = ctx.state.trustedApplicationId || null;
+      if (trustedApplicationId) {
         const access = await evaluateUserApplicationAccess({
-          applicationId: ctx.state.ssoApplicationId,
+          applicationId: trustedApplicationId,
           userId: user.user_id,
         });
         if (!access.allowed) {
           logger.warn('auth/check 被应用组织范围拒绝', {
-            application_id: ctx.state.ssoApplicationId,
+            application_id: trustedApplicationId,
             user_id: user.user_id,
             reason: access.reason,
             department_id: access.departmentId,

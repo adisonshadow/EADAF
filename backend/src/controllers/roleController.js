@@ -3,12 +3,17 @@ const { Op } = require('sequelize');
 const { v4: uuidv4 } = require('uuid');
 const jwt = require('jsonwebtoken');
 const config = require('../config');
+const { syncRolePermissionsToGrants } = require('../services/permissions/userPermissionService');
+const iamRootGuard = require('../services/permissions/iamRootGuard');
 
 class RoleController {
   // 创建角色
   static async create(ctx) {
     console.log('创建角色请求体:', JSON.stringify(ctx.request.body, null, 2));
     const { role_name, code, description } = ctx.request.body;
+    if (!(await iamRootGuard.enforce(ctx, () => iamRootGuard.assertRoleCreateAllowed(ctx, { code })))) {
+      return;
+    }
 
     // 验证必填字段
     if (!role_name || !code) {
@@ -237,6 +242,13 @@ class RoleController {
         return;
       }
 
+      if (!(await iamRootGuard.enforce(ctx, () => iamRootGuard.assertRoleMutationAllowed(ctx, role, {
+        action: 'update',
+        nextStatus: status,
+      })))) {
+        return;
+      }
+
       // 记录更新前的数据
       const oldData = {
         role_name: role.role_name,
@@ -294,6 +306,12 @@ class RoleController {
           code: 404,
           message: '角色不存在'
         };
+        return;
+      }
+
+      if (!(await iamRootGuard.enforce(ctx, () => iamRootGuard.assertRoleMutationAllowed(ctx, role, {
+        action: 'delete',
+      })))) {
         return;
       }
 
@@ -358,6 +376,13 @@ class RoleController {
         return;
       }
 
+      if (!(await iamRootGuard.enforce(ctx, () => iamRootGuard.assertRoleMutationAllowed(ctx, role, {
+        action: 'update',
+        nextStatus: role.status,
+      })))) {
+        return;
+      }
+
       // 验证所有权限是否存在
       const permissions = await Permission.findAll({
         where: {
@@ -393,6 +418,16 @@ class RoleController {
         }));
 
         await RolePermission.bulkCreate(rolePermissions, { transaction: t });
+
+        // 权限 v3：旧 role_permissions 仍写（兼容一个版本），同时把 MENU/BUTTON 同步为
+        // subject_type='role' 的 grants；授权上限 / 目标保护由统一引擎校验，失败则整体回滚。
+        await syncRolePermissionsToGrants(role_id, {
+          actor: {
+            userId: ctx.state.user?.user_id || ctx.state.user?.id || null,
+            rootBypass: ctx.state.isDeveloperSecret === true || Boolean(ctx.state.developerSecret),
+          },
+          transaction: t,
+        });
       });
 
       ctx.state.auditContext = {
@@ -408,10 +443,12 @@ class RoleController {
       };
     } catch (error) {
       console.error('分配权限失败:', error);
-      ctx.status = 500;
+      const status = Number(error?.status) || 500;
+      ctx.status = status;
       ctx.body = {
-        code: 500,
-        message: '分配权限失败'
+        code: status,
+        message: status >= 500 ? '分配权限失败' : (error?.message || '分配权限失败'),
+        ...(error?.error_code ? { error_code: error.error_code } : {}),
       };
     }
   }
@@ -441,6 +478,13 @@ class RoleController {
         return;
       }
 
+      if (!(await iamRootGuard.enforce(ctx, () => iamRootGuard.assertRoleMutationAllowed(ctx, role, {
+        action: 'update',
+        nextStatus: role.status,
+      })))) {
+        return;
+      }
+
       await sequelize.transaction(async (t) => {
         // 添加新权限
         if (add_permissions.length > 0) {
@@ -465,6 +509,16 @@ class RoleController {
             transaction: t
           });
         }
+
+        // 权限 v3：仅同步本次增删涉及的 MENU/BUTTON 权限为 role grants
+        await syncRolePermissionsToGrants(role_id, {
+          actor: {
+            userId: ctx.state.user?.user_id || ctx.state.user?.id || null,
+            rootBypass: ctx.state.isDeveloperSecret === true || Boolean(ctx.state.developerSecret),
+          },
+          transaction: t,
+          changedPermissionIds: [...add_permissions, ...remove_permissions],
+        });
       });
 
       ctx.state.auditContext = {
@@ -480,10 +534,12 @@ class RoleController {
       };
     } catch (error) {
       console.error('更新权限失败:', error);
-      ctx.status = 500;
+      const status = Number(error?.status) || 500;
+      ctx.status = status;
       ctx.body = {
-        code: 500,
-        message: '更新权限失败'
+        code: status,
+        message: status >= 500 ? '更新权限失败' : (error?.message || '更新权限失败'),
+        ...(error?.error_code ? { error_code: error.error_code } : {}),
       };
     }
   }
@@ -546,4 +602,4 @@ class RoleController {
   }
 }
 
-module.exports = RoleController; 
+module.exports = RoleController;

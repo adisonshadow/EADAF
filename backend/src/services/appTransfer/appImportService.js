@@ -59,6 +59,7 @@ const {
   collectPackageTableNames,
   relocateImportedRecord,
 } = require('./schemaRelocation');
+const { isAdminCapability, isAppGrantable } = require('../permissions/scopeCatalog');
 
 const STRATEGIES = ['overwrite', 'skip', 'abort'];
 
@@ -373,6 +374,49 @@ function resolveIncludeEntityData(file, options = {}) {
   return true;
 }
 
+/**
+ * 权限 v3（纯函数）：从旧 `bizdata.api_service_permissions` 中筛出
+ * `grant_type=application`、授权对象为源应用的记录，映射成目标应用的
+ * `application_permissions(BUSINESS_API, scope_code=API 服务 code)`。
+ *
+ * - 只映射本次导出的源应用本身；指向其他应用的行沿用旧逻辑跳过；
+ * - 同一 API code 去重；找不到 API 服务 code 的记录返回 missingServiceIds 供报告；
+ * - 不改 role / department 用户授权（运行时不再使用，沿用旧表并在报告说明）。
+ */
+function deriveBusinessApiApplicationPermissions({
+  permissions = [],
+  sourceAppId = null,
+  targetAppId = null,
+  serviceCodeBySourceId = new Map(),
+} = {}) {
+  const rows = [];
+  const missingServiceIds = [];
+  const seen = new Set();
+  for (const perm of Array.isArray(permissions) ? permissions : []) {
+    if (!perm || perm.grant_type !== 'application') continue;
+    if (String(perm.grant_id ?? '') !== String(sourceAppId ?? '')) continue;
+    if (!targetAppId) continue;
+    const sourceServiceId = String(perm.api_service_id ?? '');
+    const scopeCode = serviceCodeBySourceId instanceof Map
+      ? serviceCodeBySourceId.get(sourceServiceId)
+      : serviceCodeBySourceId?.[sourceServiceId];
+    if (!scopeCode) {
+      if (sourceServiceId) missingServiceIds.push(sourceServiceId);
+      continue;
+    }
+    const dedupeKey = `${String(targetAppId)}:${scopeCode}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    rows.push({
+      applicationId: String(targetAppId),
+      scopeType: 'BUSINESS_API',
+      scopeCode: String(scopeCode),
+      legacyExempt: false,
+    });
+  }
+  return { rows, missingServiceIds: [...new Set(missingServiceIds)] };
+}
+
 class ImportContext {
   constructor(file, strategy, options = {}) {
     this.file = file;
@@ -672,6 +716,82 @@ class ImportContext {
       await transaction.rollback();
       throw e;
     }
+  }
+
+  /**
+   * 权限 v3：把旧应用授权映射到 application_permissions（R0 整包导入）。
+   * 只增不删；legacy_exempt 只升不降，避免重复导入 / 已有豁免被降级。
+   */
+  async upsertApplicationPermission({
+    applicationId,
+    scopeType,
+    scopeCode,
+    legacyExempt = false,
+    transaction,
+  }) {
+    const Model = models.ApplicationPermission;
+    if (!Model || !applicationId || !scopeType || !scopeCode) {
+      return { created: false, updated: false, skipped: true };
+    }
+    const existing = await Model.findOne({
+      where: {
+        application_id: applicationId,
+        scope_type: scopeType,
+        scope_code: scopeCode,
+      },
+      transaction,
+    });
+    if (existing) {
+      if (legacyExempt && existing.legacy_exempt !== true) {
+        await existing.update({ legacy_exempt: true }, { transaction });
+        return { created: false, updated: true, existing: true };
+      }
+      return { created: false, updated: false, existing: true };
+    }
+    await Model.create({
+      application_id: applicationId,
+      scope_type: scopeType,
+      scope_code: scopeCode,
+      legacy_exempt: Boolean(legacyExempt),
+      created_by: this.createdBy || null,
+    }, { transaction });
+    return { created: true, updated: false };
+  }
+
+  /**
+   * 包内 `application.builtin_api_scope.permissionCodes` → application_permissions(PLATFORM_API)。
+   * 新策略判为 appGrantable=false / adminCapability 的存量 code 标 legacy_exempt=true，
+   * 与迁移口径一致：继续运行但不允许再新增；普通 code 为 legacy_exempt=false。
+   */
+  async syncLegacyBuiltinApiPermissions({ sourceApplication, targetAppId, transaction, section }) {
+    if (!targetAppId || !models.ApplicationPermission) return { mapped: 0, legacyExempt: 0 };
+    const rawScope = sourceApplication?.builtin_api_scope;
+    const rawCodes = Array.isArray(rawScope?.permissionCodes) ? rawScope.permissionCodes : [];
+    const codes = [...new Set(rawCodes.map((value) => String(value || '').trim()).filter(Boolean))];
+    let mapped = 0;
+    let legacyExemptCount = 0;
+    for (const code of codes) {
+      const legacyExempt = isAdminCapability('PLATFORM_API', code)
+        || !isAppGrantable('PLATFORM_API', code);
+      const result = await this.upsertApplicationPermission({
+        applicationId: targetAppId,
+        scopeType: 'PLATFORM_API',
+        scopeCode: code,
+        legacyExempt,
+        transaction,
+      });
+      if (result.created || result.updated) mapped += 1;
+      if (legacyExempt) legacyExemptCount += 1;
+    }
+    if (mapped && section) {
+      section.notes.push(
+        `已将包内 builtin_api_scope 映射到 application_permissions(PLATFORM_API) ${mapped} 项`
+        + (legacyExemptCount
+          ? `（其中 ${legacyExemptCount} 项为不可新授权的高风险/管理面接口，按存量标记 legacy_exempt）`
+          : ''),
+      );
+    }
+    return { mapped, legacyExempt: legacyExemptCount };
   }
 
   // ---------- 各节实现 ----------
@@ -1014,8 +1134,15 @@ class ImportContext {
         let existing = await models.Application.findOne({
           where: { code: appRow.code }, transaction, paranoid: false,
         });
+        // 旧 builtin_api_scope 在 overwrite 时不会写回目标（保持既有策略）；
+        // 若本次把源 builtin_api_scope 映射进新表，同时带上目标旧字段的 code，
+        // 避免新表一旦非空后「旧字段兜底」失效而丢失目标原有权限。
+        const existingBuiltinApiCodes = Array.isArray(existing?.builtin_api_scope?.permissionCodes)
+          ? existing.builtin_api_scope.permissionCodes.map((value) => String(value || '').trim()).filter(Boolean)
+          : [];
         let parkedRefs = [];
         let revivedTombstone = false;
+        let appliedSourcePermissions = false;
         // 同 code 软删行视为不存在。主键与源 ID 相同时直接恢复,保留 storage_objects 等外键;
         // 主键不同则先摘掉外键再物理清除,新行落库后再改挂。
         if (existing?.deleted_at) {
@@ -1043,6 +1170,7 @@ class ImportContext {
           await existing.update(payload, { transaction });
           section.counts.created += 1;
           section.notes.push(`已按源应用 ID 恢复: ${sourceId}`);
+          appliedSourcePermissions = true;
         } else if (existing) {
           const existingIdNorm = String(existing.application_id || '').toLowerCase();
           const idMismatch = Boolean(sourceIdNorm && existingIdNorm !== sourceIdNorm);
@@ -1063,6 +1191,7 @@ class ImportContext {
             const row = await models.Application.findByPk(this.targetAppId, { transaction });
             await row.update(payload, { transaction });
             section.counts.updated += 1;
+            appliedSourcePermissions = true;
           } else {
             this.targetAppId = existing.application_id;
             if (idMismatch) {
@@ -1087,6 +1216,7 @@ class ImportContext {
           const created = await models.Application.create(payload, { transaction });
           this.targetAppId = created.application_id;
           section.counts.created += 1;
+          appliedSourcePermissions = true;
           if (sourceId && created.application_id === sourceId) {
             section.notes.push(`已按源应用 ID 创建: ${sourceId}`);
           }
@@ -1099,6 +1229,35 @@ class ImportContext {
         }
         if (this.sourceAppId) {
           this.idMap.applications.set(this.sourceAppId, this.targetAppId);
+        }
+        // 权限 v3：R0 整包导入时把包内 application.builtin_api_scope 映射到新表
+        // application_permissions(PLATFORM_API)；skip 策略不动目标已有权限。
+        if (appliedSourcePermissions) {
+          const sourceBuiltinCodes = Array.isArray(appRow?.builtin_api_scope?.permissionCodes)
+            ? appRow.builtin_api_scope.permissionCodes.map((value) => String(value || '').trim()).filter(Boolean)
+            : [];
+          if (sourceBuiltinCodes.length) {
+            const mergedBuiltinCodes = [...new Set([...sourceBuiltinCodes, ...existingBuiltinApiCodes])];
+            if (existingBuiltinApiCodes.some((code) => !sourceBuiltinCodes.includes(code))) {
+              section.notes.push(
+                '导入包内 builtin_api_scope 映射到新表时，已保留目标旧字段中额外的平台接口 code（避免新表生效后旧字段兜底失效而丢权限）',
+              );
+            }
+            await this.syncLegacyBuiltinApiPermissions({
+              sourceApplication: {
+                ...appRow,
+                builtin_api_scope: {
+                  ...(appRow?.builtin_api_scope && typeof appRow.builtin_api_scope === 'object'
+                    ? appRow.builtin_api_scope
+                    : {}),
+                  permissionCodes: mergedBuiltinCodes,
+                },
+              },
+              targetAppId: this.targetAppId,
+              transaction,
+              section,
+            });
+          }
         }
       });
     } catch (e) {
@@ -1452,6 +1611,13 @@ class ImportContext {
     const items = Array.isArray(api.items) ? api.items : [];
     const operations = Array.isArray(api.operations) ? api.operations : [];
     const permissions = Array.isArray(api.permissions) ? api.permissions : [];
+    const serviceCodeBySourceId = new Map(
+      items
+        .map((svc) => [String(svc.id), String(svc.code || '').trim()])
+        .filter(([, code]) => Boolean(code)),
+    );
+    let mappedBusinessPermissions = 0;
+    let legacyUserPermissionRows = 0;
     try {
       await this.withSectionTransaction(async (transaction) => {
         for (const svc of items) {
@@ -1544,6 +1710,9 @@ class ImportContext {
             section.counts.skipped += 1;
             continue;
           }
+          if (perm.grant_type === 'role' || perm.grant_type === 'department') {
+            legacyUserPermissionRows += 1;
+          }
            
           await this.upsertJoin(
             models.BizdataApiServicePermission,
@@ -1553,7 +1722,37 @@ class ImportContext {
             { transaction },
           );
         }
+        // 权限 v3：旧「平台应用名单」运行时不再生效；导入时同步映射到
+        // application_permissions(BUSINESS_API)，保证整包导入后应用 Token 权限可恢复。
+        const derivedBusinessPermissions = deriveBusinessApiApplicationPermissions({
+          permissions,
+          sourceAppId: this.sourceAppId,
+          targetAppId: this.targetAppId,
+          serviceCodeBySourceId,
+        });
+        for (const row of derivedBusinessPermissions.rows) {
+          const mapped = await this.upsertApplicationPermission({
+            ...row,
+            transaction,
+          });
+          if (mapped.created || mapped.updated) mappedBusinessPermissions += 1;
+        }
+        for (const missingId of derivedBusinessPermissions.missingServiceIds) {
+          section.errors.push(
+            `API 授权(application)对应的 API 服务 ${missingId} 未在包内找到 code，未能映射 application_permissions(BUSINESS_API)`,
+          );
+        }
       });
+      if (mappedBusinessPermissions) {
+        section.notes.push(
+          `已将旧 API 应用名单映射到 application_permissions(BUSINESS_API) ${mappedBusinessPermissions} 项（应用 Token 的新事实源；旧表仍保留兼容）`,
+        );
+      }
+      if (legacyUserPermissionRows) {
+        section.notes.push(
+          `旧 API 用户授权(role/department) ${legacyUserPermissionRows} 行保持写入旧表；权限 v3 运行时不再使用旧 role/department 表达，请在「用户权限」中确认后再启用`,
+        );
+      }
     } catch (e) {
       this.markFailed(section, e.message);
     }
@@ -2306,4 +2505,6 @@ module.exports = {
   resolveImportSafeMode,
   resolveIncludeEntityData,
   remapHookApiServiceIds,
+  deriveBusinessApiApplicationPermissions,
+  ImportContext,
 };

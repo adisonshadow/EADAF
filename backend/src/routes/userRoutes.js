@@ -2,8 +2,6 @@ const Router = require('koa-router');
 const UserController = require('../controllers/userController');
 const auth = require('../middlewares/auth');
 const authWithBuiltinApiGuard = require('../middlewares/withBuiltinApiGuard');
-const requireDutyOrSuperAdmin = require('../middlewares/requireDutyOrSuperAdmin');
-const requireUserAdmin = requireDutyOrSuperAdmin(['system_admin', 'security_admin']);
 const { operationAudit } = require('../middlewares/operationAudit');
 const router = new Router({
   prefix: '/api/v1/users'
@@ -1268,7 +1266,6 @@ router.post(
 router.post(
   '/reset-password',
   authWithBuiltinApiGuard,
-  requireUserAdmin,
   operationAudit({
     domain: 'user',
     operationType: 'RESET_PASSWORD',
@@ -1427,4 +1424,4 @@ router.post('/request-password-reset', UserController.requestPasswordResetToken)
  */
 router.post('/reset-password-with-token', UserController.resetPasswordWithToken);
 
-module.exports = router; 
+module.exports = router;

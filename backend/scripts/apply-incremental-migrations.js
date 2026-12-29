@@ -24,6 +24,7 @@ const path = require('node:path');
 const { Client } = require('pg');
 
 const config = require('../src/config');
+const { runBackfill } = require('./backfill-unified-permissions');
 
 const SCRIPT_DIR = __dirname;
 const LIST_FILE = path.join(SCRIPT_DIR, 'incremental-migrations.txt');
@@ -76,6 +77,26 @@ async function main() {
 
     if (failures.length) {
       console.error(`\n有 ${failures.length}/${migrations.length} 个迁移失败（其它已应用，可修好后重跑）：`);
+      failures.forEach((item) => console.error(`  - ${item.file}: ${item.error}`));
+      process.exitCode = 1;
+      return;
+    }
+
+    // 权限 v3 旧数据回填（幂等）：在全部 SQL 成功后执行；失败则视为迁移未完成
+    console.log('\n执行权限 v3 回填（backfill-unified-permissions.js，可重复执行）...');
+    try {
+      const backfillResult = await runBackfill({ logger: console });
+      if (backfillResult?.skipped) {
+        console.log(`  ✓ 权限 v3 回填已是最新（${backfillResult.version || ''}），跳过`);
+      } else {
+        console.log('  ✓ 权限 v3 回填完成');
+      }
+    } catch (error) {
+      failures.push({ file: 'backfill-unified-permissions.js', error: error.message });
+      console.log(`  ✗ backfill-unified-permissions.js（${error.message}）`);
+    }
+    if (failures.length) {
+      console.error(`\n增量迁移完成但回填失败（${failures.length} 项），修复后可重跑：`);
       failures.forEach((item) => console.error(`  - ${item.file}: ${item.error}`));
       process.exitCode = 1;
       return;

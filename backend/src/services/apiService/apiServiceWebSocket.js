@@ -5,6 +5,7 @@ const apiServiceInvokeService = require('./apiServiceInvokeService');
 const apiServiceExecutionService = require('./apiServiceExecutionService');
 const { assertTransportAllowed } = require('./apiServiceTransport');
 const { assertAccessAllowed } = require('./apiServicePermissionService');
+const { resolveTrustedApplicationId } = require('../../middlewares/auth');
 
 const WS_PATH_PREFIX = '/api/v1/ws/data/';
 
@@ -19,8 +20,8 @@ function buildAuthContextFromTokenPayload(payload) {
   return {
     kind: 'user',
     userId: payload.user_id || payload.id,
-    roleIds: payload.roleIds || payload.role_ids || [],
-    departmentId: payload.department_id || payload.departmentId,
+    // 仅来自已验签令牌声明；不采信令牌里的 roleIds / departmentId。
+    trustedApplicationId: resolveTrustedApplicationId(payload),
   };
 }
 
@@ -43,7 +44,7 @@ async function handleWebSocketMessage(routePath, message, authContext) {
     ? payload.parameters
     : {};
 
-  assertAccessAllowed(service, authContext, { bypass: false });
+  await assertAccessAllowed(service, authContext, { bypass: false });
 
   // 生产 WS 写同样真实 COMMIT（executePublished）；按钩子管理边界，WS 不发事件
   return apiServiceExecutionService.executePublished(service.id, {

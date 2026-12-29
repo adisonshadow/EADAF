@@ -110,6 +110,14 @@ function emitApiInvokeEvents(service, result, ctx, transport, operation) {
 }
 
 function buildAuthContext(ctx) {
+  // 开发者密钥是根等效凭据：业务 API 访问视为全权主体（与原 mode=none 行为对齐）
+  if (ctx.state?.developerSecret) {
+    return {
+      kind: 'developer_secret',
+      userId: ctx.state.user?.user_id || null,
+      secretId: ctx.state.developerSecret.secret_id || null,
+    };
+  }
   // 第三方集成密钥：keyId 是「第三方应用」身份，applicationId 只用于历史授权兼容
   const key = ctx.state?.integrationKey;
   if (key) {
@@ -125,6 +133,7 @@ function buildAuthContext(ctx) {
     return {
       kind: 'application',
       applicationId: String(appToken.application_id || ''),
+      applicationCode: appToken.code || null,
     };
   }
   const user = ctx.state?.user;
@@ -132,8 +141,8 @@ function buildAuthContext(ctx) {
   return {
     kind: 'user',
     userId: user.user_id || user.id,
-    roleIds: user.roleIds || user.role_ids || [],
-    departmentId: user.department_id || user.departmentId,
+    // 应用归属只来自 auth 中间件根据验签声明解析的可信值；不读取 ?app= / ssoApplicationId。
+    trustedApplicationId: ctx.state?.trustedApplicationId || null,
   };
 }
 
@@ -182,7 +191,7 @@ async function invokePublished(routePath, ctx, transport) {
     ...pathParams,
   };
   const authContext = buildAuthContext(ctx);
-  assertAccessAllowed(service, authContext, { bypass: false });
+  await assertAccessAllowed(service, authContext, { bypass: false });
 
   let result;
   try {
@@ -256,7 +265,7 @@ async function streamPublishedSse(routePath, ctx) {
     ...pathParams,
   };
   const authContext = buildAuthContext(ctx);
-  assertAccessAllowed(service, authContext, { bypass: false });
+  await assertAccessAllowed(service, authContext, { bypass: false });
 
   const result = await apiServiceExecutionService.testService(service.id, {
     operation,
