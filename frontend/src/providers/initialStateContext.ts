@@ -6,6 +6,9 @@ import { createContext } from 'react';
 import type defaultSettings from '../../config/defaultSettings';
 import type { CurrentUser } from '@/utils/auth';
 import type { AppBranding } from '@/utils/appBranding';
+import type { EffectivePermissions } from '@/services/EADAF/api/userPermissions';
+
+export type { EffectivePermissions };
 
 export interface DepartmentTreeOption {
   value: string;
@@ -50,8 +53,16 @@ export interface InitialState {
   departments?: Department[];
   departmentsTreeData?: DepartmentTreeOption[];
   departmentsLastUpdate?: number;
-  /** 菜单权限（含 access_restriction），用于运行时过滤菜单可见性 */
+  /**
+   * 旧菜单权限定义（含 access_restriction），仅作兼容读取；
+   * 菜单可见性新逻辑优先使用 effectivePermissions.menuCodes。
+   */
   menuPermissions?: MenuPermissionItem[];
+  /**
+   * 当前用户有效权限（来自 /auth/me/permissions）。
+   * 加载失败时为 fail-closed 的空权限；嵌入页不加载，保持 undefined。
+   */
+  effectivePermissions?: EffectivePermissions;
   name: string;
   settings: typeof defaultSettings;
   appBranding?: AppBranding;

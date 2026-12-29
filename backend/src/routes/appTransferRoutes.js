@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const AppTransferController = require('../controllers/appTransferController');
 const authWithBuiltinApiGuard = require('../middlewares/withBuiltinApiGuard');
+const requireSuperAdmin = require('../middlewares/requireSuperAdmin');
 const { operationAudit } = require('../middlewares/operationAudit');
 const { isTransferUploadName } = require('../services/appTransfer/transferZip');
 
@@ -57,7 +58,8 @@ const uploadMiddleware = koaBody({
  *       400:
  *         description: 参数错误 / EADAF 拒绝导出
  */
-router.post('/export', authWithBuiltinApiGuard, operationAudit({
+// 应用整包导出 / 预览 / 导入属于 R0 根权限（含明文密钥与身份权限数据），仅直接超管。
+router.post('/export', authWithBuiltinApiGuard, requireSuperAdmin, operationAudit({
   domain: 'system',
   operationType: 'EXPORT',
   resourceType: 'system_app_transfer',
@@ -88,7 +90,7 @@ router.post('/export', authWithBuiltinApiGuard, operationAudit({
  *       400:
  *         description: 文件格式不正确 / EADAF 拒绝导入 / 误传平台导出文件
  */
-router.post('/preview', authWithBuiltinApiGuard, operationAudit({
+router.post('/preview', authWithBuiltinApiGuard, requireSuperAdmin, operationAudit({
   domain: 'system',
   operationType: 'READ',
   resourceType: 'system_app_transfer',
@@ -123,7 +125,7 @@ router.post('/preview', authWithBuiltinApiGuard, operationAudit({
  *       400:
  *         description: 文件或策略不合法
  */
-router.post('/import', authWithBuiltinApiGuard, operationAudit({
+router.post('/import', authWithBuiltinApiGuard, requireSuperAdmin, operationAudit({
   domain: 'system',
   operationType: 'IMPORT',
   resourceType: 'system_app_transfer',

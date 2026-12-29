@@ -63,6 +63,9 @@ const BizdataCollectionPipelineRun = require('./bizdata_collection_pipeline_run'
 const StorageBucket = require('./storage_bucket');
 const StorageObject = require('./storage_object');
 const StorageUploadSession = require('./storage_upload_session');
+const UserPermissionGrant = require('./user_permission_grant');
+const UserPermissionDependency = require('./user_permission_dependency');
+const ApplicationPermission = require('./application_permission');
 
 // 设置模型关联关系
 User.belongsTo(Department, { foreignKey: 'department_id' });
@@ -229,6 +232,9 @@ OutboundWebhookRun.belongsTo(OutboundWebhook, { foreignKey: 'webhook_id', as: 'w
 AutomationHook.hasMany(AutomationHookRun, { foreignKey: 'hook_id', as: 'runs' });
 AutomationHookRun.belongsTo(AutomationHook, { foreignKey: 'hook_id', as: 'hook' });
 
+ApplicationPermission.belongsTo(Application, { foreignKey: 'application_id', as: 'application' });
+Application.hasMany(ApplicationPermission, { foreignKey: 'application_id', as: 'permissions' });
+
 module.exports = {
   sequelize,
   User,
@@ -293,4 +299,7 @@ module.exports = {
   OutboundWebhookRun,
   AutomationHook,
   AutomationHookRun,
-}; 
+  UserPermissionGrant,
+  UserPermissionDependency,
+  ApplicationPermission,
+};

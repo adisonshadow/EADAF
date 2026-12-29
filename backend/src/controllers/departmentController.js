@@ -5,6 +5,7 @@ const { validate: isUuid } = require('uuid');
 const logger = require('../utils/logger');
 const { formatRole, assignRolesToEntity, invalidateDepartmentStateCache } = require('../services/roleBindingService');
 const { normalizeTemporaryFields, withExpiryState } = require('../services/departmentExpiry');
+const iamRootGuard = require('../services/permissions/iamRootGuard');
 
 /** 允许客户端写入的字段（其余一律忽略，避免 is_temporary 之类被顺手改掉） */
 const WRITABLE_FIELDS = ['name', 'description', 'parent_id', 'status'];
@@ -614,6 +615,12 @@ class DepartmentController {
         return;
       }
 
+      if (!(await iamRootGuard.enforce(ctx, () => iamRootGuard.assertDepartmentRoleAssignmentAllowed(ctx, {
+        roleIds: role_ids,
+      })))) {
+        return;
+      }
+
       const roles = await sequelize.transaction((t) =>
         assignRolesToEntity(department, role_ids, { transaction: t })
       );
@@ -645,4 +652,4 @@ class DepartmentController {
   }
 }
 
-module.exports = DepartmentController; 
+module.exports = DepartmentController;

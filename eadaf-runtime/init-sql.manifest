@@ -39,3 +39,5 @@ migrate-provider-api-key-storage.sql
 migrate-departments-temporary-group.sql
 migrate-developer-secret.sql
 migrate-builtin-api-default-deny.sql
+# 权限 v3：用户权限 grants / 依赖 / 应用权限三张表与初始 seed（旧数据回填由 API 启动/迁移脚本执行）
+migrate-user-permissions-v3.sql

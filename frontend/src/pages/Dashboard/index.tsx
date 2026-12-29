@@ -39,6 +39,7 @@ import type { ReactNode } from 'react';
 import type { MenuDataItem } from '@ant-design/pro-components';
 import { useInitialState } from '@/providers/InitialStateProvider';
 import { buildMenuAccessContext, buildMenuData, menuContainsPath } from '@/routes/config';
+import { EMPTY_EFFECTIVE_PERMISSIONS } from '@/services/EADAF/api/userPermissions';
 import { useSystemHealth } from '@/hooks/useSystemHealth';
 import {
   getDashboardOverview,
@@ -172,17 +173,20 @@ export default function DashboardPage() {
 
   const currentUser = initialState?.currentUser;
   const systemFeatures = initialState?.systemFeatures;
+  // 与 AppLayout 一致：有效权限未就绪 / 接口失败时按 fail-closed 空权限渲染
+  const effectivePermissions = initialState?.effectivePermissions ?? EMPTY_EFFECTIVE_PERMISSIONS;
 
   const menu = useMemo(
     () =>
       buildMenuData(
         systemFeatures,
         initialState?.menuPermissions as Parameters<typeof buildMenuData>[1],
-        buildMenuAccessContext(currentUser, systemFeatures),
+        buildMenuAccessContext(currentUser, systemFeatures, effectivePermissions),
       ),
     [
       systemFeatures,
       initialState?.menuPermissions,
+      effectivePermissions,
       currentUser?.role_ids,
       currentUser?.role_codes,
       currentUser?.department_id,
@@ -191,10 +195,10 @@ export default function DashboardPage() {
   );
   const can = useCallback((path: string) => menuContainsPath(menu, path), [menu]);
 
-  // 菜单权限还没取回时，菜单会按“无限制”渲染；健康接口对受限账号可能是 401，
+  // 有效权限还没取回时，菜单按 fail-closed 渲染；健康接口对受限账号可能是 401，
   // 先别发请求，等 permissions 定稿后再判断（与 AppLayout 的轮询门槛一致）。
   const canSeeHealth =
-    initialState?.menuPermissions !== undefined && can('/system/health');
+    initialState?.effectivePermissions !== undefined && can('/system/health');
   const health = useSystemHealth(Boolean(currentUser?.username) && canSeeHealth);
 
   const load = useCallback(async (refresh = false) => {
@@ -231,7 +235,7 @@ export default function DashboardPage() {
   const roleLabel =
     systemFeatures?.threeMemberEnabled && currentUser?.three_member_role
       ? ROLE_LABEL[currentUser.three_member_role]
-      : currentUser?.role_codes?.includes('SUPER_ADMIN')
+      : effectivePermissions.superAdmin
         ? '超级管理员'
         : '';
 

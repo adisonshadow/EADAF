@@ -9,10 +9,14 @@ const requireDutyOrSuperAdmin = require('./requireDutyOrSuperAdmin');
  * ctx.state.user，会直接回 401「未认证」——前端把 401 当会话失效，会立刻登出。
  * 这与 `requireDeveloperSecretAdmin` 的处理方式一致。
  *
+ * 权限 v3（D13）：创建 / 轮换 / 重新生成 / 明文 / 删除属于 R0，路由在守卫之后
+ * 额外叠加 requireSuperAdmin（见 systemRoutes）。本守卫保留元数据 / 启停 / 更新
+ * 的现有职责判断，后续可降级为 L1 管理台能力（`requireConsoleCapability`）。
+ *
  * @param {{ reveal?: boolean, readOnly?: boolean }} [options]
- *   reveal=true 时只允许超级管理员（查看密钥明文）；
+ *   reveal=true 时只允许超级管理员（查看密钥明文 / 重新生成 / 删除）；
  *   readOnly=true 时允许安全保密管理员只读查看（列表/详情）；
- *   否则允许超管或三员中的系统管理员。
+ *   否则允许超管或三员中的系统管理员（创建 / 轮换路由会再要求直接超管）。
  */
 
 /**

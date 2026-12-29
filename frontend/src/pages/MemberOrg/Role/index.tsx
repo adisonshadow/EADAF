@@ -7,7 +7,7 @@ import {
 import { UrlSyncedProTable } from '@/components/UrlSyncedProTable';
 import { Button, Space, Modal, Drawer, Spin, Typography } from 'antd';
 import { message, modal } from '@/utils/antdAppApis';
-import { EyeOutlined, PlusOutlined, EditOutlined, DeleteOutlined, SaveOutlined, CloseOutlined } from "@ant-design/icons";
+import { EyeOutlined, PlusOutlined, EditOutlined, DeleteOutlined, SaveOutlined, CloseOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
 import React, { useRef, useState, useEffect, useMemo, useCallback } from "react";
 import { useAIChatPrompts, useChatReference } from '@eadaf/ai-base';
 import { buildRolePrompts } from '@/ai/pageChatPrompts';
@@ -31,6 +31,7 @@ import { Form } from 'antd';
 import { augmentColumnsWithChatReference, wrapWithChatReference } from '@/utils/augmentColumnsWithChatReference';
 import { buildRoleReference } from '@/ai/chatReferenceBuilders';
 import { useSecurityAdminReadOnly } from '@/hooks/useSecurityAdminReadOnly';
+import EffectivePermissionsDrawer from '@/pages/Permissions/components/EffectivePermissionsDrawer';
 
 type PermissionOption = { label: string; value: string; code?: string };
 
@@ -57,6 +58,10 @@ const Page: React.FC = () => {
   const chatPrompts = useMemo(() => buildRolePrompts(references), [references]);
   useAIChatPrompts(chatPrompts);
   const readOnly = useSecurityAdminReadOnly();
+  const [effectiveDrawer, setEffectiveDrawer] = useState<{
+    open: boolean;
+    roleId?: string;
+  }>({ open: false });
 
   // 递归获取所有角色的 ID
   const getAllRoleIds = (roles: Role[]): string[] => {
@@ -296,7 +301,7 @@ const Page: React.FC = () => {
     {
       ...TABLE_ACTION_COLUMN_BASE,
       dataIndex: 'option',
-      width: 70,
+      width: 100,
       render: (_: unknown, record: Role) => {
         // 虚拟节点不显示操作按钮
         if (record.role_id.startsWith('virtual-')) {
@@ -304,6 +309,12 @@ const Page: React.FC = () => {
         }
         return (
           <TableActions>
+            <TableActionButton
+              title="已开通权限"
+              key="effective"
+              icon={<SafetyCertificateOutlined />}
+              onClick={() => setEffectiveDrawer({ open: true, roleId: record.role_id })}
+            />
             <TableActionButton
               title="查看"
               key="view"
@@ -417,9 +428,17 @@ const Page: React.FC = () => {
             defaultCollapsed: false,
           }}
           headerTitle="角色管理"
-          toolBarRender={() => (readOnly
-            ? []
-            : [
+          toolBarRender={() => [
+            <Button
+              key="effective"
+              icon={<SafetyCertificateOutlined />}
+              onClick={() => setEffectiveDrawer({ open: true })}
+            >
+              已开通权限
+            </Button>,
+            ...(readOnly
+              ? []
+              : [
               <Button
                 type="primary" className="btn-gradient-primary"
                 key="create"
@@ -436,7 +455,8 @@ const Page: React.FC = () => {
               >
                 新建
               </Button>,
-            ])}
+                ]),
+          ]}
           request={async (params) => {
             try {
               setLoading(true);
@@ -705,6 +725,15 @@ const Page: React.FC = () => {
             }}
           />
         </Modal>
+
+        {effectiveDrawer.open ? (
+          <EffectivePermissionsDrawer
+            open
+            subjectType="role"
+            roleId={effectiveDrawer.roleId}
+            onClose={() => setEffectiveDrawer({ open: false })}
+          />
+        ) : null}
       </PageContainer>
     </>
   );

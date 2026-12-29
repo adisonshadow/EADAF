@@ -7,6 +7,7 @@ const {
   BizdataDatabaseConnection,
   BizdataMaterializationEntity,
   BizdataMaterializationRun,
+  UserPermissionGrant,
   sequelize,
 } = require('../../models');
 const businessDataService = require('../businessData/businessDataService');
@@ -42,6 +43,40 @@ const {
   buildTransportEndpoints,
 } = require('./apiServiceTransport');
 const { DEFAULT_SECURITY_CONFIG } = require('./apiServiceConstants');
+
+/**
+ * 权限 v3：新建业务 API 默认带一条 `BUSINESS_API` 的 `app_bound_org` 来源
+ * （设计 3.7 / 6.2.4）。只有至少一个应用在 `application_permissions` 中授权该 API
+ * 后，SSO 用户才可能经「随应用组织范围」命中；平台直调仍需显式开通角色 / 用户等来源。
+ *
+ * 在创建事务内执行，失败会随服务创建一起回滚，避免出现「API 已创建但默认来源缺失」。
+ */
+async function ensureDefaultAppBoundOrgGrant({ code, createdBy = null, transaction } = {}) {
+  const scopeCode = String(code || '').trim();
+  if (!scopeCode || !UserPermissionGrant) return { created: false, skipped: true };
+  const existing = await UserPermissionGrant.findOne({
+    where: {
+      scope_type: 'BUSINESS_API',
+      scope_code: scopeCode,
+      subject_type: 'app_bound_org',
+      subject_id: '',
+      include_descendants: false,
+    },
+    attributes: ['id'],
+    transaction,
+  });
+  if (existing) return { created: false, existing: true };
+  await UserPermissionGrant.create({
+    scope_type: 'BUSINESS_API',
+    scope_code: scopeCode,
+    subject_type: 'app_bound_org',
+    subject_id: '',
+    include_descendants: false,
+    management_scope: null,
+    created_by: createdBy || null,
+  }, { transaction });
+  return { created: true };
+}
 
 function normalizeScriptMode(value) {
   return value === 'typescript' ? 'typescript' : 'sql';
@@ -489,6 +524,7 @@ async function createService(payload, createdBy) {
 
     await syncOperations(service.id, enabledOperations, transaction, service);
     await syncPermissions(service.id, accessRestriction, transaction);
+    await ensureDefaultAppBoundOrgGrant({ code, createdBy, transaction });
     return service.id;
   });
 
@@ -764,6 +800,7 @@ module.exports = {
   getServiceByCode,
   getServiceByRoutePath,
   createService,
+  ensureDefaultAppBoundOrgGrant,
   updateService,
   setServiceStatus,
   deleteService,

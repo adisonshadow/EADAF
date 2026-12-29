@@ -1,5 +1,5 @@
 import { ApiOutlined, AppstoreOutlined } from '@ant-design/icons';
-import { Empty, Input, Spin, Tree, Typography } from 'antd';
+import { Empty, Input, Spin, Tag, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import React, { useMemo, useState } from 'react';
 import './index.css';
@@ -21,6 +21,10 @@ export interface ScopeTreeNode {
   subTitle?: string;
   /** 辅助计数（如域下服务数） */
   count?: number;
+  /** 是否锁定勾选（如历史豁免 / 不可授权项：保留选中态展示，但不允许新增或改动） */
+  disabled?: boolean;
+  /** 节点右侧的语义标签（如「历史豁免、不可新增」「不可授权」） */
+  tag?: string;
   children?: ScopeTreeNode[];
 }
 
@@ -85,6 +89,11 @@ function toAntTreeData(
               {node.subTitle}
             </Text>
           ) : null}
+          {node.tag ? (
+            <Tag color={node.disabled ? 'orange' : 'default'} style={{ marginLeft: 8 }}>
+              {node.tag}
+            </Tag>
+          ) : null}
         </span>
       ) : (
         <span>
@@ -113,6 +122,8 @@ function toAntTreeData(
         // 两个策略下域节点都可勾选，选中/取消级联应用到所有子节点；
         // 区别仅在 onCheck 后 value 保留哪些 key（见 onCheck 中的 valueStrategy 分支）
         checkable: true,
+        // 历史豁免 / 不可授权节点：保留勾选框展示态，但禁止用户改动
+        disableCheckbox: !!node.disabled,
         selectable: false,
         isLeaf,
         children,

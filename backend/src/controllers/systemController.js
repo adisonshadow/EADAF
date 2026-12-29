@@ -18,6 +18,14 @@ function sendError(ctx, error, fallbackStatus = 500) {
   };
 }
 
+/** 直接超级管理员（或根等效的开发者密钥）。三员职责不作为根权限。 */
+async function isDirectSuperAdmin(ctx) {
+  if (ctx.state?.developerSecret) return true;
+  const userId = ctx.state?.user?.user_id || ctx.state?.user?.id || null;
+  if (!userId) return false;
+  return developerSecretService.isSuperAdminUser(userId);
+}
+
 class SystemController {
   /**
    * 运行时可配（**公开**，供前端启动时读取；只放非敏感值）。
@@ -45,6 +53,15 @@ class SystemController {
       const pending = data.threeMemberEnabled
         ? await systemService.getPendingThreeMemberDisable()
         : null;
+      let awaitingRootConfirmation = null;
+      if (data.threeMemberEnabled) {
+        const {
+          findAwaitingThreeMemberDisable,
+          formatPendingThreeMemberDisable,
+        } = require('../services/system/threeMemberApprovalService');
+        const row = await findAwaitingThreeMemberDisable();
+        awaitingRootConfirmation = row ? formatPendingThreeMemberDisable(row) : null;
+      }
       ctx.body = {
         code: 200,
         message: '获取系统功能开关成功',
@@ -52,6 +69,9 @@ class SystemController {
           ...data,
           threeMemberDisablePending: Boolean(pending),
           threeMemberDisableApproval: pending,
+          // 安全保密管理员已批准关闭三员、等待直接超管最终确认；审批本身不会执行补授。
+          threeMemberDisableAwaitingRootConfirmation: Boolean(awaitingRootConfirmation),
+          threeMemberDisableAwaitingRootApproval: awaitingRootConfirmation,
         },
       };
     } catch (error) {
@@ -64,13 +84,18 @@ class SystemController {
       const body = ctx.request.body || {};
       const threeMemberTouched = body.threeMemberEnabled !== undefined
         || body.threeMemberAssignments !== undefined;
+      let directSuperAdminCache = null;
+      const getDirectSuperAdmin = async () => {
+        if (directSuperAdminCache === null) directSuperAdminCache = await isDirectSuperAdmin(ctx);
+        return directSuperAdminCache;
+      };
       // 三员开关与三员身份指派属于安全基线。
       // - 超管 / 开发者密钥：可开启、关闭、改指派；
       // - 三员中的系统管理员：只能提交「关闭三员管理」，由安全保密管理员审批；
       // - 安全保密管理员：不直接改开关，只在三员 → 审批里处理申请。
-      if (threeMemberTouched && !ctx.state.developerSecret) {
+      if (threeMemberTouched) {
         const userId = ctx.state.user?.user_id;
-        const isSuperAdmin = await developerSecretService.isSuperAdminUser(userId);
+        const isSuperAdmin = await getDirectSuperAdmin();
         if (!isSuperAdmin) {
           const { isThreeMemberEnabled, getThreeMemberRole } = require('../services/system/threeMember');
           const { canSubmitThreeMemberChange } = require('../services/system/threeMemberRules');
@@ -92,32 +117,38 @@ class SystemController {
       }
       if (body.threeMemberEnabled === false) {
         const {
-          findPendingThreeMemberDisable,
+          findInFlightThreeMemberDisable,
           queueSystemAdminAction,
         } = require('../services/system/threeMemberApprovalService');
-        const pending = await findPendingThreeMemberDisable();
-        if (pending) {
-          ctx.status = 200;
-          ctx.body = {
-            code: 202,
-            message: '关闭三员管理的申请已在审批中，请等待安全保密管理员处理',
-            data: { approvalId: pending.id, summary: pending.summary },
-          };
-          return;
+        const isSuperAdmin = await getDirectSuperAdmin();
+        if (!isSuperAdmin) {
+          const pending = await findInFlightThreeMemberDisable();
+          if (pending) {
+            ctx.status = 200;
+            ctx.body = {
+              code: 202,
+              message: pending.status === 'awaiting_super_admin'
+                ? '关闭三员管理的申请已获安全保密管理员批准，待超级管理员确认执行'
+                : '关闭三员管理的申请已在审批中，请等待安全保密管理员处理',
+              data: { approvalId: pending.id, summary: pending.summary },
+            };
+            return;
+          }
+          // 三员中的系统管理员提交后进入审批；审批只是流程意见，最终关闭与超管晋升
+          // 必须由直接超级管理员确认 / 执行（权限 v3 D16）。
+          const queued = await queueSystemAdminAction(ctx, {
+            actionType: 'disable_three_member',
+            summary: '关闭三员管理（审批通过不会自动授予超级管理员，需超级管理员最终确认）',
+            payload: {},
+          });
+          if (queued) return;
         }
-        // 三员中的系统管理员提交后进入审批；超管（不在三员身份里）仍可直接关闭
-        const queued = await queueSystemAdminAction(ctx, {
-          actionType: 'disable_three_member',
-          summary: '关闭三员管理（批准后系统管理员、安全保密管理员获得超级管理员角色）',
-          payload: {},
-        });
-        if (queued) return;
       }
-      // 开发者密钥是提权入口：只有超管 / 三员系统管理员 / 开发者密钥本身能开关
+      // 开发者密钥是提权入口：R0，只有直接超管 / 开发者密钥本身能开关
       if (body.developerSecretEnabled !== undefined
-        && !(await developerSecretService.isDeveloperSecretAdmin(ctx))) {
+        && !(await getDirectSuperAdmin())) {
         throw Object.assign(
-          new Error('只有超级管理员（或三员中的系统管理员）可以开关开发者密钥功能'),
+          new Error('只有超级管理员可以开关开发者密钥功能'),
           { status: 403 },
         );
       }
@@ -196,6 +227,20 @@ class SystemController {
             superAdminGrant,
           },
         };
+      }
+      // 直接超管关闭三员时，同步收口此前由系统管理员提交、安全保密管理员已批准的待确认单；
+      // 审批本身没有执行任何补授，超管晋升只随本次直接超管操作发生。
+      if (
+        body.threeMemberEnabled === false
+        && data?.threeMemberEnabled === false
+        && await getDirectSuperAdmin()
+      ) {
+        try {
+          const { closeThreeMemberDisableApprovalsByRoot } = require('../services/system/threeMemberApprovalService');
+          await closeThreeMemberDisableApprovalsByRoot({ ctx, grant: superAdminGrant });
+        } catch (error) {
+          logger.warn('收口关闭三员待确认审批失败（不影响超管直接关闭）', { message: error.message });
+        }
       }
       ctx.body = { code: 200, message: '更新系统功能开关成功', data };
     } catch (error) {
@@ -444,6 +489,9 @@ class SystemController {
     try {
       const { queueSystemAdminAction, holdDumpFile } = require('../services/system/threeMemberApprovalService');
       const held = await holdDumpFile(file.filepath);
+      // 路由层已要求直接超级管理员；queueSystemAdminAction 对根主体直接返回 false，
+      // 因此超管直接执行。若未来有其他入口残留审批单，审批通过也不会自动恢复备份，
+      // 必须由超管在根确认端点最终确认（见 threeMemberApprovalService）。
       const queued = await queueSystemAdminAction(ctx, {
         actionType: 'restore_backup',
         summary: '恢复数据库',

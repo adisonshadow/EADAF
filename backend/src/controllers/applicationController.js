@@ -1,4 +1,4 @@
-const { Application, Role } = require('../models');
+const { Application, Role, sequelize } = require('../models');
 const { Op } = require('sequelize');
 const { validate: isUuid } = require('uuid');
 const logger = require('../utils/logger');
@@ -19,8 +19,15 @@ const { getPublicApiOpenApi } = require('../services/applicationApiOpenApiServic
 const { existsBuiltinApiCode } = require('../services/builtinApi/catalog');
 const { redactFields } = require('../utils/redactFields');
 const { maskSecret, stripUnchangedSecretFields } = require('../utils/secretMask');
+const appPermissions = require('../services/applicationPermissionsService');
 
 const SYSTEM_APPLICATION_CODE = 'EADAF';
+const CAP = appPermissions.CAPABILITY;
+const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj || {}, key);
+// 角色/组织等既有种子数据存在非 RFC 版本的 UUID 字符串（Postgres uuid 可接受），
+// 校验角色 ID 时用宽松格式，避免 SUPER_ADMIN 等种子角色在「根角色」校验前被误判为非法 UUID。
+const UUID_LIKE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuidLike = (value) => typeof value === 'string' && UUID_LIKE_RE.test(value);
 const APP_SECRET_REDACT_PATHS = [
   'sso_config.client_secret',
   'sso_config.salt',
@@ -85,7 +92,7 @@ async function resolveApplicationRoles(roleIds, { transaction } = {}) {
   }
   const ids = [...new Set(roleIds.map((id) => String(id || '').trim()).filter(Boolean))];
   for (const id of ids) {
-    if (!isUuid(id)) {
+    if (!isUuidLike(id)) {
       throw Object.assign(new Error('role_ids 包含非法 UUID'), { status: 400 });
     }
   }
@@ -179,10 +186,147 @@ async function normalizeOutboundWebhookScope(value) {
   return { domainCodes, webhookCodes };
 }
 
+/* ------------------------------------------------------------------ */
+/* 应用管理 v3：字段级能力 / 旧权限字段兼容                             */
+/* ------------------------------------------------------------------ */
+
+/** 校验操作者是否具备一组能力（任一缺失即 403；root 直接放行） */
+async function requireOperatorCapabilities(operator, codes = []) {
+  const required = [...new Set((codes || []).filter(Boolean))];
+  const missing = [];
+  for (const code of required) {
+    if (!(await appPermissions.operatorHasCapability(operator, code))) missing.push(code);
+  }
+  if (missing.length) {
+    throw appPermissions.httpError(`当前操作者无权执行该操作：缺少能力 ${missing.join('、')}`, 403);
+  }
+}
+
+/**
+ * 旧 `outbound_webhook_scope` → 新模型叶子 code 集合：
+ * - webhookCodes 精确保留；
+ * - domainCodes 展开为当前未删除 webhook 中匹配 `domain` 或 `domain:` 前缀的 code（与旧 matchesOutboundWebhookScope 同口径）。
+ */
+async function expandLegacyWebhookScopeCodes(scope) {
+  if (!scope || typeof scope !== 'object') return [];
+  const domainCodes = Array.isArray(scope.domainCodes)
+    ? scope.domainCodes.map((code) => String(code || '').trim()).filter(Boolean)
+    : [];
+  const webhookCodes = Array.isArray(scope.webhookCodes)
+    ? scope.webhookCodes.map((code) => String(code || '').trim()).filter(Boolean)
+    : [];
+  if (!domainCodes.length && !webhookCodes.length) return [];
+  const { OutboundWebhook } = require('../models');
+  const rows = await OutboundWebhook.findAll({
+    where: { status: { [Op.ne]: 'deleted' } },
+    attributes: ['code'],
+    raw: true,
+  });
+  const result = new Set(webhookCodes);
+  rows.forEach((row) => {
+    const code = String(row.code || '');
+    if (!code) return;
+    if (domainCodes.some((domain) => code === domain || code.startsWith(`${domain}:`))) {
+      result.add(code);
+    }
+  });
+  return [...result].sort();
+}
+
+/**
+ * 兼容旧 PUT 字段（builtin_api_scope / outbound_webhook_scope）时，若 application_permissions 尚无行，
+ * 以旧运行时事实合成当前权限集合：
+ * - PLATFORM_API ← applications.builtin_api_scope.permissionCodes；
+ * - OUTBOUND_WEBHOOK ← applications.outbound_webhook_scope 展开；
+ * - BUSINESS_API ← bizdata.api_service_permissions(grant_type=application) 对应服务 code（迁移口径）。
+ * 仅在向新表写入前用于 diff / ceiling 校验，不会把旧数据当新表读视图。
+ */
+async function synthesizeLegacyPermissionItems(application) {
+  const items = [];
+  const platformCodes = Array.isArray(application.builtin_api_scope?.permissionCodes)
+    ? application.builtin_api_scope.permissionCodes.map(String).filter(Boolean)
+    : [];
+  platformCodes.forEach((code) => {
+    items.push({ scopeType: 'PLATFORM_API', scopeCode: code, legacyExempt: false });
+  });
+  try {
+    const webhookCodes = await expandLegacyWebhookScopeCodes(application.outbound_webhook_scope);
+    webhookCodes.forEach((code) => {
+      items.push({ scopeType: 'OUTBOUND_WEBHOOK', scopeCode: code, legacyExempt: false });
+    });
+  } catch (error) {
+    logger.warn('展开旧 outbound_webhook_scope 失败', { applicationId: application.application_id, error: error.message });
+  }
+  try {
+    const { BizdataApiServicePermission, BizdataApiService } = require('../models');
+    const grants = await BizdataApiServicePermission.findAll({
+      where: { grant_type: 'application', grant_id: String(application.application_id) },
+      attributes: ['api_service_id'],
+      raw: true,
+    });
+    const serviceIds = [...new Set(grants.map((row) => row.api_service_id).filter(Boolean))];
+    if (serviceIds.length) {
+      const services = await BizdataApiService.findAll({
+        where: { id: serviceIds },
+        attributes: ['code'],
+        raw: true,
+      });
+      [...new Set(services.map((row) => row.code).filter(Boolean))].forEach((code) => {
+        items.push({ scopeType: 'BUSINESS_API', scopeCode: code, legacyExempt: false });
+      });
+    }
+  } catch (error) {
+    logger.warn('读取旧业务 API 应用授权失败，按空集合处理', { applicationId: application.application_id, error: error.message });
+  }
+  return appPermissions.normalizeExistingItems(items);
+}
+
+/**
+ * 构造旧权限字段（builtin_api_scope / outbound_webhook_scope）变化后的目标权限全集。
+ * 仅替换被提交的类别，其余类别保持现有权限（含业务 API 与 legacy_exempt 标记由 plan 保留）。
+ */
+async function buildLegacyPermissionTargetItems({ existingItems, builtinApiScope, outboundWebhookScope, hasBuiltin, hasWebhook }) {
+  const target = new Map(existingItems.map((item) => [
+    appPermissions.scopeKey(item.scopeType, item.scopeCode),
+    { scopeType: item.scopeType, scopeCode: item.scopeCode },
+  ]));
+
+  if (hasBuiltin) {
+    for (const key of [...target.keys()]) {
+      if (target.get(key).scopeType === 'PLATFORM_API') target.delete(key);
+    }
+    const normalized = normalizeBuiltinApiScope(builtinApiScope);
+    normalized.permissionCodes.forEach((code) => {
+      target.set(appPermissions.scopeKey('PLATFORM_API', code), { scopeType: 'PLATFORM_API', scopeCode: code });
+    });
+  }
+
+  if (hasWebhook) {
+    for (const key of [...target.keys()]) {
+      if (target.get(key).scopeType === 'OUTBOUND_WEBHOOK') target.delete(key);
+    }
+    await normalizeOutboundWebhookScope(outboundWebhookScope); // 校验 webhook code 合法
+    const codes = await expandLegacyWebhookScopeCodes(outboundWebhookScope);
+    codes.forEach((code) => {
+      target.set(appPermissions.scopeKey('OUTBOUND_WEBHOOK', code), { scopeType: 'OUTBOUND_WEBHOOK', scopeCode: code });
+    });
+  }
+
+  return [...target.values()];
+}
+
+function ensurePlainObjectIfPresent(value, fieldName) {
+  if (value === undefined || value === null) return;
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw appPermissions.httpError(`${fieldName} 必须为对象`, 400);
+  }
+}
+
 class ApplicationController {
   // 创建应用端
   static async create(ctx) {
     try {
+      const body = ctx.request.body || {};
       const {
         name,
         code,
@@ -190,10 +334,16 @@ class ApplicationController {
         status = 'ACTIVE',
         sso_enabled = false,
         sso_config,
+        api_enabled,
+        api_connect_config,
+        api_data_scope,
+        builtin_api_scope,
+        outbound_webhook_scope,
+        bizdata_scope_codes,
         description,
         role_ids: roleIdsInput,
         application_id: requestedApplicationIdRaw,
-      } = ctx.request.body;
+      } = body;
 
       const requestedApplicationId = requestedApplicationIdRaw
         ? String(requestedApplicationIdRaw).trim()
@@ -263,6 +413,80 @@ class ApplicationController {
           data: null
         };
         return;
+      }
+
+      // 权限 v3：创建应用需要 console:application:create（或 UI action 别名）；
+      // 基础字段（name/code/logo_url/status/description/application_id）之外的敏感字段按字段级能力校验。
+      const operator = await appPermissions.resolveOperatorFromCtx(ctx);
+      await appPermissions.assertCanCreateApplication(ctx);
+
+      const createFieldPolicy = appPermissions.computeApplicationCreateCapabilities({ body });
+      const {
+        hasSsoFields,
+        hasCredentialFields,
+        hasRoleFields,
+        hasDataScopeFields,
+        hasBuiltinScopeField,
+        hasWebhookScopeField,
+      } = createFieldPolicy;
+      const hasBizdataScopeField = hasOwn(body, 'bizdata_scope_codes');
+      ensurePlainObjectIfPresent(sso_config, 'sso_config');
+      ensurePlainObjectIfPresent(api_connect_config, 'api_connect_config');
+      ensurePlainObjectIfPresent(api_data_scope, 'api_data_scope');
+      ensurePlainObjectIfPresent(builtin_api_scope, 'builtin_api_scope');
+      ensurePlainObjectIfPresent(outbound_webhook_scope, 'outbound_webhook_scope');
+
+      await requireOperatorCapabilities(operator, createFieldPolicy.requiredCapabilities);
+      // 新建应用时，SSO / 凭证 / 可绑定角色由「选定应用」范围的能力持有者配置会给新应用越出范围，
+      // 因此这些字段要求对应能力不限定 appIds（权限字段则在新应用创建后按 appId 校验，见事务内）。
+      if (!operator.isRoot) {
+        const scopedCreateCapabilities = [];
+        if (hasSsoFields) scopedCreateCapabilities.push(CAP.SSO);
+        if (hasCredentialFields || createFieldPolicy.ssoSecretProvided) scopedCreateCapabilities.push(CAP.CREDENTIAL);
+        if (hasRoleFields) scopedCreateCapabilities.push(CAP.ROLE_BINDING);
+        for (const code of [...new Set(scopedCreateCapabilities)]) {
+          const scope = await appPermissions.getOperatorCapabilityScope(operator, code);
+          if (!scope || Array.isArray(scope.appIds)) {
+            throw appPermissions.httpError(`创建应用时配置该敏感字段需要不限应用范围的能力：${code}`, 403);
+          }
+        }
+      }
+
+      let boundRoles = [];
+      if (hasRoleFields) {
+        boundRoles = await resolveApplicationRoles(roleIdsInput);
+        await appPermissions.assertApplicationRolesBindable(operator, boundRoles);
+      }
+
+      // 旧权限字段（兼容一个版本）：展开为 application_permissions 目标项，创建后写入新表
+      const targetPermissionItems = [];
+      if (hasBuiltinScopeField) {
+        const normalizedBuiltin = normalizeBuiltinApiScope(builtin_api_scope);
+        normalizedBuiltin.permissionCodes.forEach((scopeCode) => {
+          targetPermissionItems.push({ scopeType: 'PLATFORM_API', scopeCode });
+        });
+      }
+      if (hasWebhookScopeField) {
+        await normalizeOutboundWebhookScope(outbound_webhook_scope);
+        const codes = await expandLegacyWebhookScopeCodes(outbound_webhook_scope);
+        codes.forEach((scopeCode) => {
+          targetPermissionItems.push({ scopeType: 'OUTBOUND_WEBHOOK', scopeCode });
+        });
+      }
+      let permissionCatalog = null;
+      if (hasBuiltinScopeField || hasWebhookScopeField) {
+        permissionCatalog = await appPermissions.loadPermissionCatalog();
+      }
+
+      let normalizedBizdataScope;
+      if (hasBizdataScopeField) {
+        try {
+          normalizedBizdataScope = normalizeBizdataScopeCodes(bizdata_scope_codes);
+        } catch (scopeErr) {
+          ctx.status = scopeErr.status || 400;
+          ctx.body = { code: ctx.status, message: scopeErr.message, data: null };
+          return;
+        }
       }
 
       // 验证SSO配置
@@ -377,25 +601,74 @@ class ApplicationController {
         code,
         logo_url: logo_url || null,
         status,
-        sso_enabled,
-        sso_config: normalizedSsoConfig,
+        sso_enabled: hasSsoFields ? Boolean(sso_enabled) : false,
+        ...(hasSsoFields ? { sso_config: normalizedSsoConfig } : {}),
+        ...(hasCredentialFields
+          ? {
+              api_enabled: api_enabled !== undefined ? Boolean(api_enabled) : undefined,
+              ...(api_connect_config !== undefined ? { api_connect_config } : {}),
+            }
+          : {}),
+        ...(hasDataScopeFields ? { api_data_scope } : {}),
+        ...(hasBizdataScopeField ? { bizdata_scope_codes: normalizedBizdataScope } : {}),
         description
       };
       if (requestedApplicationId) {
         createPayload.application_id = requestedApplicationId;
       }
 
-      const application = await Application.create(createPayload);
-      let boundRoles = [];
-      if (roleIdsInput !== undefined) {
-        boundRoles = await resolveApplicationRoles(roleIdsInput);
-        await application.setRoles(boundRoles);
-      }
+      let application;
+      await sequelize.transaction(async (transaction) => {
+        application = await Application.create(createPayload, { transaction });
+        if (hasRoleFields) {
+          await application.setRoles(boundRoles, { transaction });
+        }
+        if (hasBuiltinScopeField || hasWebhookScopeField) {
+          const access = await appPermissions.resolveApplicationWriteContext(ctx, {
+            application,
+            capabilityCode: CAP.PERMISSION_UPDATE,
+            requireUserAccess: false,
+            existingItems: [],
+            operator,
+          });
+          const plan = appPermissions.buildApplicationPermissionPlan({
+            mode: 'replace',
+            incomingItems: targetPermissionItems,
+            existingItems: [],
+            catalog: permissionCatalog,
+            ceilingPolicy: access.ceilingPolicy,
+            isSuperAdmin: access.isRoot,
+            hasLegacyExempt: false,
+            hasUserAccess: true,
+            requireUserAccess: false,
+            appBoundOrgCodes: null,
+          });
+          if (!plan.canApply) {
+            const status = plan.errors.some((item) => Number(item.status) === 403) ? 403 : 400;
+            throw appPermissions.httpError(
+              plan.errors[0]?.message || '应用权限校验未通过',
+              status,
+              { data: { errors: plan.errors } },
+            );
+          }
+          await appPermissions.saveApplicationPermissionPlan({
+            application,
+            plan,
+            operatorId: operator.userId,
+            transaction,
+          });
+        }
+      });
+
+      if (!application) throw new Error('应用创建失败');
 
       ctx.state.auditContext = {
         resource_id: application.application_id,
         resource_name: application.name,
-        new_data: redactApplicationSnapshot(application),
+        new_data: {
+          ...redactApplicationSnapshot(application),
+          ...(hasRoleFields ? { role_ids: boundRoles.map((role) => String(role.role_id)) } : {}),
+        },
       };
 
       ctx.status = 201;
@@ -405,9 +678,9 @@ class ApplicationController {
         data: attachApplicationRoles(toPublicApplication(application), boundRoles)
       };
     } catch (error) {
-      if (error.status === 400) {
-        ctx.status = 400;
-        ctx.body = { code: 400, message: error.message, data: null };
+      if (error.status === 400 || error.status === 403 || error.status === 409) {
+        ctx.status = error.status;
+        ctx.body = { code: error.status, message: error.message, data: error.data ?? null };
         return;
       }
       if (error.name === 'SequelizeUniqueConstraintError') {
@@ -559,6 +832,7 @@ class ApplicationController {
   static async update(ctx) {
     try {
       const { id } = ctx.params;
+      const body = ctx.request.body || {};
       const {
         name,
         code,
@@ -574,7 +848,7 @@ class ApplicationController {
         bizdata_scope_codes,
         description,
         role_ids: roleIdsInput,
-      } = ctx.request.body;
+      } = body;
 
       // UUID 校验
       if (!isUuid(id)) {
@@ -632,6 +906,10 @@ class ApplicationController {
 
       const oldSnapshot = redactApplicationSnapshot(application);
 
+      const operator = await appPermissions.resolveOperatorFromCtx(ctx);
+      // 系统内置应用 EADAF 的特殊能力由 R0 维护：非超管不可写入
+      appPermissions.assertSystemApplicationMutable(application, operator);
+
       if (application.code === SYSTEM_APPLICATION_CODE && code && code !== SYSTEM_APPLICATION_CODE) {
         ctx.status = 400;
         ctx.body = {
@@ -642,28 +920,32 @@ class ApplicationController {
         return;
       }
 
-      const incomingSsoConfig = stripUnchangedSecretFields(sso_config, ['client_secret']);
-      let mergedSsoConfig = sso_config !== undefined
-        ? {
-            ...(application.sso_config || {}),
-            ...incomingSsoConfig,
-            login_page: mergeSsoLoginPage(
-              application.sso_config?.login_page,
-              sso_config.login_page,
-            ),
-          }
-        : application.sso_config;
+      ensurePlainObjectIfPresent(sso_config, 'sso_config');
+      ensurePlainObjectIfPresent(api_connect_config, 'api_connect_config');
+      ensurePlainObjectIfPresent(api_data_scope, 'api_data_scope');
+      ensurePlainObjectIfPresent(builtin_api_scope, 'builtin_api_scope');
+      ensurePlainObjectIfPresent(outbound_webhook_scope, 'outbound_webhook_scope');
 
-      const incomingApiConnectConfig = stripUnchangedSecretFields(
-        api_connect_config,
-        ['app_secret'],
-      );
-      const mergedApiConnectConfig = api_connect_config !== undefined
-        ? {
-            ...(application.api_connect_config || {}),
-            ...incomingApiConnectConfig,
-          }
+      const ssoConfigIncomingObject = sso_config && typeof sso_config === 'object' ? sso_config : null;
+      const incomingSsoConfig = stripUnchangedSecretFields(ssoConfigIncomingObject, ['client_secret']);
+      let mergedSsoConfig = application.sso_config;
+      if (ssoConfigIncomingObject) {
+        const loginPage = mergeSsoLoginPage(application.sso_config?.login_page, ssoConfigIncomingObject.login_page);
+        const next = { ...(application.sso_config || {}), ...incomingSsoConfig };
+        if (loginPage !== undefined) next.login_page = loginPage;
+        else delete next.login_page;
+        mergedSsoConfig = next;
+      }
+      const nextSsoEnabled = sso_enabled !== undefined ? Boolean(sso_enabled) : Boolean(application.sso_enabled);
+
+      const apiConfigIncomingObject = api_connect_config && typeof api_connect_config === 'object'
+        ? api_connect_config
+        : null;
+      const incomingApiConnectConfig = stripUnchangedSecretFields(apiConfigIncomingObject, ['app_secret']);
+      const mergedApiConnectConfig = apiConfigIncomingObject
+        ? { ...(application.api_connect_config || {}), ...incomingApiConnectConfig }
         : application.api_connect_config;
+      const nextApiEnabled = api_enabled !== undefined ? Boolean(api_enabled) : Boolean(application.api_enabled);
 
       // 密钥管理生成的是「应用统一密钥」：改 app_secret 时同步 SSO client_secret，
       // 避免两个字段各存一把导致换 Token 能过、OAuth 又 401。
@@ -677,7 +959,84 @@ class ApplicationController {
         };
       }
 
-      if (sso_enabled && mergedSsoConfig) {
+      // ---- 权限 v3：按「实际变更字段」做字段级能力校验（无能力 403，不能借聚合 PUT 越权） ----
+      const currentRoles = await application.getRoles({ attributes: ['role_id', 'role_name', 'code', 'status'] });
+      const currentRoleIds = currentRoles.map((role) => String(role.role_id)).sort();
+      const fieldPolicy = appPermissions.computeApplicationUpdateCapabilities({
+        application: typeof application.toJSON === 'function' ? application.toJSON() : application,
+        body,
+        currentRoleIds,
+      });
+      const {
+        basicChanged,
+        bizdataScopeChanged,
+        codeChanged,
+        ssoChanged,
+        ssoSecretChanged,
+        credentialChanged,
+        roleChanged,
+        hasRoleField,
+        hasDataScopeFields,
+        hasBuiltinScopeField,
+        hasWebhookScopeField,
+      } = fieldPolicy;
+      if (hasRoleField) {
+        if (roleIdsInput !== null && roleIdsInput !== undefined && !Array.isArray(roleIdsInput)) {
+          ctx.status = 400;
+          ctx.body = { code: 400, message: 'role_ids 必须为数组', data: null };
+          return;
+        }
+        const requestedIds = fieldPolicy.requestedRoleIds || [];
+        if (requestedIds.some((roleId) => !isUuidLike(roleId))) {
+          ctx.status = 400;
+          ctx.body = { code: 400, message: 'role_ids 包含非法 UUID', data: null };
+          return;
+        }
+      }
+
+      // 仅在涉及运行时权限 / 凭证 / 旧权限字段时读取 application_permissions，
+      // 避免未迁移环境的基础信息编辑因新表缺失而失败。
+      let existingRows = [];
+      let effectiveExistingItems = [];
+      const needsPermissionBaseline = credentialChanged || ssoSecretChanged
+        || hasBuiltinScopeField || hasWebhookScopeField;
+      if (needsPermissionBaseline) {
+        existingRows = await appPermissions.loadExistingPermissionRows(application.application_id);
+        effectiveExistingItems = appPermissions.normalizeExistingItems(existingRows);
+        if (!existingRows.length) {
+          effectiveExistingItems = await synthesizeLegacyPermissionItems(application);
+        }
+      }
+
+      let nextBoundRoles = null;
+      if (basicChanged || bizdataScopeChanged) {
+        await appPermissions.resolveAppCapabilityAccess(ctx, application.application_id, CAP.EDIT, { operator });
+      }
+      if (codeChanged && !operator.isRoot) {
+        throw appPermissions.httpError('修改应用 code 属于高信任操作，需要超级管理员（根权限）', 403);
+      }
+      if (ssoChanged) {
+        await appPermissions.resolveAppCapabilityAccess(ctx, application.application_id, CAP.SSO, { operator });
+      }
+      if (credentialChanged || ssoSecretChanged) {
+        await appPermissions.assertCanManageApplication(ctx, {
+          application,
+          capabilityCode: CAP.CREDENTIAL,
+          existingItems: effectiveExistingItems,
+          operator,
+        });
+      }
+      if (roleChanged) {
+        await appPermissions.resolveAppCapabilityAccess(ctx, application.application_id, CAP.ROLE_BINDING, { operator });
+        nextBoundRoles = await resolveApplicationRoles(roleIdsInput);
+        await appPermissions.assertApplicationRolesBindable(operator, nextBoundRoles);
+      }
+      if (hasDataScopeFields || hasBuiltinScopeField || hasWebhookScopeField) {
+        // 权限字段需走新权限接口能力；旧字段仅在兼容期接受，并写入 application_permissions
+        await appPermissions.resolveAppCapabilityAccess(ctx, application.application_id, CAP.PERMISSION_UPDATE, { operator });
+      }
+
+      if (nextSsoEnabled && mergedSsoConfig) {
         if (!mergedSsoConfig.protocol || mergedSsoConfig.protocol !== 'OIDC') {
           ctx.status = 400;
           ctx.body = {
@@ -750,10 +1109,9 @@ class ApplicationController {
         }
       }
 
-      let builtinApiScopeUpdate = application.builtin_api_scope;
       if (builtin_api_scope !== undefined) {
         try {
-          builtinApiScopeUpdate = normalizeBuiltinApiScope(builtin_api_scope);
+          normalizeBuiltinApiScope(builtin_api_scope);
         } catch (scopeErr) {
           ctx.status = scopeErr.status || 400;
           ctx.body = { code: ctx.status, message: scopeErr.message, data: null };
@@ -761,10 +1119,9 @@ class ApplicationController {
         }
       }
 
-      let outboundWebhookScopeUpdate = application.outbound_webhook_scope;
       if (outbound_webhook_scope !== undefined) {
         try {
-          outboundWebhookScopeUpdate = await normalizeOutboundWebhookScope(outbound_webhook_scope);
+          await normalizeOutboundWebhookScope(outbound_webhook_scope);
         } catch (scopeErr) {
           ctx.status = scopeErr.status || 400;
           ctx.body = { code: ctx.status, message: scopeErr.message, data: null };
@@ -772,26 +1129,80 @@ class ApplicationController {
         }
       }
 
-      await application.update({
-        name,
-        code: application.code === SYSTEM_APPLICATION_CODE ? application.code : code,
-        logo_url: logo_url !== undefined ? (logo_url || null) : application.logo_url,
-        status,
-        sso_enabled,
-        sso_config: mergedSsoConfig,
-        api_enabled,
-        api_connect_config: mergedApiConnectConfig,
-        api_data_scope,
-        builtin_api_scope: builtinApiScopeUpdate,
-        outbound_webhook_scope: outboundWebhookScopeUpdate,
-        bizdata_scope_codes: scopeCodesUpdate,
-        description
-      });
+      // 旧权限字段（builtin_api_scope / outbound_webhook_scope）兼容：写入新权限表并同步旧字段
+      let legacyPermissionPlan = null;
+      if (hasBuiltinScopeField || hasWebhookScopeField) {
+        const permissionAccess = await appPermissions.resolveApplicationWriteContext(ctx, {
+          application,
+          capabilityCode: CAP.PERMISSION_UPDATE,
+          requireUserAccess: false,
+          existingItems: effectiveExistingItems,
+          operator,
+        });
+        const targetItems = await buildLegacyPermissionTargetItems({
+          existingItems: effectiveExistingItems,
+          builtinApiScope: builtin_api_scope,
+          outboundWebhookScope: outbound_webhook_scope,
+          hasBuiltin: hasBuiltinScopeField,
+          hasWebhook: hasWebhookScopeField,
+        });
+        const catalog = await appPermissions.loadPermissionCatalog();
+        const plan = appPermissions.buildApplicationPermissionPlan({
+          mode: 'replace',
+          incomingItems: targetItems,
+          existingItems: appPermissions.normalizeExistingItems(existingRows),
+          catalog,
+          ceilingPolicy: permissionAccess.ceilingPolicy,
+          isSuperAdmin: permissionAccess.isRoot,
+          hasLegacyExempt: effectiveExistingItems.some((item) => item.legacyExempt),
+          hasUserAccess: true,
+          requireUserAccess: false,
+          appBoundOrgCodes: null,
+        });
+        if (!plan.canApply) {
+          const status = plan.errors.some((item) => Number(item.status) === 403) ? 403 : 400;
+          throw appPermissions.httpError(
+            plan.errors[0]?.message || '应用权限校验未通过',
+            status,
+            { data: { errors: plan.errors, summary: plan.summary } },
+          );
+        }
+        legacyPermissionPlan = plan;
+      }
 
       let boundRoles = null;
-      if (Object.prototype.hasOwnProperty.call(ctx.request.body || {}, 'role_ids')) {
-        boundRoles = await resolveApplicationRoles(roleIdsInput);
-        await application.setRoles(boundRoles);
+      await sequelize.transaction(async (transaction) => {
+        await application.update({
+          name: name !== undefined ? name : application.name,
+          code: application.code === SYSTEM_APPLICATION_CODE
+            ? application.code
+            : (code !== undefined ? code : application.code),
+          logo_url: logo_url !== undefined ? (logo_url || null) : application.logo_url,
+          status: status !== undefined ? status : application.status,
+          sso_enabled: nextSsoEnabled,
+          sso_config: mergedSsoConfig,
+          api_enabled: nextApiEnabled,
+          api_connect_config: mergedApiConnectConfig,
+          api_data_scope: hasDataScopeFields ? api_data_scope : application.api_data_scope,
+          bizdata_scope_codes: scopeCodesUpdate,
+          description: description !== undefined ? description : application.description,
+        }, { transaction });
+
+        if (roleChanged) {
+          await application.setRoles(nextBoundRoles || [], { transaction });
+        }
+        if (legacyPermissionPlan) {
+          await appPermissions.saveApplicationPermissionPlan({
+            application,
+            plan: legacyPermissionPlan,
+            operatorId: operator.userId,
+            transaction,
+          });
+        }
+      });
+
+      if (roleChanged) {
+        boundRoles = nextBoundRoles || [];
       } else {
         boundRoles = await application.getRoles({
           attributes: ['role_id', 'role_name', 'code', 'status'],
@@ -805,6 +1216,14 @@ class ApplicationController {
         new_data: {
           ...redactApplicationSnapshot(application),
           role_ids: (boundRoles || []).map((role) => role.role_id),
+          ...(legacyPermissionPlan
+            ? {
+                permissionDiff: {
+                  added: legacyPermissionPlan.added,
+                  removed: legacyPermissionPlan.removed,
+                },
+              }
+            : {}),
         },
       };
 
@@ -814,9 +1233,9 @@ class ApplicationController {
         data: attachApplicationRoles(toPublicApplication(application), boundRoles)
       };
     } catch (error) {
-      if (error.status === 400) {
-        ctx.status = 400;
-        ctx.body = { code: 400, message: error.message, data: null };
+      if (error.status === 400 || error.status === 403 || error.status === 409) {
+        ctx.status = error.status;
+        ctx.body = { code: error.status, message: error.message, data: error.data ?? null };
         return;
       }
       if (error.name === 'SequelizeUniqueConstraintError') {
@@ -858,6 +1277,14 @@ class ApplicationController {
         ctx.body = { code: 403, message: '系统内置应用不可删除', data: null };
         return;
       }
+      const operator = await appPermissions.resolveOperatorFromCtx(ctx);
+      const existingPermissionRows = await appPermissions.loadExistingPermissionRows(id);
+      await appPermissions.assertCanManageApplication(ctx, {
+        application,
+        capabilityCode: CAP.DELETE,
+        existingItems: appPermissions.normalizeExistingItems(existingPermissionRows),
+        operator,
+      });
       const storageService = require('../services/storage/storageService');
       const cascadeService = require('../services/applicationCascadeDeleteService');
       const buckets = await storageService.listBucketsByApplicationId(id);
@@ -925,6 +1352,15 @@ class ApplicationController {
         };
         return;
       }
+
+      const operator = await appPermissions.resolveOperatorFromCtx(ctx);
+      const existingPermissionRows = await appPermissions.loadExistingPermissionRows(id);
+      await appPermissions.assertCanManageApplication(ctx, {
+        application,
+        capabilityCode: CAP.DELETE,
+        existingItems: appPermissions.normalizeExistingItems(existingPermissionRows),
+        operator,
+      });
 
       ctx.state.auditContext = {
         resource_id: id,
@@ -1003,6 +1439,16 @@ class ApplicationController {
         };
         return;
       }
+
+      const operator = await appPermissions.resolveOperatorFromCtx(ctx);
+      appPermissions.assertSystemApplicationMutable(application, operator);
+      const existingPermissionRows = await appPermissions.loadExistingPermissionRows(id);
+      await appPermissions.assertCanManageApplication(ctx, {
+        application,
+        capabilityCode: CAP.CREDENTIAL,
+        existingItems: appPermissions.normalizeExistingItems(existingPermissionRows),
+        operator,
+      });
 
       // 生成应用统一密钥（不再依赖 salt）
       const app_secret = crypto.randomBytes(32).toString('hex');
@@ -1370,6 +1816,10 @@ class ApplicationController {
         return;
       }
 
+      const operator = await appPermissions.resolveOperatorFromCtx(ctx);
+      appPermissions.assertSystemApplicationMutable(application, operator);
+      await appPermissions.resolveAppCapabilityAccess(ctx, application.application_id, CAP.EDIT, { operator });
+
       const oldMarkdown = application.top_level_skill_markdown || '';
 
       await application.update({
@@ -1467,4 +1917,4 @@ class ApplicationController {
   }
 }
 
-module.exports = ApplicationController; 
+module.exports = ApplicationController;

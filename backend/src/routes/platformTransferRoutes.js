@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const PlatformTransferController = require('../controllers/platformTransferController');
 const authWithBuiltinApiGuard = require('../middlewares/withBuiltinApiGuard');
+const requireSuperAdmin = require('../middlewares/requireSuperAdmin');
 const { operationAudit } = require('../middlewares/operationAudit');
 const { isTransferUploadName } = require('../services/appTransfer/transferZip');
 
@@ -52,7 +53,8 @@ const uploadMiddleware = koaBody({
  *       400:
  *         description: 导出失败
  */
-router.post('/export', authWithBuiltinApiGuard, operationAudit({
+// 平台级导出 / 预览 / 导入属于 R0 根权限（含全量身份与权限数据、明文密钥），仅直接超管。
+router.post('/export', authWithBuiltinApiGuard, requireSuperAdmin, operationAudit({
   domain: 'system',
   operationType: 'EXPORT',
   resourceType: 'system_platform_transfer',
@@ -83,7 +85,7 @@ router.post('/export', authWithBuiltinApiGuard, operationAudit({
  *       400:
  *         description: 文件格式不正确 / 误传应用导出文件
  */
-router.post('/preview', authWithBuiltinApiGuard, operationAudit({
+router.post('/preview', authWithBuiltinApiGuard, requireSuperAdmin, operationAudit({
   domain: 'system',
   operationType: 'READ',
   resourceType: 'system_platform_transfer',
@@ -115,7 +117,7 @@ router.post('/preview', authWithBuiltinApiGuard, operationAudit({
  *       400:
  *         description: 文件或策略不合法 / 误传应用导出文件
  */
-router.post('/import', authWithBuiltinApiGuard, operationAudit({
+router.post('/import', authWithBuiltinApiGuard, requireSuperAdmin, operationAudit({
   domain: 'system',
   operationType: 'IMPORT',
   resourceType: 'system_platform_transfer',

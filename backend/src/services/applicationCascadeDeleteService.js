@@ -4,7 +4,7 @@
  */
 const { Op } = require('sequelize');
 const models = require('../models');
-const config = require('../../config');
+const config = require('../config');
 const {
   prefixHit,
   parseApiDataScope,
@@ -428,7 +428,8 @@ async function releaseApplicationReferences(applicationId) {
       n.nspname AS table_schema,
       c.relname AS table_name,
       a.attname AS column_name,
-      a.attnotnull AS is_required
+      a.attnotnull AS is_required,
+      con.confdeltype AS delete_action
     FROM pg_constraint con
     JOIN pg_class c ON c.oid = con.conrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -445,7 +446,19 @@ async function releaseApplicationReferences(applicationId) {
     if (!IDENT_RE.test(fk.table_schema) || !IDENT_RE.test(fk.table_name) || !IDENT_RE.test(fk.column_name)) {
       continue;
     }
+    // 外键本身已声明 ON DELETE CASCADE 的（如 integration_keys / application_permissions），
+    // 物理删除应用时由数据库一并清理，不能因为列 NOT NULL 就拒绝删除。
+    if (fk.delete_action === 'c') {
+      continue;
+    }
     if (fk.is_required) {
+      // 必填且非级联外键：只有确实存在引用时才拒绝；没有行不影响删除。
+      const [referencingRows] = await models.sequelize.query(
+        `SELECT 1 FROM ${quotePgIdentifier(fk.table_schema)}.${quotePgIdentifier(fk.table_name)}
+         WHERE ${quotePgIdentifier(fk.column_name)} = :applicationId LIMIT 1`,
+        { replacements: { applicationId } },
+      );
+      if (!referencingRows.length) continue;
       throw new Error(
         `无法删除应用:${fk.table_schema}.${fk.table_name}.${fk.column_name} 外键非空`,
       );

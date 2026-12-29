@@ -4,10 +4,11 @@
 > 调用业务 DataAPI / 内置 API 请另见 [外部应用接入指南](./external-app-integration-guide.md)（应用 Token）。  
 > 本文为 SSO 唯一权威说明；旧 `backend/Documents/SSO*.md` 已废弃。
 
-> **2026-12 起的安全行为（先看这三条）**
+> **2026-12 起的安全行为（先看这几条）**
 > 1. 用户 JWT 统一由**平台密钥 HS256** 签发，令牌里带 `application_id` 声明；**应用密钥不再签发用户 JWT**，旧令牌不再被 `auth` 中间件接受（401 `TOKEN_INVALID`）。
 > 2. 应用密钥（`app_secret` / `sso_config.client_secret`）主要用于两处：`POST /api/v1/applications/token` 换应用令牌、OAuth `/oauth/token` 的 `client_secret` 客户端认证；老流程 `/applications-sso` 回调校验用的 `secret` hash 仍由它派生，但**不再用于用户 JWT 签名/验签**。
 > 3. `?app=` 只做**应用上下文校验**：令牌自述的 `application_id` 必须与之一致，不一致 401 `APP_CONTEXT_INVALID`；它不再决定验签密钥。
+> 4. **权限 v3**：SSO 只解决「用户是谁」，用户令牌能调什么由**用户权限**决定（平台接口含菜单 / 操作依赖闭包，业务 API 含「随应用组织范围」）；应用 Token 只看**应用权限**。应用维度判定只认验签后的令牌声明，`?app=` 不建立应用归属；应用绑定组织可在应用页「组织范围」或组织架构页双向管理，决定 SSO 准入、不影响应用 Token。详见 [外部应用接入指南](./external-app-integration-guide.md) 与 [权限 v3 升级与兼容说明](./权限v3-升级与兼容说明.md)。
 
 ---
 
@@ -21,6 +22,8 @@
 - `app_secret` **只保存在应用服务端**，绝不能下发到前端、写进 Git 或塞进 URL。
 - 应用 Token **不能**代替用户 SSO JWT；用户 JWT **不能**当作应用 Token 调受保护的应用域 API。
 - **「应用密钥签发的用户 JWT」已停用**：平台不再签发，`auth` 中间件也不再接受。业务 BFF 若仍用应用密钥 `jwt.verify` 用户令牌，必然验签失败，须按 §6 / §13 改造。
+- **令牌只证明身份，权限另行判定**：用户令牌调用平台接口 / 业务数据 API 时按该用户的**用户权限**判定（默认拒绝，多来源并集）；应用 Token 按**应用权限**判定。两者互不影响，应用绑定组织不影响应用 Token。
+- 应用上下文只来自**验签后的令牌声明**（平台 SSO 令牌的 `application_id`；OAuth 令牌的 `azp` / `aud` 经服务端映射到真实应用）。`?app=` 仅做一致性校验；平台会话令牌附带的 `?app=` 不产生应用归属，也不触发应用组织校验 / `app_bound_org`。
 
 ---
 
@@ -37,7 +40,7 @@
 
 只读信息（如有展示）：`client_id`（应用 code）、`issuer`（当前 EADAF origin）等，一般无需业务侧手填。
 
-> **权限与脱敏**：应用创建 / 更新 / 删除 / 生成密钥 / 写入顶层 Skill 仅超级管理员（直接绑定 `SUPER_ADMIN` 角色）可操作；普通登录用户的列表 / 详情仍可读（页面需要应用下拉），但响应已脱敏，不返回 `client_secret` / `app_secret` / `salt`。`POST /auth/login` 响应里的 `sso.sso_config` 也只回传跳转所需字段，**不返回任何密钥**。
+> **权限与脱敏**：应用管理按能力分权——基础信息、凭证、SSO、可绑定角色、应用权限、组织范围分别是可开通的管理台能力（如 SSO 配置由 `application:sso:manage`、凭证由 `application:credential:manage` 控制），**初始仅直接超管持有**，可由超管按管理范围授予管理员；应用 Token 不能调用管理台接口。开发者密钥、集成密钥创建 / 轮换 / 重新生成 / 明文、应用整包导出 / 导入、平台数据导入 / 恢复等根权限仅直接超管可操作。普通登录用户的应用列表 / 详情仍可读（页面需要应用下拉），但响应已脱敏，不返回 `client_secret` / `app_secret` / `salt`。`POST /auth/login` 响应里的 `sso.sso_config` 也只回传跳转所需字段，**不返回任何密钥**。
 
 ### 开发/部署两套回调地址（DEV 专用重定向）
 
@@ -158,20 +161,21 @@ BFF 转发前端时，必须按前端 Router 选型拼 URL，否则会出现「�
 
 > `{eadaf_frontend}/auth/login?app={application_id}` 兼容入口仍能完成登录并下发平台签名的用户令牌，但它**不是新接入的推荐方式**（令牌经过浏览器地址 / 表单，且业务侧只能在线校验）。新应用请直接走 §13。
 
-### 6.3 `?app=` 的语义：只做应用上下文校验
+### 6.3 `?app=` 的语义：只做应用上下文校验，不建立应用归属
 
-`?app={application_id}` 不再决定验签密钥，也不再区分「用户 JWT / 应用 Token」：
+`?app={application_id}` 不再决定验签密钥，也不再区分「用户 JWT / 应用 Token」；它**也不能作为应用维度授权依据**：
 
 - **必须与令牌自述的 `application_id` 一致**：登录 / 刷新 / SSO 换票签发的用户令牌带 `application_id` 声明，与 `?app=` 不同时返回 401 `APP_CONTEXT_INVALID`（「应用上下文与令牌不一致」）；
 - `?app=` 指向的应用必须存在、`ACTIVE` 且 `sso_enabled=true`，否则 401 `APP_CONTEXT_INVALID`（「无效的第三方应用认证」）；
-- **不带 `application_id` 的平台会话令牌**（管理台登录）带任意合法 `?app=` 仍可用，此时 `?app=` 只标注本次请求的应用上下文，不改变身份；
-- OAuth（§13）令牌用 `aud` / `azp` 标识应用，BFF 用 JWKS 本地验签时校验即可，不需要 `?app=`。
+- **不带 `application_id` 的平台会话令牌**（管理台登录）带合法 `?app=` 仍可用，但 `?app=` 只做校验、**不产生应用归属**：不会因此通过应用组织范围校验，也不会命中业务 API 的「随应用组织范围」，不改变用户身份；
+- OAuth（§13）令牌用 `aud` / `azp` 标识应用。平台按已登记且启用 SSO 的应用把声明映射为可信应用归属；映射不到或存在歧义时不建立应用归属；与 `?app=` 不一致同样 401 `APP_CONTEXT_INVALID`。BFF 用 JWKS 本地验签时自行校验 `aud` / `azp` 即可，不需要 `?app=`；
+- 应用组织范围（SSO 准入）、`/auth/check` 的组织校验、业务 API 的「随应用组织范围」等**应用维度判定只认验签后的令牌声明**（平台 SSO 令牌的 `application_id`，或 OAuth 映射结果），不认 `?app=` 或未验签字段。
 
 实践建议：
 
-- 业务应用调 EADAF 接口时带上 `?app={application_id}` 仍有价值（应用上下文校验 + 日志 / 会话归属）；`@eadaf/ai-base` 会自动读**令牌自述的 `application_id`** 补上它。
+- 业务应用调 EADAF 接口时带上 `?app={application_id}` 仍有价值（应用上下文一致性校验 + 日志 / 会话归属），但不能用来获得应用维度授权；`@eadaf/ai-base` 会自动读**令牌自述的 `application_id`** 补上它。
 - ⚠️ **别把「AI 归属应用」当 SSO 应用**：ai-base 配置里的 `applicationId`（EADAF 控制台常用内置应用 `EADAF`，它并未启用 SSO）只用于 Skill/Scope 归属，把它塞进 `?app=` 会得到 401「无效的第三方应用认证」。`?app=` 只能是**签发该用户 JWT 的那个应用**。
-- 旧版本签发的用户 JWT 不带 `application_id` 声明：ai-base 支持用 `ssoApplicationId` 显式声明"本前端的令牌由哪个 SSO 应用签发"（示例应用已配）。**注意它和 `applicationId` 不是一个东西**，别把归属应用配进去。
+- 不带 `application_id` 声明的用户令牌（旧版本或平台会话令牌）：ai-base 可用 `ssoApplicationId` 补 `?app=`，但这只做一致性校验，**不再建立应用归属**；需要应用维度判定时请使用带 `application_id` 的 SSO 令牌或 OAuth `azp` / `aud`。**注意 `ssoApplicationId` 和 `applicationId` 不是一个东西**，别把归属应用配进去。
 
 ### 6.4 401 / 403 的可编程错误码
 
@@ -183,12 +187,13 @@ BFF 转发前端时，必须按前端 Router 选型拼 URL，否则会出现「�
 | `TOKEN_INVALID` | 验签失败 / 载荷不合法 / 应用令牌无效 / **旧的应用密钥签发用户 JWT** / 刷新令牌已轮换 | 清应用会话 → 回登录页 |
 | `SESSION_REVOKED` | 会话已被撤销（登出、退出所有设备、刷新令牌重放） | 清应用会话 → 回登录页 |
 | `AUTH_MISSING` / `AUTH_MALFORMED` | 没带 / 格式不对的 Authorization 头 | 清应用会话 → 回登录页 |
-| `APP_CONTEXT_INVALID` | `?app=` 指向的应用不可用于 SSO，或与令牌 `application_id` 不一致 | **不要清会话**：这是配置 / 接口问题，提示并联系管理员 |
+| `APP_CONTEXT_INVALID` | `?app=` 指向的应用不可用于 SSO，或与令牌声明（`application_id` / OAuth `azp`·`aud`）不一致 | **不要清会话**：这是配置 / 接口问题，提示并联系管理员 |
 | `PASSWORD_CHANGE_REQUIRED`（403） | 账号 `must_change_password=true`，改密前调用了受限接口 | **不要清会话**：引导用户先改密（§6.7） |
-| `APP_ORG_FORBIDDEN`（403） | 应用在 EADAF 后台绑定了组织，而当前用户不属于绑定组织（含其下级部门）；或用户所属组织已停用 / 临时组已过期 | **不要清会话**：提示「当前账号不在该应用的可访问组织范围内」，联系管理员调整组织归属；超级管理员不受限制 |
-| `无权访问该内置 API：…`（403） | 用户令牌调内置 API 时未配置访问限制（默认拒绝），或角色 / 组织 / 三员职责不满足 | 提示权限问题，按需联系管理员配置（见 [外部应用接入指南](./external-app-integration-guide.md)） |
+| `APP_ORG_FORBIDDEN`（403） | 应用绑定了组织，而当前用户不属于绑定组织（含其下级部门）；或用户所属组织已停用 / 临时组已过期 | **不要清会话**：提示「当前账号不在该应用的可访问组织范围内」，联系管理员在应用页「组织范围」或组织架构页调整；超级管理员不受限制 |
+| `BUILTIN_API_FORBIDDEN`（403，`无权访问该内置 API：未开通 <code>`） | 用户令牌调用平台接口，但用户没有该接口的用户权限（未直接开通，也没有已开通菜单 / 操作依赖它） | 提示权限问题，按需联系管理员在权限管理中开通（见 [外部应用接入指南](./external-app-integration-guide.md)） |
+| `PERMISSION_DENIED`（403，业务数据 API） | 用户令牌调用业务数据 API，但未开通该业务 API 的用户权限，或未命中「随应用组织范围」（可信应用声明 + 应用权限 + 应用组织范围） | 提示权限问题，联系管理员确认用户权限、应用权限与组织范围；**不要清会话** |
 
-> **应用绑定组织**：管理端「组织架构 → 编辑部门 → 绑定平台应用」可把应用绑定到一个或多个组织。绑定后，只有这些组织**及其所有下级部门**的成员能通过 SSO 进入该应用；组织匹配只认 `department_id`，部门改名不影响绑定。超级管理员（直接绑定 `SUPER_ADMIN` 角色）不受限制。应用令牌（`type: application`，用 `app_secret` 换取）代表应用自身，不受组织绑定影响，业务 BFF 的服务端调用链路不变。
+> **应用组织范围**：可在应用页「组织范围」或「组织架构 → 编辑部门 → 绑定平台应用」查看、绑定、解绑；应用页还支持新建并绑定组织，两边读写同一份绑定。绑定后，只有这些组织**及其所有下级部门**的成员能通过 SSO 进入该应用；组织匹配只认 `department_id`，部门改名不影响绑定。超级管理员（直接绑定 `SUPER_ADMIN` 角色）不受限制。组织范围同时决定业务 API「随应用组织范围」的命中人群，但不改变显式开通给角色 / 用户 / 组织的用户权限。应用令牌（`type: application`，用 `app_secret` 换取）代表应用自身，不受组织绑定影响，业务 BFF 的服务端调用链路不变。
 
 > 401 一律当"掉登录"是历史坑（见 §10）；接口级问题请只提示、不清登录态。
 
@@ -346,7 +351,7 @@ BFF 转发前端时，必须按前端 Router 选型拼 URL，否则会出现「�
 GET {eadaf}/api/v1/auth/end-session?app={application_id}&post_logout_redirect_uri={url}&state={opaque}
 ```
 
-**阶段边界**（见 [方案计划](./SSO会话与登出方案计划.md)）：Phase 0 的登出只撤当前会话的 refresh 并清**本浏览器**的令牌，其它已登录应用要等下次探测才回登录页；**Phase 1 起**该设备上所有应用共用一个 `sid`，撤销即让它们的令牌**立刻**失效（§6.5）；Phase 3 的 back-channel logout 让应用无需探测、1 秒内回登录页。
+**阶段边界**（见 [方案计划](./留底存档/SSO会话与登出方案计划.md)）：Phase 0 的登出只撤当前会话的 refresh 并清**本浏览器**的令牌，其它已登录应用要等下次探测才回登录页；**Phase 1 起**该设备上所有应用共用一个 `sid`，撤销即让它们的令牌**立刻**失效（§6.5）；Phase 3 的 back-channel logout 让应用无需探测、1 秒内回登录页。
 
 前端登录入口推荐：
 
@@ -410,11 +415,12 @@ GET {eadaf}/api/v1/applications-sso/{application_id}
 | **应用里退出后，一点登录又自动登进去** | 只清了应用本地令牌，没退 EADAF 的 IdP 会话。退出要走登出中转页（§7.1），登录页收到 `logged_out=1` 时不要自动跳 SSO |
 | **EADAF 退出后，应用仍停着 / 只报"无效的令牌"** | Phase 0 的能力边界：其它应用要等自己下次探测（`/auth/check` 返回 401）才回登录页；Phase 1 起 `sid` 撤销即时生效，Phase 3 back-channel 后无需探测 |
 | **一发后端请求就掉登录** | 401 语义混淆：旧版「应用密钥签发」的用户令牌已不再被接受（401 `TOKEN_INVALID`），需重新登录或迁移 §13；缺 `?app=` 不再导致平台签名令牌 401。先复核 `/auth/check` 再决定是否清 token（见 §8 第 3 条） |
-| 401 **无效的第三方应用认证**（`APP_CONTEXT_INVALID`） | `?app=` 指向的应用不可用于 SSO：不存在 / 非 `ACTIVE` / `sso_enabled=false`；或 `?app=` 与令牌自述的 `application_id` 不一致。常见误用是把「AI 归属应用」（如控制台的内置应用 EADAF）塞进了 `?app=`，以及把「AI 归属应用」和「签发该 JWT 的应用」混为一谈 |
+| 401 **无效的第三方应用认证**（`APP_CONTEXT_INVALID`） | `?app=` 指向的应用不可用于 SSO：不存在 / 非 `ACTIVE` / `sso_enabled=false`；或 `?app=` 与令牌声明（`application_id`，或 OAuth `azp` / `aud` 映射结果）不一致。常见误用是把「AI 归属应用」（如控制台的内置应用 EADAF）塞进了 `?app=`，以及把「AI 归属应用」和「签发该 JWT 的应用」混为一谈 |
 | 回调 400「缺少 token」 | `redirect_mode` / 参数名与 BFF 不一致（EADAF 下发的是 `access_token`） |
 | check 总是 401 | 旧的应用密钥签发用户令牌不再被接受；业务侧仍用应用密钥本地验签；未登录 / 令牌已过期。用 `/auth/check` 或 §13 PKCE 重试 |
 | 403 **请先修改初始密码**（`PASSWORD_CHANGE_REQUIRED`） | 账号处于 `must_change_password=true`（初始 admin / 管理员刚重置密码）。先完成改密，改密前只放行改密、登出、刷新、check 等接口（§6.7）；`/oauth/authorize` 返回 403 `password_change_required` 同理（§6.8） |
-| DataAPI 403、登录却正常 | 应用 Token / 域授权问题，与 SSO 用户 JWT 无关 |
+| DataAPI 403、登录却正常 | 先看令牌类型：**应用 Token** 是应用权限（业务数据 API）未授权；**用户令牌** 是用户权限未开通（`403 PERMISSION_DENIED`），或未命中「随应用组织范围」（检查该应用是否已授权此 API、是否绑定组织、令牌是否带可信应用声明）。与登录会话本身无关，不要清登录态 |
+| 用户调业务 API 403 `PERMISSION_DENIED`、菜单正常 | 用户权限没有该业务 API；如依赖「随应用组织范围」，确认应用权限包含该 API、应用已绑定正确组织且调用令牌带可信应用声明（`?app=` 不算） |
 | URL 超长、偶发丢参 | `user_info` 未裁剪；改用 POST 模式或 BFF 会话存 token |
 | POST 回调前端收不到 | POST 必须由 BFF 接；纯前端页面无法可靠读 body |
 
@@ -547,7 +553,7 @@ sequenceDiagram
 ### 13.2 准备（管理台）
 
 1. 应用接入 → 该应用 → **SSO**：启用 SSO，`redirect_uri` 填 **BFF 的回调**（如 `http://localhost:4100/auth/callback`）；
-2. **密钥管理**：生成应用统一密钥（= OAuth `client_secret`，只放 BFF；生成 / 轮换仅超级管理员可操作）。
+2. **密钥管理**：生成应用统一密钥（= OAuth `client_secret`，只放 BFF）。凭证由 `application:credential:manage` 管理台能力控制，初始仅超管持有，可由超管按管理范围授予管理员；应用 Token 不能调用管理台接口。
 
 ### 13.3 端点
 
@@ -709,6 +715,6 @@ logout_token=<RS256 签名的 JWT>
 
 ---
 
-> **文档版本**：2026-12-06
+> **文档版本**：2026-12-30（权限 v3：应用组织范围 / 用户权限 / 应用权限）
 > **适用**：当前 EADAF 开发版  
-> **相关**：AI 调用约定见 [`docs/eadaf-api-skill/SKILL.md`](./eadaf-api-skill/SKILL.md)
+> **相关**：AI 调用约定见 [`docs/eadaf-api-skill/SKILL.md`](./eadaf-api-skill/SKILL.md)；权限升级与兼容见 [`docs/权限v3-升级与兼容说明.md`](./权限v3-升级与兼容说明.md)

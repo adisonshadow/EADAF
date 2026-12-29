@@ -28,6 +28,104 @@ async function findSsoSigningApp(applicationId) {
   return { application };
 }
 
+const PLATFORM_CONSOLE_AUDIENCE = 'eadaf-console';
+
+function normalizeAudienceList(aud) {
+  if (aud === null || aud === undefined) return [];
+  const list = Array.isArray(aud) ? aud : [aud];
+  return list.map((value) => String(value ?? '').trim()).filter(Boolean);
+}
+
+/**
+ * 从**验签后的令牌声明**解析应用归属，纯函数。
+ *
+ * - 平台 SSO 用户 JWT：`application_id`；
+ * - OAuth 访问令牌：`azp`（必须与 `aud` 中的一项一致）或单一非控制台 `aud`；
+ * - 平台控制台令牌（`aud=eadaf-console`）没有应用归属。
+ *
+ * `?app=` 不参与本函数：query 只能用于定位 / 一致性校验，不能建立应用上下文。
+ *
+ * @param {object} payload 已验签的 JWT payload
+ * @returns {{ applicationId: string, source: 'application_id'|'azp'|'aud' }|null}
+ */
+function extractTrustedApplicationClaim(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  // 应用令牌代表应用自身，不走用户令牌的应用归属；且其 type 明确为 application。
+  if (payload.type === 'application') return null;
+
+  const applicationId = typeof payload.application_id === 'string'
+    ? payload.application_id.trim()
+    : (payload.application_id ? String(payload.application_id).trim() : '');
+  if (applicationId) return { applicationId, source: 'application_id' };
+
+  const audiences = normalizeAudienceList(payload.aud);
+  const azp = typeof payload.azp === 'string' ? payload.azp.trim() : '';
+  if (azp) {
+    // OAuth：azp 必须同时是令牌受众，避免拿 A 应用的令牌声明 B 应用上下文。
+    if (!audiences.includes(azp)) return null;
+    return { applicationId: azp, source: 'azp' };
+  }
+
+  // 只有 aud 的 OAuth 令牌：排除控制台受众后，只接受单一候选，歧义时不建立上下文。
+  const candidates = audiences.filter((value) => value !== PLATFORM_CONSOLE_AUDIENCE);
+  if (candidates.length === 1) return { applicationId: candidates[0], source: 'aud' };
+  return null;
+}
+
+/** 仅返回可信应用 ID；没有可信声明时返回 null（不读取 `?app=`）。 */
+function resolveTrustedApplicationId(payload) {
+  return extractTrustedApplicationClaim(payload)?.applicationId || null;
+}
+
+/**
+ * 解析请求的可信应用上下文。
+ *
+ * - 唯一来源是验签后的声明，`?app=` 只能做一致性校验；
+ * - `?app=` 指向的应用与令牌声明不一致 → queryMismatch（调用方 401）；
+ * - OAuth 的 `azp` / `aud` 需服务端映射到真实存在、ACTIVE 且启用 SSO 的应用；
+ *   平台令牌即使带了有效 `?app=`，也不会建立应用上下文。
+ *
+ * @param {object} input
+ * @param {object} input.payload 已验签 payload
+ * @param {{application?: object}|null} [input.queryApp] `?app=` 解析出的应用
+ * @param {(applicationId: string) => Promise<{application: object}|null>} [input.findApplication]
+ * @returns {Promise<{trustedApplicationId: string|null, queryMismatch: boolean}>}
+ */
+async function resolveTrustedApplicationContext({ payload, queryApp, findApplication } = {}) {
+  const claim = extractTrustedApplicationClaim(payload);
+  if (!claim) return { trustedApplicationId: null, queryMismatch: false };
+
+  const queryApplicationId = queryApp?.application?.application_id
+    ? String(queryApp.application.application_id)
+    : null;
+  if (queryApplicationId && queryApplicationId !== String(claim.applicationId)) {
+    return { trustedApplicationId: null, queryMismatch: true };
+  }
+
+  // 平台 SSO 令牌的 application_id 由平台密钥直接签发，无需再查库；
+  // 保留既有行为（应用后续停用由应用组织校验 / 业务判定各自负责）。
+  if (claim.source === 'application_id') {
+    return { trustedApplicationId: String(claim.applicationId), queryMismatch: false };
+  }
+
+  // OAuth azp/aud 只是声明，必须映射到真实应用并确认应用仍可用于 SSO。
+  const finder = typeof findApplication === 'function' ? findApplication : findSsoSigningApp;
+  let mapped = null;
+  try {
+    mapped = await finder(claim.applicationId);
+  } catch (error) {
+    logger.warn('可信应用上下文映射失败', {
+      applicationId: claim.applicationId,
+      message: error.message,
+    });
+    mapped = null;
+  }
+  const mappedId = mapped?.application?.application_id
+    ? String(mapped.application.application_id)
+    : null;
+  return { trustedApplicationId: mappedId, queryMismatch: false };
+}
+
 /**
  * 候选验签密钥（纯函数，自检见 scripts/verify-auth-secret-candidates.js）。
  *
@@ -344,6 +442,7 @@ module.exports = async (ctx, next) => {
         return;
       }
       ctx.state.application = application;
+      ctx.state.trustedApplicationId = String(application.application_id);
       ctx.state.isApplicationToken = true;
       ctx.state.isSsoAuth = false;
       logger.debug('应用令牌认证成功', {
@@ -423,11 +522,32 @@ module.exports = async (ctx, next) => {
     // 将用户信息存储到 ctx.state 中
     ctx.state.user = payload;
     ctx.state.isSsoAuth = false;
-    // 本次请求关联的应用：优先取令牌自述的 application_id（SSO 用户令牌），
-    // 其次是 `?app=` 显式声明的应用。刷新令牌要用它保持应用会话。
-    ctx.state.ssoApplicationId = payload.application_id
-      || queryApp?.application?.application_id
-      || null;
+    // 可信应用上下文：只来自验签后的令牌声明（application_id 或 OAuth azp/aud 映射）。
+    // `?app=` 只用于定位 / 一致性校验，不再作为应用上下文兜底，避免平台令牌伪造应用归属。
+    const trustedAppContext = await resolveTrustedApplicationContext({
+      payload,
+      queryApp,
+      findApplication: findSsoSigningApp,
+    });
+    if (trustedAppContext.queryMismatch) {
+      logger.warn('认证失败：?app= 与令牌应用声明不一致', {
+        method: ctx.method,
+        url: ctx.url,
+        query_app: queryApp?.application?.application_id || null,
+        token_app: extractTrustedApplicationClaim(payload)?.applicationId || null,
+      });
+      ctx.status = 401;
+      ctx.body = {
+        code: 401,
+        message: '应用上下文与令牌不一致',
+        error_code: 'APP_CONTEXT_INVALID',
+        data: null,
+      };
+      return;
+    }
+    ctx.state.trustedApplicationId = trustedAppContext.trustedApplicationId;
+    // ssoApplicationId 保留给既有会话 / 日志消费者，但值同样只来自可信声明。
+    ctx.state.ssoApplicationId = trustedAppContext.trustedApplicationId;
 
     // 账号状态与强制改密：禁用/删除立即失效，初始密码未改只放行改密相关接口
     const securityState = await loadUserSecurityState(payload.user_id);
@@ -522,6 +642,9 @@ module.exports = async (ctx, next) => {
 // 供自检脚本使用（不改中间件行为）
 module.exports.buildSecretCandidates = buildSecretCandidates;
 module.exports.findSsoSigningApp = findSsoSigningApp;
+module.exports.extractTrustedApplicationClaim = extractTrustedApplicationClaim;
+module.exports.resolveTrustedApplicationId = resolveTrustedApplicationId;
+module.exports.resolveTrustedApplicationContext = resolveTrustedApplicationContext;
 module.exports.invalidateUserSecurityCache = (userId) => {
   if (userId) userSecurityCache.delete(String(userId));
 };

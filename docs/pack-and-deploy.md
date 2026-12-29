@@ -9,7 +9,7 @@
 > 本节说的是 **运行时安装包 / 升级包 / 补丁包**（`deploy-artifacts/EADAF`、`deploy-artifacts/APP` 下的 `.tar.gz`）。  
 > 管理端导航「系统运维」里按实例迁配置与业务数据的 ZIP，见 [data-transfer.md](./data-transfer.md)，二者不要混用。
 >
-> **数据包补丁已暂时停用。** 安装包只含最小种子（超级管理员、根部门「总部」、平台权限码、应用 EADAF、EADAF 自己的 Skill/Tool）。升级包只有程序和尚未执行的表结构 SQL，不含用户、组织、权限、应用、Skill/Tool。补丁包只有程序。要更新这些数据，用「系统运维」里的平台 / 应用数据包导出、导入。
+> **数据包补丁已暂时停用。** 安装包只含最小种子（超级管理员、根部门「总部」、平台权限码、应用 EADAF、EADAF 自己的 Skill/Tool）。升级包只有程序、尚未执行的表结构 / 种子 SQL（含权限 v3 新表与种子）及 API 启动时的权限回填，不含用户、组织、应用、Skill/Tool 等业务数据。补丁包只有程序。要更新这些业务数据，用「系统运维」里的平台 / 应用数据包导出、导入；权限 v3 的升级、回填与待确认处理见 [权限v3-升级与兼容说明.md](./权限v3-升级与兼容说明.md)。
 
 ---
 
@@ -93,7 +93,7 @@ bash scripts/deploy/pack-eadaf.sh --network offline --runtime compose --os ubunt
 | 种类 | 包里有什么 |
 |------|------------|
 | 安装 | 运行时引导 + 程序镜像 + 前端 dist + 表结构 SQL + 最小种子（超级管理员、根部门「总部」、平台权限码、应用 EADAF、EADAF 自己的 Skill/Tool）+ 根目录 `使用说明.md`。不含业务应用和演示数据。宿主机端口写入 `.env`，容器内仍是 API `9526`、Web `9527`。`.env` 里的 `JWT_SECRET` / `ENCRYPTION_KEY` / 数据库 / 缓存 / 对象存储口令一律为空占位，由目标机首次执行 `./install.sh` 生成随机值（`.env` 置 `600`）；初始 `admin` 随机口令只在终端显示一次并要求首登改密。选了使用 MySQL 时会写入默认业务连接「本地 MySQL（业务库）」；选了不打入 MySQL 时安装过程没有 MySQL。目标机执行 `./install.sh` 时先列出这些默认值，回车即沿用 |
-| 升级 | 程序镜像 + 前端 dist + 尚未执行的表结构 SQL。不含用户、组织、权限目录、应用、Skill/Tool。旧库第一次升级只把 `schema-baseline.txt` 里的表结构脚本记为已执行，不重放。数据更新用「系统运维 → 平台数据导出/导入」或「应用数据导出/导入」 |
+| 升级 | 程序镜像 + 前端 dist + 尚未执行的表结构 / 种子 SQL（含权限 v3 新表与种子）+ API 启动时的权限回填。不含用户、组织、应用、Skill/Tool 等业务数据；旧表 / 旧字段保留一个版本。旧库第一次升级只把 `schema-baseline.txt` 里的表结构脚本记为已执行，不重放。升级后 API 首次启动自动回填并写迁移报告（`/app/backend/logs/permission-v3-backfill-latest.json`）；升级前请先备份数据库。业务数据更新仍用「系统运维 → 平台数据导出/导入」或「应用数据导出/导入」 |
 | 补丁 | 只含所选程序种类（`web` / `api`）。~~数据补丁只含系统应用 `EADAF` 的 BizData 模型 upsert~~ 已暂时停用 |
 
 ~~数据补丁从开发库读取 `EADAF` 的 `bizdata_scope_codes`。没有 scope、或 scope 下没有实体时，导出失败，不会打出空包或整库。~~ 配置与业务数据改走管理端「系统运维」的平台 / 应用数据包，见 [data-transfer.md](./data-transfer.md)。

@@ -1,28 +1,30 @@
 ---
 name: eadaf-api
-version: 1.10.0
+version: 1.11.0
 description: >-
   指导 AI 与外部系统集成方如何正确调用 EADAF 平台 API（鉴权、业务数据 API、参数 filter、
-  OpenAPI 发现、用户 SSO、文件存储；以及授权 bizdata 内置 API 后在平台外建模、物化、Mock、编排 API 服务）。
+  OpenAPI 发现、用户 SSO、文件存储；以及授权 bizdata 平台接口（内置 API）后在平台外建模、物化、Mock、编排 API 服务）。
   开发/测试环境还可以用开发者密钥让 AI Agent 直接完成应用创建与初始化。
   在对接 EADAF、编写调用脚本、解析 api-docs / apis.json 时使用本 Skill。
 ---
 
 # EADAF API 调用 Skill
 
-> **版本** `1.10.0` · 面向外部应用后端、AI Agent、自动化脚本。
+> **版本** `1.11.0` · 面向外部应用后端、AI Agent、自动化脚本。
 > 下文路径前都要拼部署地址 `{base_url}`（例：`https://eadaf.example.com`）。
+>
+> **权限模型（v3）**：**应用 Token 只看「应用权限」**（业务数据 API / 平台接口，不受用户角色、用户权限、绑定组织影响）；**用户令牌按「用户权限」判定**（角色 / 用户 / 组织 / 三员职责 / 全部登录用户多来源并集，业务 API 另有「随应用组织范围」来源）。应用绑定组织影响 SSO 准入与「随应用组织范围」，不影响应用 Token。
 
 ## 1. 快速认知
 
 | 概念 | 说明 |
 |------|------|
 | **应用（Application）** | 平台登记的外部系统，有 `application_id`（UUID）与 `app_secret`（64 位十六进制） |
-| **应用 Token** | 用 `application_id` + `app_secret` 换取的 JWT（默认 24h），`type=application`，代表"应用"而非用户；**平台密钥签发** |
-| **开发者密钥** | 开发/测试环境专用：管理员在「系统运维 → 开发者密钥」生成一次，直接当 Bearer 使用，拥有全部平台接口权限；**不是**应用 Token，也不要下发浏览器 |
-| **用户令牌** | 终端用户登录后签发的 JWT，代表"某个人"，**由平台密钥签发**（老流程）或平台 RS256 私钥签发（OAuth 授权码流程）；与应用 Token 不能互相替代 |
-| **业务数据 API** | 已发布的实体 REST 服务，`/api/v1/data/{routePath}` |
-| **内置 API** | 平台能力 API（用户、部门、文件、bizdata 建模等），按 permission code 逐条授权给应用 |
+| **应用 Token** | 用 `application_id` + `app_secret` 换取的 JWT（默认 24h），`type=application`，代表"应用"而非用户；**平台密钥签发**。能调什么只看该应用的**应用权限**（业务数据 API / 平台接口），不受用户角色、用户权限或绑定组织影响 |
+| **开发者密钥** | 开发/测试环境专用根等效凭据（由直接超管管理）：管理员在「系统运维 → 开发者密钥」生成一次，直接当 Bearer 使用，拥有全部平台接口与业务数据 API 访问能力；**不是**应用 Token，也不要下发浏览器 |
+| **用户令牌** | 终端用户登录后签发的 JWT，代表"某个人"，**由平台密钥签发**（老流程）或平台 RS256 私钥签发（OAuth 授权码流程）；与应用 Token 不能互相替代。能调什么由**用户权限**决定（多来源并集；业务 API 另有「随应用组织范围」来源） |
+| **业务数据 API** | 已发布的实体 REST 服务，`/api/v1/data/{routePath}`；应用 Token 需应用权限包含该 API，用户 Token 需用户权限命中 |
+| **平台接口（内置 API）** | 平台能力 API（用户、部门、文件、bizdata 建模等）：应用 Token 按应用权限中的平台接口逐条授权；用户 Token 按用户权限（含菜单 / 操作依赖自动带出的平台接口）判定 |
 | **公开发现接口** | 免登录：api-catalog / apis.json / api-skill.md，`{key}` = 应用 code 或 application_id |
 
 ## 2. 鉴权
@@ -38,6 +40,8 @@ Content-Type: application/json
 
 成功 `data.token` 即 JWT。常见失败：`400` 缺参或 `application_id` 非 UUID、`401 无效的 app_secret`、`404 应用不存在`。
 应用非 ACTIVE 或未启用 API 时，Token 还能换到，但调任何受保护接口都会 `401 无效的应用令牌`。
+
+**应用 Token 的权限范围**：只看该应用的「应用权限」（业务数据 API / 平台接口），不受用户角色、用户权限或应用绑定组织影响；系统内置应用 `EADAF` 拥有全部权限。未授权调用返回 `403`。用户令牌能调什么由用户权限决定，见 §3.6、§6。
 
 ### 2.2 调用受保护 API
 
@@ -65,8 +69,9 @@ Content-Type: application/json
 - EADAF → BFF 字段：`access_token`、`refresh_token`、`token_type`、`expires_in`、`user_info`（JSON 字符串）；不下发 `app_secret`。
 - BFF → 前端建议用 `token`，兼容 `access_token`。二次跳转必须匹配前端路由模式：HashRouter 用 `{frontend}/#/auth/callback?token=...`，BrowserRouter 用 `{frontend}/auth/callback?token=...`（用错模式取不到 token）。
 - **应用密钥只用于**应用 Token 换取（§2.1）与 OAuth `client_secret` 客户端认证，**不再用于用户 JWT 的签名 / 验签**；旧 `salt` 同理。
-- 登录入口 `{frontend}/auth/login?app={application_id}`；`?app=` 仅做应用上下文校验，且必须与令牌自述的 `application_id` 一致（不一致 `401 APP_CONTEXT_INVALID`），新流程不需要。
-- 校验用户：`GET {base_url}/api/v1/auth/check` + `Bearer <user_jwt>`，`data` 含 `user_id`/`username`/`role_ids`/`role_codes`/`department_id`；`?app=` 非必需，带上则需与令牌 `application_id` 一致。
+- 登录入口 `{frontend}/auth/login?app={application_id}`；`?app=` 仅做应用上下文校验，且必须与令牌自述的 `application_id` 一致（不一致 `401 APP_CONTEXT_INVALID`），新流程不需要。**应用维度判定（应用组织范围、业务 API 的「随应用组织范围」等）只认验签后的令牌声明；仅凭 `?app=`（包括平台会话令牌附带的 `?app=`）不建立应用归属。**
+- 校验用户：`GET {base_url}/api/v1/auth/check` + `Bearer <user_jwt>`，`data` 含 `user_id`/`username`/`role_ids`/`role_codes`/`department_id`；`?app=` 非必需，带上则需与令牌 `application_id` 一致；应用组织范围校验只对验签后的可信应用声明生效。
+- OAuth（授权码 + PKCE）访问令牌以 `azp` / `aud` 标识应用，由平台服务端映射到已登记且启用 SSO 的应用后作为可信应用归属；映射不到或存在歧义时不建立应用归属，`?app=` 与声明不一致会 `401 APP_CONTEXT_INVALID`。
 - 公开只读信息：`GET {base_url}/api/v1/applications-sso/{application_id}`（含 `redirect_uri`、`redirect_mode`、`protocol`，不含密钥）。
 
 **前端持有用户令牌的接入方（SPA / 桌面端，非 BFF 会话）必读**（否则易出现「用着用着跳 EADAF 登录又自动回首页」）：
@@ -87,11 +92,11 @@ GET {base_url}/api/v1/applications
 Authorization: Bearer eadaf_dev_xxxxxxxxxxxx_xxxxxxxx...
 ```
 
-- **权限**：拥有全部平台接口权限（应用管理、bizdata 建模 / 物化、API 服务、文件存储、系统设置等），不受平台接口的角色 / 组织 / 三员职责限制。
+- **权限**：根等效凭据，拥有全部平台接口与业务数据 API 访问能力（应用管理、bizdata 建模 / 物化、API 服务、文件存储、系统设置等），不受用户权限 / 应用权限限制；其创建、明文查看、启停与删除由直接超管（`SUPER_ADMIN`）或开发者密钥本身执行。
 - **身份**：代表"开发工具 / AI Agent"，不是终端用户，也不是业务应用。审计日志会记为 `DEVELOPER_SECRET`。
 - **失效**：管理员关闭总开关、禁用或删除该密钥后立即返回 `401`，错误码为 `DEVELOPER_SECRET_DISABLED` / `DEVELOPER_SECRET_INVALID`。
 - **生产禁用**：生产系统应保持关闭。密钥只放服务端环境变量或密钥管理（如 `EADAF_DEVELOPER_SECRET`），不要进前端、Git、日志、URL 或公开聊天记录。
-- **推荐用法**：开发期让 Agent 用开发者密钥自动创建应用、配置 `api_data_scope` / `bizdata_scope_codes` / `builtin_api_scope`、建模并发布 API；业务应用真正运行时仍用 `application_id` + `app_secret` 换应用 Token（§2.1），初始化完成后禁用或删除开发者密钥。
+- **推荐用法**：开发期让 Agent 用开发者密钥自动创建应用、配置数据范围（`api_data_scope` / `bizdata_scope_codes`）与应用权限（业务数据 API / 平台接口；旧 `builtin_api_scope` 已迁为应用权限）、建模并发布 API；业务应用真正运行时仍用 `application_id` + `app_secret` 换应用 Token（§2.1），初始化完成后禁用或删除开发者密钥。
 
 ### 2.5 第三方集成密钥（面向外部应用）
 
@@ -108,11 +113,11 @@ eadaf_pk_<12 位识别段>_<64 位随机串>
 ```
 
 - **用法**：直接当 Bearer 用，不需要换 Token：`Authorization: Bearer eadaf_pk_…`。
-- **能调什么**：只有 API 服务「对外访问」里**「允许的第三方应用」包含这把密钥**的接口；未勾选一律 `403 APP_NOT_ALLOWED`，与服务的内部策略（无限制/角色/组织）无关。
-- **平台应用列表**：同一处还有「允许的 EADAF 平台应用」，控制哪些平台应用的应用 Token 能调；与第三方应用授权相互独立。
-- **与内部调用互不影响**：同一个服务可以既给内部用户/应用 Token 用，又开放给外部应用；内部策略只管登录用户，应用 Token 在 role/department 下仍 403。
+- **能调什么**：只有 API 服务「对外访问」里**「允许的第三方应用」包含这把密钥**的接口；未勾选一律 `403 APP_NOT_ALLOWED`。它独立于用户权限 / 应用权限两套模型，互不影响。
+- **平台应用不在这里授权**：平台应用的应用 Token 能否调用业务 API，由该应用的「应用权限 → 业务数据 API」决定；API 服务表单只保留第三方应用（集成密钥）名单。
+- **与用户 / 平台应用调用互不影响**：同一个服务可以既给用户、平台应用调用，又开放给外部应用；用户 Token 按用户权限判定，平台应用 Token 按应用权限判定，集成密钥按第三方应用名单判定。
 - **生命周期**：可设过期时间与每分钟调用上限；禁用/删除后立即 `401`（`INTEGRATION_KEY_INVALID` / `INTEGRATION_KEY_DISABLED` / `INTEGRATION_KEY_EXPIRED`）。轮换会新建一把并给旧密钥 7 天宽限期，**新密钥自动继承旧密钥的 API 授权**。
-- **明文**：超管可在「外部应用和密钥 → 详情」随时查看完整密钥，每次查看会写操作日志；非超管只能看到掩码。
+- **明文与高危操作**：创建、轮换、重新生成与查看完整密钥仅直接超管可操作，每次查看会写操作日志；获授权的管理员只能看到掩码并做元数据 / 启停 / 改名等操作。
 - **采集管道**：集成密钥也可提交 ingest，管道若开启来源限制，按应用白名单判定。
 
 ## 3. 业务数据 API
@@ -162,13 +167,28 @@ eadaf_pk_<12 位识别段>_<64 位随机串>
 
 对象型参数在 query 里是 JSON 字符串，或按 OpenAPI 展开（`filter[k]=v` 也支持）。
 
-写操作值必须放在 `body` 或 `set` 里，字段名必须与实体 **fieldKey**（物化表列名）一致；传入未建模字段直接 `400`，`body` 为空也 `400`。服务若配了角色/组织访问策略，**应用 Token 一律 `403`**（应用没有用户身份）。
+写操作值必须放在 `body` 或 `set` 里，字段名必须与实体 **fieldKey**（物化表列名）一致；传入未建模字段直接 `400`，`body` 为空也 `400`。读写请求的授权判定见 §3.6：应用 Token 按应用权限、用户 Token 按用户权限（含「随应用组织范围」），默认拒绝。
 
 ### 3.5 SSE 流式（只读）
 
 `GET {base_url}/api/v1/stream/data/{routePath}?operation=find` + `Bearer {token}`。
 
 服务须启用 `sse` 访问协议（否则 `405`）。事件顺序 `meta` → `item`（多条）→ `done`；非列表结果改为 `result` + `done`。写类 operation 直接 `400`。
+
+### 3.6 业务数据 API 的权限判定（权限 v3）
+
+**应用 Token**：只看该应用的「应用权限 → 业务数据 API」是否包含本 API 的 code。包含即放行，不检查用户角色 / 组织，也不受应用绑定组织影响；系统内置应用 `EADAF` 拥有全部业务 API。未授权返回 `403`，`error_code: APP_NOT_ALLOWED`（`该 API 未在应用权限中授权给该应用`）。第三方集成密钥不按应用权限判定，见 §2.5。
+
+**用户令牌**：按统一用户权限判定，默认拒绝。来源包括全部登录用户 / 角色 / 用户 / 组织（可含下级） / 三员职责，多个来源取并集；直接绑定 `SUPER_ADMIN` 的用户不受权限项限制。业务 API 额外支持「随应用组织范围」来源（`app_bound_org`），命中需同时满足：
+
+1. 该业务 API 已开通「随应用组织范围」来源（旧 `mode=none` 已回填，可在权限管理中收回）。
+2. 令牌带**验签后的可信应用归属**（平台 SSO 用户令牌的 `application_id`；OAuth 访问令牌的 `azp` / `aud` 经服务端映射到真实应用）。仅凭 `?app=` 或未验签的声明不算。
+3. 该应用处于 ACTIVE、已启用 API，且应用权限包含这个业务 API。
+4. 用户通过该应用的组织范围校验：应用未绑定组织则放行该应用的 SSO 用户；已绑定则用户所属组织须位于任一绑定组织及其下级内，且组织有效。
+
+应用 Token 与用户令牌互不影响：应用绑定 / 解绑组织不改变应用 Token 的能力，只改变 SSO 准入和「随应用组织范围」。用户 Token 未命中返回 `403`，`error_code: PERMISSION_DENIED`（`无权访问该 API 服务：未开通该业务 API 的用户权限`）。
+
+**升级兼容**：旧 API 服务内部策略 `mode=none` 默认迁为「随应用组织范围」，比旧行为收紧（旧版任意登录用户令牌可调、不校验应用组织）；旧 `role` / `department` 行对真实用户令牌从未生效，升级不自动启用，需管理员显式开通。平台内部不经应用的直调，需显式开通「全部登录用户」或对应角色 / 用户。新建业务 API 默认带「随应用组织范围」来源，但至少一个应用的应用权限包含它后才可能命中。
 
 ## 4. `filter` 查询参数
 
@@ -233,22 +253,26 @@ POST / 测试页传对象：`{"limit":20,"skip":0,"filter":{"status":"open"}}`�
 
 **构造请求以 `parametersSchema` 为准，以 `mockParameters` / `requestExample` 为样本**；`routePattern`（如 `/:id`）就是 §3.2 的路径后缀。
 
-## 6. 内置 API
+## 6. 平台接口（内置 API）
 
 `GET {base_url}/api/v1/users?page=1&size=20`、`GET {base_url}/api/v1/departments/tree`。
 
-须在应用"可访问内置 API"里授权对应 permission code（如 `user:account:list`、`organization:department:tree`），逐条生效、不支持通配。命中授权即放行，**不受角色/组织限制**；未授权 `403`。完整清单与参数看 `api-catalog.builtinApis[]`。
+完整清单与参数看 `api-catalog.builtinApis[]`。
 
-**用户令牌**调内置 API 的规则（管理台 / 业务 BFF 代用户调用）：
+**应用 Token**：在应用页「应用权限 → 平台接口」逐条授权对应 code（如 `user:account:list`、`organization:department:tree`），不支持通配。命中即放行，**不受用户角色 / 用户权限 / 组织绑定影响**；系统内置应用 `EADAF` 拥有全部权限。未授权返回 `403`，`error_code: APPLICATION_API_FORBIDDEN`（`无权访问该内置 API：应用未开通 <code>`）；管理面 / 不可授予应用的能力返回 `403 APPLICATION_API_NOT_GRANTABLE`。升级前已存在的高风险授权以「历史豁免」保留运行，不能新增 / 导入。应用权限以 `application_permissions` 为事实源（过渡期兼容旧 `builtin_api_scope`）。
 
-- **未配置 `access_restriction` 的接口默认 `403`**（默认拒绝，避免漏配即公开）；
-- 访问限制支持 `mode: none`（显式放行）/ `role` / `department` / `duty`（三员职责：`system_admin` / `security_admin` / `auditor`，仅三员模式启用时生效）；
-- 用户角色 / 组织 / 三员职责一律**以数据库为准**，不采信令牌自带声明；`SUPER_ADMIN` 短路只认直接绑定角色，不认组织继承；
-- 管理面种子按三员职责分配（用户 / 组织 / 角色 / 权限 / 系统设置 / 备份 / 日志 / 审批），其余管理面（应用管理、内置 API 配置、AI Provider、存储桶、自动化钩子等）仅 `SUPER_ADMIN`；业务 / 运行时接口显式放行。
+**用户令牌**（管理台 / BFF 代用户调用）按统一用户权限判定：
 
-## 7. 用 bizdata 内置 API 在平台外交付
+- 权限项为 `PLATFORM_API`，可开通给角色 / 用户 / 组织（可含下级）/ 三员职责（仅三员模式启用时生效）/ 全部登录用户，多个来源取并集，**默认拒绝**；
+- 未开通返回 `403`，`error_code: BUILTIN_API_FORBIDDEN`（`无权访问该内置 API：未开通 <code>`）；
+- 菜单 / 操作权限被开通时，其依赖的平台接口自动生效（依赖闭包）；收回菜单 / 操作后，仅被它依赖的接口随之失效，直接开通或其他依赖仍保留；
+- 用户角色 / 组织 / 三员职责一律**以数据库为准**，不采信令牌自带声明；直接绑定 `SUPER_ADMIN` 的用户不受权限项限制，但账号状态与三员菜单职责隔离仍然生效；
+- 管理台能力（应用管理、应用权限、用户权限开通等）只能开通给显式角色 / 用户 / 组织 / 职责，不支持「全部登录用户」，且受授权上限与管理范围约束；应用管理类能力初始仅直接超管持有（可由超管开通），用户权限开通初始按三员职责由 `system_admin` 可写、`security_admin` 只读（三员开启时生效）；管理台接口不接受应用 Token / 集成密钥；
+- 旧 `builtin_api_configs.access_restriction` 已迁为用户权限：`mode=none` → 全部登录用户，`role` / `department` / `duty` → 对应来源；未配置保持默认拒绝。旧表保留一个版本用于回滚，**不再作为判定事实源**。升级后个别用户暂时调不通原接口时，请管理员在「权限管理」确认开通。
 
-管理员把 `bizdata:*` 等具体 code 逐条勾给应用后，外部后端 / AI 不必打开控制台即可完成建模 → 物化 → Mock → 编排 API 服务。未授权 code 一律 `403`。
+## 7. 用 bizdata 平台接口在平台外交付
+
+管理员在应用页「应用权限 → 平台接口」把 `bizdata:*` 等具体 code 逐条授权给应用后，外部后端 / AI 不必打开控制台即可完成建模 → 物化 → Mock → 编排 API 服务。未授权 code 一律 `403`。
 
 如果开发 / 测试服务器上已经拿到**开发者密钥**（§2.4），可以跳过逐条授权，直接按本节流水线执行；但正式运行的应用仍应回到最小授权 + 应用 Token。
 
@@ -468,7 +492,9 @@ Content-Type: application/json
 
 - [ ] 调数据 API / 内置 API 用**应用 Token**；用户登录场景用 SSO 用户令牌，两者不混用
 - [ ] 用户令牌由**平台密钥**签发（老流程）或平台 RS256 私钥签发（OAuth）；应用密钥只用于换应用 Token / OAuth `client_secret`，**不能**验用户 JWT
-- [ ] 用户令牌调内置 API 时留意「未配置访问限制默认 403」；应用 Token 仍只看 `builtin_api_scope`
+- [ ] 平台接口（内置 API）：应用 Token 按「应用权限 → 平台接口」判定；用户令牌按用户权限（含菜单 / 操作依赖闭包）判定；默认拒绝。旧 `access_restriction` 已迁为用户权限，不再作为判定依据
+- [ ] 业务数据 API：应用 Token 需「应用权限 → 业务数据 API」包含该 API；用户 Token 需用户权限命中，或命中「随应用组织范围」（可信应用声明 + 应用权限 + 应用组织范围，`?app=` 不算）
+- [ ] 不要把 `?app=` 当授权：应用维度判定只认验签后的令牌声明；应用绑定组织不影响应用 Token
 - [ ] 开发期若用**开发者密钥**：确认只在开发/测试系统开启，任务完成禁用或删除；业务运行时仍用应用 Token
 - [ ] 路径 = `/api/v1/data/{code 冒号换斜杠}`，方法/后缀按 §3.2，不臆造 operation
 - [ ] 过滤用 `filter`（或顶层字段），知道顶层优先；分页只用 `limit` + `skip`

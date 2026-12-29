@@ -7,8 +7,7 @@ const SystemController = require('../controllers/systemController');
 const authWithBuiltinApiGuard = require('../middlewares/withBuiltinApiGuard');
 const requireDeveloperSecretAdmin = require('../middlewares/requireDeveloperSecretAdmin');
 const requireIntegrationKeyAdmin = require('../middlewares/requireIntegrationKeyAdmin');
-const requireDutyOrSuperAdmin = require('../middlewares/requireDutyOrSuperAdmin');
-const requireBackupAdmin = requireDutyOrSuperAdmin(['system_admin', 'security_admin']);
+const requireSuperAdmin = require('../middlewares/requireSuperAdmin');
 
 const { operationAudit } = require('../middlewares/operationAudit');
 const router = new Router({ prefix: '/api/v1/system' });
@@ -68,7 +67,7 @@ const restoreUploadMiddleware = koaBody({
  *               logErrorRetentionDays: { type: integer, description: '错误、异常、拒绝日志保留天数', example: 30 }
  *               logZippedArchive: { type: boolean, description: '滚动后的旧日志是否 gzip 压缩' }
  *               logRotationReset: { type: boolean, description: '传 true 时清掉设置页的日志滚动配置，恢复环境变量默认值' }
- *               threeMemberEnabled: { type: boolean, description: '是否启用三员管理。开启时须已有三类三员各一名在职用户，或同时提交 threeMemberAssignments；三员开启后由系统管理员提交关闭，安全保密管理员批准后生效，生效时系统管理员和安全保密管理员获得超级管理员角色' }
+ *               threeMemberEnabled: { type: boolean, description: '是否启用三员管理。开启时须已有三类三员各一名在职用户，或同时提交 threeMemberAssignments；三员开启后由系统管理员提交关闭，安全保密管理员批准后不会自动执行，必须由直接超级管理员最终确认（或直接关闭）；确认生效时系统管理员和安全保密管理员按现有行为获得超级管理员角色' }
  *               jwtExpiresIn: { type: string, description: '用户登录访问令牌有效期，如 15m、24h。有值时高于环境变量 JWT_EXPIRES_IN / SSO_ACCESS_TOKEN_TTL，只影响之后新签发的登录令牌。传空串恢复环境变量', example: "24h" }
  *               jwtRefreshExpiresIn: { type: string, description: '用户登录刷新令牌有效期，如 7d。有值时高于环境变量 JWT_REFRESH_EXPIRES_IN。传空串恢复环境变量', example: "7d" }
  *               jwtExpiresInReset: { type: boolean, description: '传 true 时清掉设置页的登录有效期，访问令牌和刷新令牌都恢复环境变量' }
@@ -109,7 +108,7 @@ router.put('/features', authWithBuiltinApiGuard, operationAudit({
  *     summary: 获取开发者密钥列表 [需要超级管理员]
  *     description: |
  *       返回开发者密钥总开关与密钥列表。明文密钥只在创建时返回一次，这里只返回前缀。
- *       仅超级管理员、三员中的系统管理员或开发者密钥本身可调用。
+ *       仅直接超级管理员或开发者密钥本身可调用（权限 v3 R0；三员系统管理员 / 安全保密管理员不再放行）。
  *     security: [{ bearerAuth: [] }]
  *     responses:
  *       200:
@@ -218,13 +217,16 @@ router.delete(
 
 /* ===== 第三方集成密钥（外部厂商凭据） ===== */
 
-// 管理面：先认证，再要求超管或三员中的系统管理员。
+// 管理面：先认证，再要求超管或三员中的系统管理员；创建/轮换/重新生成/明文/删除
+// 在下方逐路由显式叠加 requireSuperAdmin（R0）。
 // 注意：这两个守卫内部已跑 auth，不要再在外面拼 authWithBuiltinApiGuard（会重复认证）。
 const integrationKeyAdmin = requireIntegrationKeyAdmin();
 // 查看明文：仅超级管理员
 const integrationKeyRevealAdmin = requireIntegrationKeyAdmin({ reveal: true });
 // 列表/详情：安全保密管理员也可只读查看（掩码）
 const integrationKeyReadAdmin = requireIntegrationKeyAdmin({ readOnly: true });
+// 权限 v3 R0：创建 / 轮换 / 重新生成 / 明文 / 删除属于根权限，仅直接超管。
+// 路由级显式叠加 requireSuperAdmin，避免原 duty 守卫放行三员系统管理员。
 
 /**
  * @swagger
@@ -275,6 +277,7 @@ router.get('/integration-keys', integrationKeyReadAdmin, SystemController.listIn
 router.post(
   '/integration-keys',
   integrationKeyAdmin,
+  requireSuperAdmin,
   operationAudit({
     domain: 'system',
     operationType: 'CREATE',
@@ -348,8 +351,9 @@ router.put(
 );
 router.delete(
   '/integration-keys/:id',
-  // 删除不可恢复，且会连带清理 API 授权：只允许超级管理员
+  // 删除不可恢复，且会连带清理 API 授权：只允许超级管理员（R0）
   integrationKeyRevealAdmin,
+  requireSuperAdmin,
   operationAudit({
     domain: 'system',
     operationType: 'DELETE',
@@ -383,6 +387,7 @@ router.delete(
 router.get(
   '/integration-keys/:id/secret',
   integrationKeyRevealAdmin,
+  requireSuperAdmin,
   operationAudit({
     domain: 'system',
     operationType: 'REVEAL',
@@ -447,6 +452,7 @@ router.post(
 router.post(
   '/integration-keys/:id/regenerate',
   integrationKeyRevealAdmin,
+  requireSuperAdmin,
   operationAudit({
     domain: 'system',
     operationType: 'UPDATE',
@@ -475,6 +481,7 @@ router.post(
 router.post(
   '/integration-keys/:id/rotate',
   integrationKeyAdmin,
+  requireSuperAdmin,
   operationAudit({
     domain: 'system',
     operationType: 'CREATE',
@@ -548,7 +555,8 @@ router.post('/backups/run', authWithBuiltinApiGuard, operationAudit({
 router.post(
   '/backups/restore',
   authWithBuiltinApiGuard,
-  requireBackupAdmin,
+  // 备份恢复会整体覆盖身份与权限数据：R0 根权限，仅直接超级管理员。
+  requireSuperAdmin,
   operationAudit({
     domain: 'system',
     operationType: 'EXECUTE',

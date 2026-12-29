@@ -5,6 +5,12 @@ import { getAuthCheck } from '@/services/EADAF/api/auth';
 import { getSystemFeatures } from '@/services/EADAF/api/system';
 import { getPermissions } from '@/services/EADAF/api/permissions';
 import {
+  EMPTY_EFFECTIVE_PERMISSIONS,
+  getMyPermissions,
+  normalizeEffectivePermissions,
+  type EffectivePermissions,
+} from '@/services/EADAF/api/userPermissions';
+import {
   clearAuth,
   clearSsoAuth,
   consumeEmbedAuthFromUrl,
@@ -130,6 +136,24 @@ async function fetchMenuPermissions(): Promise<MenuPermissionItem[] | undefined>
   }
 }
 
+/**
+ * 当前用户有效权限（权限 v3 唯一事实源）。
+ * 失败返回 undefined，由 loadInitialState 落为 fail-closed 空权限，绝不回退为全部可见。
+ */
+async function fetchEffectivePermissions(): Promise<EffectivePermissions | undefined> {
+  try {
+    const token = localStorage.getItem('token');
+    if (!token) return undefined;
+    const res = await getMyPermissions({ skipErrorHandler: true });
+    if (!isApiSuccess(res)) return undefined;
+    const payload = getApiData<EffectivePermissions>(res);
+    if (!payload || typeof payload !== 'object') return undefined;
+    return normalizeEffectivePermissions(payload);
+  } catch {
+    return undefined;
+  }
+}
+
 async function loadInitialState(): Promise<InitialState> {
   consumeEmbedAuthFromUrl();
   const [currentUser, appBranding, featuresRes] = await Promise.all([
@@ -139,12 +163,20 @@ async function loadInitialState(): Promise<InitialState> {
   ]);
   let departmentsResult;
   let menuPermissions: MenuPermissionItem[] | undefined;
+  let effectivePermissions: EffectivePermissions | undefined;
   // 嵌入页只需要当前用户。部门/菜单是管理台数据，用应用令牌去拉会 401，不能因此把个人中心打回登录页。
   // 首登未改密的账号同理：后端只放行认证/改密接口，这两个请求必然 403，
   // 等改密成功后由个人中心 refresh 补拉（见 FirstLoginSetupModal）。
   if (currentUser && !pageAppId() && !currentUser.must_change_password) {
     departmentsResult = await fetchDepartments();
-    menuPermissions = await fetchMenuPermissions();
+    [menuPermissions, effectivePermissions] = await Promise.all([
+      fetchMenuPermissions(),
+      fetchEffectivePermissions(),
+    ]);
+    // fail-closed：拿不到有效权限时按无权限处理，受限菜单隐藏、按钮不可用
+    if (!effectivePermissions) {
+      effectivePermissions = { ...EMPTY_EFFECTIVE_PERMISSIONS };
+    }
   }
 
   const brandingDisplay = resolveBrandingDisplay(appBranding);
@@ -160,6 +192,7 @@ async function loadInitialState(): Promise<InitialState> {
     departmentsTreeData: departmentsResult?.departmentsTreeData,
     departmentsLastUpdate: departmentsResult?.departments ? Date.now() : undefined,
     menuPermissions,
+    effectivePermissions,
     name: currentUser?.username || '未有效登录',
     appBranding,
     systemFeatures,

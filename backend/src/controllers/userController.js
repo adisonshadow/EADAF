@@ -16,6 +16,7 @@ const {
   assignRolesToEntity
 } = require('../services/roleBindingService');
 const { resolveNewMemberCoverage } = require('../services/userPermissionCoverage');
+const iamRootGuard = require('../services/permissions/iamRootGuard');
 const ssoSession = require('../utils/ssoSession');
 
 /** 改密/重置后立即让 auth 中间件的强制改密缓存失效（避免最多 5 秒的旧状态） */
@@ -142,6 +143,17 @@ class UserController {
       const salt = await bcrypt.genSalt(10);
       const hashedPassword = await bcrypt.hash(ctx.request.body.password, salt);
       const roleIds = Array.isArray(ctx.request.body.role_ids) ? ctx.request.body.role_ids : [];
+
+      if (!(await iamRootGuard.enforce(ctx, async () => {
+        await iamRootGuard.assertThreeMemberFieldAllowed(ctx, {
+          hasField: Object.prototype.hasOwnProperty.call(ctx.request.body, 'three_member_role'),
+          nextRole: ctx.request.body.three_member_role,
+          currentRole: null,
+        });
+        await iamRootGuard.assertUserRoleAssignmentAllowed(ctx, { roleIds });
+      }))) {
+        return;
+      }
 
       // 创建前先核算「组织 + 角色」的最终权限：一个权限都拿不到就不建号。
       // 这类账号能登录、能改密码，但几乎所有接口 403，用起来就像系统坏了。
@@ -275,6 +287,20 @@ class UserController {
           message: '用户不存在',
           data: null
         };
+        return;
+      }
+
+      if (!(await iamRootGuard.enforce(ctx, async () => {
+        await iamRootGuard.assertUserMutationAllowed(ctx, user, {
+          action: 'update',
+          nextStatus: updateData.status,
+        });
+        await iamRootGuard.assertThreeMemberFieldAllowed(ctx, {
+          hasField: Object.prototype.hasOwnProperty.call(updateData, 'three_member_role'),
+          nextRole: updateData.three_member_role,
+          currentRole: user.three_member_role,
+        });
+      }))) {
         return;
       }
 
@@ -882,6 +908,13 @@ class UserController {
         return;
       }
 
+      if (!(await iamRootGuard.enforce(ctx, () => iamRootGuard.assertUserMutationAllowed(ctx, user, {
+        action: 'delete',
+        nextStatus: 'ARCHIVED',
+      })))) {
+        return;
+      }
+
       const { queueSystemAdminAction } = require('../services/system/threeMemberApprovalService');
       const queued = await queueSystemAdminAction(ctx, {
         actionType: 'user_delete',
@@ -964,6 +997,12 @@ class UserController {
           message: '用户未被删除',
           data: null
         };
+        return;
+      }
+
+      if (!(await iamRootGuard.enforce(ctx, () => iamRootGuard.assertUserMutationAllowed(ctx, user, {
+        action: 'restore',
+      })))) {
         return;
       }
 
@@ -1139,11 +1178,22 @@ class UserController {
 
   // 重置用户密码
   static async resetPassword(ctx) {
-    const { user_id } = ctx.params;
+    // 兼容两种调用：POST /users/reset-password（body.user_id）与 PUT /users/:user_id
+    const user_id = ctx.params.user_id || ctx.request.body?.user_id || ctx.request.body?.userId;
     const { new_password } = ctx.request.body;
 
     try {
       logger.debug('Resetting user password', { user_id });
+
+      if (!user_id) {
+        ctx.status = 400;
+        ctx.body = {
+          code: 400,
+          message: '缺少 user_id',
+          data: null
+        };
+        return;
+      }
       
       // 参数验证
       if (!new_password) {
@@ -1165,6 +1215,12 @@ class UserController {
           message: '用户不存在',
           data: null
         };
+        return;
+      }
+
+      if (!(await iamRootGuard.enforce(ctx, () => iamRootGuard.assertUserMutationAllowed(ctx, user, {
+        action: 'reset_password',
+      })))) {
         return;
       }
 
@@ -1244,6 +1300,13 @@ class UserController {
           message: '用户不存在',
           data: null
         };
+        return;
+      }
+
+      if (!(await iamRootGuard.enforce(ctx, () => iamRootGuard.assertUserRoleAssignmentAllowed(ctx, {
+        targetUser: user,
+        roleIds: role_ids,
+      })))) {
         return;
       }
 
@@ -1397,6 +1460,13 @@ class UserController {
           message: '用户不存在',
           data: null
         };
+        return;
+      }
+
+      if (!(await iamRootGuard.enforce(ctx, () => iamRootGuard.assertUserMutationAllowed(ctx, user, {
+        action: 'status',
+        nextStatus: status,
+      })))) {
         return;
       }
 

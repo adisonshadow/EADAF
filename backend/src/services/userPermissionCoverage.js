@@ -1,6 +1,7 @@
 const { Op } = require('sequelize');
 const { Permission, Role, RolePermission } = require('../models');
 const { loadDepartmentRoles } = require('./roleBindingService');
+const userPermissionService = require('./permissions/userPermissionService');
 
 const SUPER_ADMIN_ROLE_CODE = 'SUPER_ADMIN';
 
@@ -29,6 +30,46 @@ async function countActivePermissions(roleIds) {
   return Permission.count({
     where: { permission_id: { [Op.in]: permissionIds }, status: 'ACTIVE' },
   });
+}
+
+/**
+ * 权限 v3：按统一引擎统计角色 / 部门 / 全员来源实际会生效的权限。
+ *
+ * 新角色在「开通权限」里只写 user_permission_grants（不再写 role_permissions），
+ * 旧覆盖校验会把这类角色误判为「未分配任何权限」，导致无法用该角色创建成员。
+ * 这里补充 grants 维度的覆盖判断；旧 role_permissions 仍保留兼容。
+ */
+async function countV3Access({ effectiveRoleIds = [], departmentId = null } = {}) {
+  const scopes = new Set();
+  for (const roleId of effectiveRoleIds) {
+    try {
+      const effective = await userPermissionService.getEffectiveForRole(String(roleId));
+      if (effective?.superAdmin === true) return { superAdmin: true, count: 1 };
+      for (const item of effective?.items || []) {
+        if (item?.scopeType && item?.scopeCode) scopes.add(`${item.scopeType}:${item.scopeCode}`);
+      }
+    } catch {
+      // 单个角色读取失败不阻断其他角色判断
+    }
+  }
+  try {
+    const grants = await userPermissionService.listGrants({});
+    for (const grant of grants || []) {
+      if (!grant?.scopeType || !grant?.scopeCode) continue;
+      if (grant.subjectType === 'all_users') {
+        scopes.add(`${grant.scopeType}:${grant.scopeCode}`);
+      } else if (
+        grant.subjectType === 'department'
+        && departmentId
+        && String(grant.subjectId) === String(departmentId)
+      ) {
+        scopes.add(`${grant.scopeType}:${grant.scopeCode}`);
+      }
+    }
+  } catch {
+    // grants 读取失败时只按角色判断
+  }
+  return { superAdmin: false, count: scopes.size };
 }
 
 /**
@@ -108,7 +149,15 @@ async function resolveNewMemberCoverage({ roleIds = [], departmentId = null } = 
     return { ...coverage, superAdmin: true };
   }
 
-  const permissionCount = await countActivePermissions(effectiveRoleIds);
+  const legacyCount = await countActivePermissions(effectiveRoleIds);
+  let v3Result = { superAdmin: false, count: 0 };
+  if (!legacyCount) {
+    v3Result = await countV3Access({ effectiveRoleIds, departmentId });
+    if (v3Result.superAdmin) {
+      return { ...coverage, superAdmin: true };
+    }
+  }
+  const permissionCount = legacyCount + v3Result.count;
   if (!permissionCount) {
     return {
       ...coverage,
@@ -125,4 +174,5 @@ async function resolveNewMemberCoverage({ roleIds = [], departmentId = null } = 
 module.exports = {
   resolveNewMemberCoverage,
   countActivePermissions,
+  countV3Access,
 };

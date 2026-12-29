@@ -11,6 +11,7 @@ import {
   type AppRouteMeta,
 } from './routeUi';
 import { EADAF_MENU, type MenuDuty, type MenuFeature, type MenuNode } from './menuTree';
+import type { EffectivePermissions } from '@/services/EADAF/api/userPermissions';
 
 /**
  * 路由元数据派生：语义清单 + UI 补充表。
@@ -50,6 +51,12 @@ interface MenuAccessContext {
   departmentId?: string | null;
   /** 是否超级管理员 */
   isSuperAdmin?: boolean;
+  /**
+   * 当前用户有效菜单权限码（来自 /auth/me/permissions）。
+   * 传入（含空数组）即启用新逻辑：仅命中 menuCodes 的受限节点可见；
+   * 不传时回退旧的 menuPermissions + access_restriction 兼容判断。
+   */
+  menuCodes?: string[];
   /** 三员开关。关闭时菜单判断与原来完全一致 */
   threeMemberEnabled?: boolean;
   threeMemberRole?: string | null;
@@ -69,11 +76,10 @@ export interface MenuFeatures {
 }
 
 /**
- * 按 access_restriction 判断当前用户是否可访问某个权限码。
- * - 超级管理员：始终可见（三员开启时仍走职责过滤）
- * - mode=none / 未配置：可见
- * - mode=role：用户角色命中允许角色
- * - mode=department：用户组织命中允许组织
+ * 判断当前用户是否可访问某个权限码。
+ * 新逻辑（优先）：传入了 ctx.menuCodes 时，只按有效 menuCodes 判断；
+ *   无权限码的公开节点可见；超级管理员跳过权限码判定（职责过滤仍在 nodeAllowed 中单独执行）。
+ * 旧逻辑（兼容）：未传 menuCodes 时按 menuPermissions.access_restriction 判断。
  */
 function restrictionAllows(
   permissionCode: string | undefined,
@@ -81,6 +87,11 @@ function restrictionAllows(
   ctx: MenuAccessContext | undefined,
 ): boolean {
   if (!permissionCode) return true;
+  if (ctx?.menuCodes !== undefined) {
+    if (ctx.isSuperAdmin) return true;
+    return ctx.menuCodes.includes(permissionCode);
+  }
+  // 旧逻辑兼容：未取回旧菜单权限或未找到对应项时放行（新逻辑不会走这里）
   if (!menuPermissions || !menuPermissions.length) return true;
   const perm = menuPermissions.find((p) => p.code === permissionCode);
   if (!perm) return true;
@@ -162,8 +173,10 @@ function buildMenuLevel(
 }
 
 /**
- * 菜单树派生：消费 menuTree.ts，按功能开关 / 访问限制 / 三员职责过滤。
+ * 菜单树派生：消费 menuTree.ts，按功能开关 / 有效菜单权限 / 三员职责过滤。
  * 分组没有任何可见子项时整组隐藏。
+ * 新逻辑：传入 accessCtx.menuCodes（含空数组）时按有效 menuCodes 过滤，fail-closed；
+ * 未传时保持旧 menuPermissions 兼容行为。
  */
 export function buildMenuData(
   features?: MenuFeatures,
@@ -192,12 +205,17 @@ export function buildMenuAccessContext(
       }
     | undefined,
   features: MenuFeatures | undefined,
+  effectivePermissions?: Pick<EffectivePermissions, 'superAdmin' | 'menuCodes'>,
 ): MenuAccessContext {
   return {
     roleIds: currentUser?.role_ids,
     roleCodes: currentUser?.role_codes,
     departmentId: currentUser?.department_id,
-    isSuperAdmin: currentUser?.role_codes?.includes('SUPER_ADMIN'),
+    // 新模型以 /auth/me/permissions 的 superAdmin 为准；未提供时保留旧字段兼容
+    isSuperAdmin: effectivePermissions
+      ? Boolean(effectivePermissions.superAdmin)
+      : currentUser?.role_codes?.includes('SUPER_ADMIN'),
+    menuCodes: effectivePermissions?.menuCodes,
     threeMemberEnabled: Boolean(features?.threeMemberEnabled),
     threeMemberRole: currentUser?.three_member_role || null,
   };

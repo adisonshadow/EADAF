@@ -8,9 +8,11 @@ const {
   BizdataCollectionPipelineApplication,
   IntegrationKey,
   OutboundWebhook,
+  ApplicationPermission,
 } = require('../models');
 const { Op } = require('sequelize');
 const { validate: isUuid } = require('uuid');
+const logger = require('../utils/logger');
 const apiServiceService = require('./apiService/apiServiceService');
 const businessDataService = require('./businessData/businessDataService');
 const { getBuiltinApiByCode, listBuiltinApis } = require('./builtinApi/catalog');
@@ -255,6 +257,81 @@ function matchesApiDataScope(serviceCode, scope) {
   return domainCodes.some((domain) => code === domain || code.startsWith(`${domain}:`));
 }
 
+/**
+ * 公开文档业务 API 可见性（纯函数）：
+ * - 新模型已生效（存在 application_permissions 行）→ 只按 BUSINESS_API 显式 code；
+ * - 否则回退旧 api_data_scope（数据范围 / 兼容）。
+ */
+function isServiceVisibleInPublicCatalog(serviceCode, {
+  useNewPermissions = false,
+  businessCodes = null,
+  apiDataScope = null,
+} = {}) {
+  if (useNewPermissions) {
+    return Boolean(businessCodes && typeof businessCodes.has === 'function' && businessCodes.has(String(serviceCode || '')));
+  }
+  return matchesApiDataScope(serviceCode, apiDataScope);
+}
+
+/**
+ * 公开文档 v3：应用权限（application_permissions）优先。
+ *
+ * - 非系统应用只要存在任一 application_permissions 行，即视为「新权限模型已生效」：
+ *   业务 API / 平台接口 / 事件推送全部按对应 scope_type 的显式 code 过滤；
+ * - 没有任何行的应用（迁移前 / 未配置）回退旧字段（api_data_scope / builtin_api_scope / outbound_webhook_scope），
+ *   保证迁移前公开文档不中断；
+ * - 系统应用 EADAF 继续短路为全部平台接口（业务 API 仍按旧数据域，保持既有行为）。
+ */
+async function loadPublicDocumentPermissionState(application, { isSystemApplication = false } = {}) {
+  const empty = {
+    hasExplicitPermissions: false,
+    businessCodes: null,
+    platformCodes: null,
+    outboundCodes: null,
+  };
+  if (isSystemApplication) return empty;
+  const applicationId = application?.application_id;
+  if (!applicationId || !ApplicationPermission) return empty;
+  try {
+    const rows = await ApplicationPermission.findAll({
+      where: { application_id: applicationId },
+      attributes: ['scope_type', 'scope_code'],
+      raw: true,
+    });
+    if (!rows.length) return empty;
+    const codes = { BUSINESS_API: [], PLATFORM_API: [], OUTBOUND_WEBHOOK: [] };
+    rows.forEach((row) => {
+      const type = String(row.scope_type || '').toUpperCase();
+      const code = String(row.scope_code || '').trim();
+      if (codes[type] && code) codes[type].push(code);
+    });
+    return {
+      hasExplicitPermissions: true,
+      businessCodes: new Set(codes.BUSINESS_API),
+      platformCodes: codes.PLATFORM_API,
+      outboundCodes: codes.OUTBOUND_WEBHOOK,
+    };
+  } catch (error) {
+    // 新表尚未迁移 / 读取失败：回退旧字段，避免公开文档整体报错
+    logger.warn('读取应用权限表失败，公开文档回退旧字段', {
+      applicationId,
+      error: error.message,
+    });
+    return empty;
+  }
+}
+
+/** 是否存在任何 BUSINESS_API 应用权限行（用于判断平台应用标注是否切换到新模型） */
+async function hasAnyBusinessApiPermissionRows() {
+  if (!ApplicationPermission) return false;
+  try {
+    const count = await ApplicationPermission.count({ where: { scope_type: 'BUSINESS_API' } });
+    return count > 0;
+  } catch {
+    return false;
+  }
+}
+
 /** 解析应用关联的提交外部 API 授权 */
 function parseOutboundWebhookScope(scope) {
   if (!scope || typeof scope !== 'object') {
@@ -404,7 +481,7 @@ function buildOperationForCatalog(service, operationRow, entity, enumMap = null)
  * - grant_type='integration_key' → 允许的第三方应用（集成密钥 key_id）
  * 返回 Map<serviceId, { applicationIds, integrationKeyIds }>。
  */
-async function loadExternalGrants(serviceIds = []) {
+async function loadExternalGrants(serviceIds = [], { useNewApplicationPermissions = false } = {}) {
   const ids = (serviceIds || []).map(String).filter(Boolean);
   if (!ids.length) return new Map();
   const rows = await BizdataApiServicePermission.findAll({
@@ -421,7 +498,47 @@ async function loadExternalGrants(serviceIds = []) {
     const entry = map.get(key);
     if (!row.grant_id) continue;
     if (row.grant_type === 'integration_key') entry.integrationKeyIds.push(String(row.grant_id));
-    else entry.applicationIds.push(String(row.grant_id));
+    else if (!useNewApplicationPermissions) entry.applicationIds.push(String(row.grant_id));
+  }
+
+  // 新模型：平台应用名单以 application_permissions(BUSINESS_API) 为准；
+  // 第三方集成密钥仍保留旧 grant_type='integration_key'（不并入应用权限）。
+  if (useNewApplicationPermissions && ApplicationPermission) {
+    try {
+      const services = await BizdataApiService.findAll({
+        where: { id: { [Op.in]: ids } },
+        attributes: ['id', 'code'],
+        raw: true,
+      });
+      const codeById = new Map(services.map((service) => [String(service.id), String(service.code)]));
+      const codes = [...new Set(services.map((service) => String(service.code)).filter(Boolean))];
+      if (codes.length) {
+        const permissionRows = await ApplicationPermission.findAll({
+          where: { scope_type: 'BUSINESS_API', scope_code: { [Op.in]: codes } },
+          attributes: ['scope_code', 'application_id'],
+          raw: true,
+        });
+        const idByCode = new Map();
+        for (const [id, code] of codeById.entries()) idByCode.set(code, id);
+        for (const row of permissionRows) {
+          const serviceId = idByCode.get(String(row.scope_code));
+          if (!serviceId) continue;
+          if (!map.has(serviceId)) map.set(serviceId, { applicationIds: [], integrationKeyIds: [] });
+          const entry = map.get(serviceId);
+          const appId = String(row.application_id || '');
+          if (appId) entry.applicationIds.push(appId);
+        }
+      }
+    } catch (error) {
+      logger.warn('读取应用权限（BUSINESS_API）失败，平台应用标注回退旧 grant', { error: error.message });
+      // 回退：把旧 grant_type='application' 补回，避免标注缺失
+      for (const row of rows) {
+        if (row.grant_type !== 'application' || !row.grant_id) continue;
+        const key = String(row.api_service_id);
+        if (!map.has(key)) map.set(key, { applicationIds: [], integrationKeyIds: [] });
+        map.get(key).applicationIds.push(String(row.grant_id));
+      }
+    }
   }
   return map;
 }
@@ -495,6 +612,12 @@ async function getPublicApiCatalog(applicationKey) {
     throw Object.assign(new Error('该应用未启用 API'), { status: 400 });
   }
 
+  // 权限 v3：存在 application_permissions 时以新表为准；迁移前无行则回退旧字段
+  const isSystemApplication = application.code === SYSTEM_APPLICATION_CODE;
+  const permissionState = await loadPublicDocumentPermissionState(application, { isSystemApplication });
+  const useNewPermissions = permissionState.hasExplicitPermissions;
+  const useNewApplicationPermissions = useNewPermissions || await hasAnyBusinessApiPermissionRows();
+
   const rows = await BizdataApiService.findAll({
     where: { status: { [Op.in]: ['published', 'draft'] } },
     include: [
@@ -513,7 +636,12 @@ async function getPublicApiCatalog(applicationKey) {
   const enumMapCache = new Map();
   const scopedRows = rows.filter((row) => {
     const service = apiServiceService.formatService(row, { includeOperations: true });
-    return service && matchesApiDataScope(service.code, scope);
+    if (!service) return false;
+    return isServiceVisibleInPublicCatalog(service.code, {
+      useNewPermissions,
+      businessCodes: permissionState.businessCodes,
+      apiDataScope: scope,
+    });
   });
   const services = (
     await Promise.all(scopedRows.map((row) => buildServiceForCatalog(row, entityCache, enumMapCache)))
@@ -524,7 +652,9 @@ async function getPublicApiCatalog(applicationKey) {
   // 同时带上被授权对象的名字：
   // - 第三方应用（集成密钥）在 API 名称前用标签展示（截断 3 个字）；
   // - EADAF 平台应用在详情里列出，供调用方辨认。
-  const externalGrants = await loadExternalGrants(services.map((service) => service.id));
+  const externalGrants = await loadExternalGrants(services.map((service) => service.id), {
+    useNewApplicationPermissions,
+  });
   const grantedAppIds = [...new Set(
     [...externalGrants.values()].flatMap((entry) => entry.applicationIds),
   )];
@@ -574,13 +704,16 @@ async function getPublicApiCatalog(applicationKey) {
       .map((app) => ({ id: String(app.application_id), code: app.code, name: app.name }));
   });
 
-  const tree = buildCatalogDomainTree(domainCodes, services);
+  // 新模型下公开文档以应用权限为准，不再用旧数据域生成空占位域
+  const tree = buildCatalogDomainTree(useNewPermissions ? [] : domainCodes, services);
 
-  // 系统内置应用（本系统）拥有全部内置 API；其他应用按 builtin_api_scope 授权
-  const isSystemApplication = application.code === SYSTEM_APPLICATION_CODE;
+  // 平台接口：系统内置应用拥有全部；其他应用新模型按 application_permissions(PLATFORM_API)，
+  // 迁移前没有任何权限行时回退旧 builtin_api_scope。
   const builtinPermissionCodes = isSystemApplication
     ? listBuiltinApis().map((item) => item.code)
-    : parseBuiltinApiScope(application.builtin_api_scope);
+    : (useNewPermissions
+      ? permissionState.platformCodes
+      : parseBuiltinApiScope(application.builtin_api_scope));
   const builtinApis = buildBuiltinApiCatalog(builtinPermissionCodes);
   const builtinApiTree = buildCodeTree(builtinApis);
 
@@ -593,9 +726,13 @@ async function getPublicApiCatalog(applicationKey) {
   // 全局共享的异常响应模板（用于 API 文档页与 apis.json 展示）
   const exceptionResponses = await listEnabledExceptionResponses();
 
-  // 关联提交外部 API（仅公开文档页展示，不进入 apis.json / OpenAPI）
+  // 关联提交外部 API（仅公开文档页展示，不进入 apis.json / OpenAPI）：
+  // 新模型按 OUTBOUND_WEBHOOK 显式 code；迁移前回退旧 outbound_webhook_scope。
+  const outboundWebhookScope = useNewPermissions
+    ? { domainCodes: [], webhookCodes: permissionState.outboundCodes }
+    : application.outbound_webhook_scope;
   const { outboundWebhooks, outboundWebhookTree } = await buildOutboundWebhookCatalog(
-    application.outbound_webhook_scope,
+    outboundWebhookScope,
   );
 
   return {
@@ -615,6 +752,7 @@ async function getPublicApiCatalog(applicationKey) {
     outboundWebhooks,
     outboundWebhookTree,
     exceptionResponses,
+    permissionSource: useNewPermissions ? 'application_permissions' : 'legacy',
     generatedAt: new Date().toISOString(),
   };
 }
@@ -623,6 +761,7 @@ module.exports = {
   getPublicApiCatalog,
   findApplicationByKey,
   matchesApiDataScope,
+  isServiceVisibleInPublicCatalog,
   parseApiDataScope,
   isCollectionPipelineAllowedForApp,
 };
