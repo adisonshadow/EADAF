@@ -247,6 +247,10 @@ const router = new Router();
  *           type: boolean
  *           description: 是否已生成应用统一密钥（密钥本身只回显掩码）
  *           example: true
+ *         business_api_permission_count:
+ *           type: integer
+ *           description: 已保存的业务数据 API 权限数量（应用列表返回；系统应用 EADAF 不返回）
+ *           example: 0
  *         description:
  *           type: string
  *           description: 应用描述

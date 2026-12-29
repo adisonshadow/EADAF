@@ -1,7 +1,6 @@
 import {
   DownloadOutlined,
   EyeOutlined,
-  LinkOutlined,
   QuestionCircleOutlined,
   ReloadOutlined,
   UploadOutlined,
@@ -195,6 +194,7 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [blockedPlatformExpanded, setBlockedPlatformExpanded] = useState(false);
   const [lastImpact, setLastImpact] = useState<ReturnType<typeof normalizeUserAccessImpact> | null>(
     null,
   );
@@ -219,6 +219,10 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
   const [fallbackPending, setFallbackPending] = useState<ReturnType<
     typeof parseLegacyPermissionFallback
   > | null>(null);
+
+  useEffect(() => {
+    setBlockedPlatformExpanded(false);
+  }, [open, appId]);
 
   // 旧接口回退树
   const [businessFallbackTree, setBusinessFallbackTree] = useState<ScopeTreeNode[]>([]);
@@ -996,47 +1000,11 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
         </Button>,
       ];
 
-  const modalTitle = (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 12,
-        width: '100%',
-        paddingRight: 24,
-        flexWrap: 'wrap',
-      }}
-    >
-      <span>应用权限</span>
-      {!readOnly ? (
-        <Space size={8}>
-          <Button
-            size="small"
-            icon={<UploadOutlined />}
-            disabled={!permissionsLoaded || !!permissionsError || permissionsLoading}
-            onClick={() => setImportOpen(true)}
-          >
-            导入
-          </Button>
-          <Button
-            size="small"
-            icon={<DownloadOutlined />}
-            loading={exporting}
-            onClick={() => void handleExport()}
-          >
-            导出
-          </Button>
-        </Space>
-      ) : null}
-    </div>
-  );
-
   return (
     <>
       <Modal
         open={open}
-        title={modalTitle}
+        title="应用权限"
         width={900}
         onCancel={requestClose}
         footer={saveFooter}
@@ -1045,6 +1013,34 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
         centered
         styles={{ body: { maxHeight: '72vh', overflowY: 'auto' } }}
       >
+        {!readOnly ? (
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'flex-end',
+              gap: 8,
+              marginBottom: 12,
+            }}
+          >
+            <Button
+              size="small"
+              icon={<UploadOutlined />}
+              disabled={!permissionsLoaded || !!permissionsError || permissionsLoading}
+              onClick={() => setImportOpen(true)}
+            >
+              导入
+            </Button>
+            <Button
+              size="small"
+              icon={<DownloadOutlined />}
+              loading={exporting}
+              onClick={() => void handleExport()}
+            >
+              导出
+            </Button>
+          </div>
+        ) : null}
+
         {/* API 接入状态条：启用 API / 密钥 / 文档地址属于「API 接入」，与权限分开 */}
         <div
           style={{
@@ -1066,9 +1062,9 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
           >
             <Space wrap size={[8, 4]}>
               <Tag color="blue" style={{ marginInlineEnd: 0 }}>
-                应用 Token 能力
+                应用 Token 权限
               </Tag>
-              <Text strong>本页只配置 App Token（应用身份）可调用的权限范围</Text>
+              <Text strong>只配置 App Token 可调用的权限范围</Text>
             </Space>
             <Space wrap size={[8, 4]}>
               <Tag
@@ -1097,13 +1093,6 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
               ) : null}
             </Space>
           </div>
-          <div style={{ marginTop: 4, fontSize: 12, lineHeight: 1.7 }}>
-            <Text type="secondary">
-              用户的菜单 / 操作 / 平台接口 / 业务 API 用户权限属于平台级「用户权限」，在「身份与权限 →
-              权限管理」配置，不在此处保存，也不随应用权限导入导出。启用 API、密钥与 API 文档地址属于「API
-              接入」，在应用编辑页维护。
-            </Text>
-          </div>
         </div>
 
         {!apiEnabled ? (
@@ -1112,7 +1101,7 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
             showIcon
             style={{ marginBottom: 12 }}
             message="应用 API 未启用，以下权限暂不生效"
-            description="启用 API、密钥与 API 文档属于「API 接入」，请到应用编辑页开启；本页只维护应用 Token 的权限范围。"
+            description="请到应用编辑页「API 接入」开启 API；本页只维护权限范围。"
             action={
               <Button size="small" onClick={goToEditPage}>
                 前往编辑页
@@ -1208,9 +1197,22 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
                       type="info"
                       showIcon
                       style={{ marginBottom: 12 }}
-                      message="应用权限只管 App Token（应用身份），不配置用户权限"
-                      description="业务数据 API 权限决定持有本应用 Token 的调用方可以调用哪些 API。用户 / 角色 / 组织能否调用由平台级「用户权限」决定，请到「身份与权限 → 权限管理 → 业务 API 用户权限」开通；本页不会读写用户权限数据。"
+                      message="这里只配置应用 Token 可调用的业务数据 API"
+                      description="用户 / 角色 / 组织能否调用由平台级「用户权限」决定，可在下方或「权限管理 → 业务 API 用户权限」维护。"
                     />
+                    {!effectiveLoading && permissions.business.length === 0 ? (
+                      <Alert
+                        type="warning"
+                        showIcon
+                        style={{ marginBottom: 12 }}
+                        message="尚未选择任何业务数据 API"
+                        description={
+                          readOnly
+                            ? '当前应用 Token 将无法调用业务数据 API；如需调用，请联系有权限的管理员配置。'
+                            : '当前应用 Token 将无法调用业务数据 API；请在下方勾选需要开放的业务数据 API 并保存。如无需调用可忽略。'
+                        }
+                      />
+                    ) : null}
                     <div
                       style={{
                         border: '1px solid #f0f0f0',
@@ -1244,9 +1246,7 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
                       </div>
                       <div style={{ fontSize: 12, margin: '4px 0 8px', lineHeight: 1.7 }}>
                         <Text type="secondary">
-                          用户权限是平台级授权，不只影响当前应用。以下为已选业务数据 API 的快捷入口，
-                          将打开「身份与权限 → 平台接口权限 → 业务 API 用户权限」页签（支持定位到具体
-                          API），不会改动应用权限数据。
+                          以下为已选业务数据 API 的快捷入口，不会改动应用权限数据。
                         </Text>
                       </div>
                       {selectedBusinessForUserPermission.length ? (
@@ -1324,8 +1324,8 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
                       type="info"
                       showIcon
                       style={{ marginBottom: 12 }}
-                      message="平台接口权限仅控制应用 Token 可调用的平台接口"
-                      description="用户 / 角色的菜单、操作与平台接口用户权限由「身份与权限 → 权限管理」管理，不在此处配置。标有「不可授权」的平台接口因平台保留或不可授予应用，不能勾选；已有的历史豁免项标为「历史豁免、不可新增」，不能新增。"
+                      message="这里只配置应用 Token 可调用的平台接口"
+                      description="用户 / 角色权限请到「权限管理」维护。标有「不可授权」的接口不能勾选；历史豁免项保留但不可新增。"
                     />
                     {permissions.blockedPlatformCodes.length ? (
                       <Alert
@@ -1335,23 +1335,34 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
                         message={`不可授权且非历史豁免的平台接口（${permissions.blockedPlatformCodes.length} 项，保存时将被移除）`}
                         description={
                           <div style={{ fontSize: 12 }}>
-                            <div>
-                              {permissions.blockedPlatformCodes.map((code) => (
-                                <Tag
-                                  key={`blocked-platform-${code}`}
-                                  color="red"
-                                  style={{ marginBottom: 4 }}
-                                >
-                                  {resolveScopeLabel('PLATFORM_API', code)}
-                                  {resolveScopeLabel('PLATFORM_API', code) !== code
-                                    ? `（${code}）`
-                                    : ''}
-                                </Tag>
-                              ))}
-                            </div>
-                            <div style={{ marginTop: 4, lineHeight: 1.7 }}>
-                              这些平台接口当前不可授予应用且没有历史豁免标记，后端不允许继续保留；
-                              保存（全量替换）后会移除。历史豁免项请在上方确认，不会在此处自动移除。
+                            {blockedPlatformExpanded ? (
+                              <div>
+                                {permissions.blockedPlatformCodes.map((code) => (
+                                  <Tag
+                                    key={`blocked-platform-${code}`}
+                                    color="red"
+                                    style={{ marginBottom: 4 }}
+                                  >
+                                    {resolveScopeLabel('PLATFORM_API', code)}
+                                    {resolveScopeLabel('PLATFORM_API', code) !== code
+                                      ? `（${code}）`
+                                      : ''}
+                                  </Tag>
+                                ))}
+                              </div>
+                            ) : null}
+                            <Button
+                              type="link"
+                              size="small"
+                              style={{ padding: 0, marginBottom: 4 }}
+                              onClick={() => setBlockedPlatformExpanded((prev) => !prev)}
+                            >
+                              {blockedPlatformExpanded
+                                ? '收起'
+                                : `展开查看（${permissions.blockedPlatformCodes.length} 项）`}
+                            </Button>
+                            <div style={{ lineHeight: 1.7 }}>
+                              这些平台接口当前不可授予应用且没有历史豁免标记，保存后会移除；历史豁免项请在上方确认，不会在此处自动移除。
                             </div>
                           </div>
                         }
@@ -1416,13 +1427,6 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
           />
         ) : null}
 
-        <div style={{ marginTop: 8, fontSize: 12 }}>
-          <Text type="secondary">
-            <LinkOutlined /> 保存只写入应用身份权限（application_permissions）；用户权限、组织范围、SSO
-            与密钥不在本页保存。业务数据 API 权限的变化可能经「随应用组织范围」来源影响 SSO
-            用户可调用范围，保存与导入预览都会提示。
-          </Text>
-        </div>
       </Modal>
 
       {application ? (

@@ -31,6 +31,8 @@ import { Form } from 'antd';
 import { augmentColumnsWithChatReference, wrapWithChatReference } from '@/utils/augmentColumnsWithChatReference';
 import { buildRoleReference } from '@/ai/chatReferenceBuilders';
 import { useSecurityAdminReadOnly } from '@/hooks/useSecurityAdminReadOnly';
+import { useApplicationOptions } from '@/hooks/useApplicationOptions';
+import { usePermission } from '@/hooks/usePermission';
 import EffectivePermissionsDrawer from '@/pages/Permissions/components/EffectivePermissionsDrawer';
 
 type PermissionOption = { label: string; value: string; code?: string };
@@ -58,6 +60,9 @@ const Page: React.FC = () => {
   const chatPrompts = useMemo(() => buildRolePrompts(references), [references]);
   useAIChatPrompts(chatPrompts);
   const readOnly = useSecurityAdminReadOnly();
+  const { applicationOptions } = useApplicationOptions({ includeInactive: true });
+  const canBindApplications =
+    usePermission(['application:role_binding:manage', 'console:application:role_binding']) && !readOnly;
   const [effectiveDrawer, setEffectiveDrawer] = useState<{
     open: boolean;
     roleId?: string;
@@ -164,11 +169,23 @@ const Page: React.FC = () => {
         return;
       }
 
+      const nextApplicationIds: string[] = Array.isArray(values.application_ids)
+        ? values.application_ids
+        : (detailsValue.application_ids || []);
+      const nextApplications = nextApplicationIds.map((id: string) => (
+        detailsValue.applications?.find((app) => String(app.application_id) === String(id))
+        || {
+          application_id: String(id),
+          name: applicationOptions.find((opt) => String(opt.value) === String(id))?.label,
+        }
+      ));
+
       // 更新基本信息
       const updateData = {
         role_name: values.role_name,
         description: values.description,
         status: values.status,
+        application_ids: nextApplicationIds,
       };
       
       const response = await putRolesRoleId(
@@ -202,6 +219,8 @@ const Page: React.FC = () => {
           detailsValue: { 
             ...detailsValue, 
             ...updateData,
+            application_ids: nextApplicationIds,
+            applications: nextApplications,
             permissions: values.permissions
               ? (permissionOptions.length ? permissionOptions : await fetchPermissions())
                   .filter((p) => values.permissions.includes(p.value))
@@ -242,6 +261,17 @@ const Page: React.FC = () => {
       fields: T[],
     ) =>
       fields.map((field) => {
+        if (field.dataIndex === 'application_ids') {
+          const fieldProps = (field.fieldProps || {}) as Record<string, unknown>;
+          return {
+            ...field,
+            fieldProps: {
+              ...fieldProps,
+              options: applicationOptions,
+              disabled: !canBindApplications,
+            },
+          };
+        }
         if (field.dataIndex !== 'permissions') return field;
         const fieldProps = (field.fieldProps || {}) as Record<string, unknown>;
         return {
@@ -265,7 +295,23 @@ const Page: React.FC = () => {
       detail: withOptions(detailFields),
       edit: withOptions(editFormFields),
     };
-  }, [permissionOptions]);
+  }, [applicationOptions, canBindApplications, permissionOptions]);
+
+  /** 新建角色表单：注入平台应用选项；无绑应用能力时禁用 */
+  const createFields = useMemo(() => (
+    formFields.map((field) => {
+      if (field.dataIndex !== 'application_ids') return field;
+      const fieldProps = (field.fieldProps || {}) as Record<string, unknown>;
+      return {
+        ...field,
+        fieldProps: {
+          ...fieldProps,
+          options: applicationOptions,
+          disabled: !canBindApplications,
+        },
+      };
+    })
+  ), [applicationOptions, canBindApplications]);
 
   // 添加操作列
   const columns: ProColumns<Role>[] = [
@@ -334,8 +380,13 @@ const Page: React.FC = () => {
                 });
                 
                 if (response.code === 200 && response.data) {
+                  const detail = response.data as Role;
                   const processedData = {
-                    ...response.data,
+                    ...detail,
+                    application_ids:
+                      detail.application_ids
+                      || detail.applications?.map((app) => String(app.application_id)).filter(Boolean)
+                      || [],
                   } as Role;
                   
                   setTimeout(() => {
@@ -470,6 +521,16 @@ const Page: React.FC = () => {
                   code: item.code || '',
                   description: item.description,
                   status: (item.status || 'ACTIVE') as 'ACTIVE' | 'ARCHIVED',
+                  application_ids:
+                    item.application_ids
+                    || item.applications?.map((app) => String(app.application_id)).filter(Boolean)
+                    || [],
+                  applications: (item.applications || []).map((app) => ({
+                    application_id: String(app.application_id || ''),
+                    code: app.code,
+                    name: app.name,
+                    status: app.status,
+                  })),
                   permissions: item.permissions?.map(p => ({
                     permission_id: p.permission_id || '',
                     name: p.name || '',
@@ -623,6 +684,10 @@ const Page: React.FC = () => {
                 title={detailsValue.role_name}
                 initialValues={{
                   ...detailsValue,
+                  application_ids:
+                    detailsValue.application_ids
+                    || detailsValue.applications?.map((app) => String(app.application_id)).filter(Boolean)
+                    || [],
                   permissions: detailsValue.permissions?.map(p => p.permission_id),
                 }}
                 grid={true}
@@ -655,7 +720,7 @@ const Page: React.FC = () => {
         >
           <BetaSchemaForm
             layoutType="Form"
-            columns={formFields}
+            columns={createFields}
             initialValues={createValue}
             grid={true}
             rowProps={{
@@ -676,11 +741,15 @@ const Page: React.FC = () => {
               try {
                 setCreateLoading(true);
                 console.log('提交的表单数据:', values);
+                const applicationIds = Array.isArray(values.application_ids)
+                  ? values.application_ids
+                  : [];
                 const response = await postRoles({
                   role_name: values.role_name,
                   code: values.code,
                   description: values.description,
                   status: values.status,
+                  ...(canBindApplications ? { application_ids: applicationIds } : {}),
                 });
                 
                 console.log('提交到 API 的数据:', {

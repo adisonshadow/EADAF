@@ -83,6 +83,38 @@ export interface ScopeCatalogItem {
   grantSummary?: GrantSummary | string | null;
 }
 
+/** 业务 API 分域汇总（多级懒加载第一、二层） */
+export interface BusinessApiGroupDomain {
+  domain: string;
+  apiCount: number;
+  grantedApiCount: number;
+}
+
+/** 业务 API 平台前缀分组 */
+export interface BusinessApiGroup {
+  prefix: string;
+  apiCount: number;
+  domainCount: number;
+  grantedApiCount: number;
+  grantedDomainCount: number;
+  domains: BusinessApiGroupDomain[];
+}
+
+/** GET /user-permissions/catalog/business-groups 返回 data */
+export interface BusinessApiGroupsData {
+  groups: BusinessApiGroup[];
+  totalApis: number;
+  totalDomains: number;
+}
+
+/** GET /user-permissions/catalog 返回 data（分页时携带 total/page/pageSize） */
+export interface CatalogResponseData {
+  items?: ScopeCatalogItem[];
+  total?: number;
+  page?: number;
+  pageSize?: number;
+}
+
 /** GET /auth/me/permissions */
 export interface EffectivePermissions {
   superAdmin: boolean;
@@ -301,17 +333,50 @@ export async function getMyPermissions(options?: { [key: string]: any }) {
   });
 }
 
-/** 权限目录 GET /api/v1/user-permissions/catalog?types=... */
+/**
+ * 权限目录 GET /api/v1/user-permissions/catalog?types=...
+ * - domain：仅 BUSINESS_API，按业务域精确过滤（展开域时加载）
+ * - search：名称 / 编码 / 描述 / 域子串搜索
+ * - scopeCode：精确查找单个权限项（应用权限弹窗跳转定位）
+ * - page / pageSize：分页（搜索结果）
+ */
 export async function getUserPermissionCatalog(
-  params: { types?: ScopeType[] | string } = {},
+  params: {
+    types?: ScopeType[] | string;
+    domain?: string;
+    search?: string;
+    scopeCode?: string;
+    page?: number;
+    pageSize?: number;
+  } = {},
   options?: { [key: string]: any },
 ) {
   const types = Array.isArray(params.types) ? params.types.join(',') : params.types;
-  return request<ApiEnvelope<{ items?: ScopeCatalogItem[] }>>(
+  const query: Record<string, string | number> = {};
+  if (types) query.types = types;
+  if (params.domain) query.domain = params.domain;
+  if (params.search) query.search = params.search;
+  if (params.scopeCode) query.scopeCode = params.scopeCode;
+  if (typeof params.page === 'number') query.page = params.page;
+  if (typeof params.pageSize === 'number') query.pageSize = params.pageSize;
+  return request<ApiEnvelope<CatalogResponseData>>(
     '/api/v1/user-permissions/catalog',
     {
       method: 'GET',
-      ...(types ? { params: { types } } : {}),
+      ...(Object.keys(query).length ? { params: query } : {}),
+      ...(options || {}),
+    },
+  );
+}
+
+/** 业务 API 分组汇总（前缀 → 域 的数量与已开通数） GET /api/v1/user-permissions/catalog/business-groups */
+export async function getUserPermissionBusinessGroups(
+  options?: { [key: string]: any },
+) {
+  return request<ApiEnvelope<BusinessApiGroupsData>>(
+    '/api/v1/user-permissions/catalog/business-groups',
+    {
+      method: 'GET',
       ...(options || {}),
     },
   );

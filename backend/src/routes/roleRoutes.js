@@ -229,7 +229,7 @@ router.post(
     operationType: 'CREATE',
     resourceType: 'role',
     resourceId: (ctx) => ctx.body?.data?.role_id,
-    summaryKeys: ['role_name', 'code'],
+    summaryKeys: ['role_name', 'code', 'application_ids'],
   }),
   RoleController.create,
 );
@@ -395,6 +395,7 @@ router.put(
     operationType: 'UPDATE',
     resourceType: 'role',
     resourceId: roleResourceId,
+    summaryKeys: ['role_name', 'status', 'application_ids'],
   }),
   RoleController.update,
 );
@@ -635,4 +636,4 @@ router.put(
  */
 router.post('/check-permission', authWithBuiltinApiGuard, RoleController.checkUserPermission);
 
-module.exports = router; 
+module.exports = router;

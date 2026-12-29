@@ -37,6 +37,8 @@ export async function postRoles(
     description?: string;
     /** 角色状态 */
     status?: 'ACTIVE' | 'DISABLED' | 'ARCHIVED';
+    /** 绑定的平台应用 ID（该角色可被这些应用用于创建/编辑用户） */
+    application_ids?: string[];
   },
   options?: { [key: string]: any },
 ) {
@@ -73,6 +75,10 @@ export async function putRolesRoleId(
     role_name?: string;
     /** 角色描述 */
     description?: string;
+    /** 角色状态 */
+    status?: 'ACTIVE' | 'DISABLED' | 'ARCHIVED';
+    /** 绑定的平台应用 ID；不传表示不修改 */
+    application_ids?: string[];
   },
   options?: { [key: string]: any },
 ) {

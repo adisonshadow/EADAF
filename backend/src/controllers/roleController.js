@@ -1,10 +1,127 @@
-const { Role, Permission, RolePermission, sequelize, User } = require('../models');
+const { Role, Permission, RolePermission, sequelize, User, Application } = require('../models');
 const { Op } = require('sequelize');
-const { v4: uuidv4 } = require('uuid');
+const { v4: uuidv4, validate: isUuid } = require('uuid');
 const jwt = require('jsonwebtoken');
 const config = require('../config');
 const { syncRolePermissionsToGrants } = require('../services/permissions/userPermissionService');
 const iamRootGuard = require('../services/permissions/iamRootGuard');
+const appPermissions = require('../services/applicationPermissionsService');
+
+const APP_ROLE_BINDING_CAP = appPermissions.CAPABILITY.ROLE_BINDING;
+const ROLE_APPLICATION_ATTRIBUTES = ['application_id', 'code', 'name', 'status'];
+
+function normalizeApplicationIdsInput(raw) {
+  if (raw === undefined || raw === null) return null;
+  if (!Array.isArray(raw)) {
+    throw appPermissions.httpError('application_ids 必须为数组', 400);
+  }
+  const ids = [];
+  for (const item of raw) {
+    const id = String(item ?? '').trim();
+    if (!id) continue;
+    if (!isUuid(id)) {
+      throw appPermissions.httpError(`application_ids 包含非法 UUID：${id}`, 400);
+    }
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+function formatApplicationRef(app) {
+  const row = typeof app?.toJSON === 'function' ? app.toJSON() : (app || {});
+  return {
+    application_id: String(row.application_id || ''),
+    code: row.code || '',
+    name: row.name || '',
+    status: row.status || '',
+  };
+}
+
+function serializeRole(role) {
+  const data = typeof role?.toJSON === 'function' ? role.toJSON() : { ...(role || {}) };
+  const applications = Array.isArray(data.applications)
+    ? data.applications.map(formatApplicationRef)
+    : [];
+  return {
+    ...data,
+    applications,
+    application_ids: applications.map((app) => app.application_id).filter(Boolean),
+  };
+}
+
+async function loadApplicationBindings(targetIds) {
+  if (!targetIds.length) return [];
+  const rows = await Application.findAll({
+    where: { application_id: { [Op.in]: targetIds } },
+    attributes: ROLE_APPLICATION_ATTRIBUTES,
+  });
+  if (rows.length !== targetIds.length) {
+    const found = new Set(rows.map((row) => String(row.application_id)));
+    const missing = targetIds.filter((id) => !found.has(String(id)));
+    throw appPermissions.httpError(`部分平台应用不存在：${missing.join('、')}`, 400);
+  }
+  return rows;
+}
+
+/**
+ * 角色侧「绑定平台应用」写入校验（与组织「绑定平台应用」对称）：
+ * - 仅直接超管可把 SUPER_ADMIN 角色绑定平台应用（且不允许新增）；
+ * - 非超管需要 console:application:role_binding，并逐应用校验管理范围；
+ * - 非超管只能绑定权限不超过自己上限的角色；
+ * - 不能修改系统内置应用 EADAF 的绑定（R0 除外）；
+ * - 只增删发生变化的绑定；未变化时不额外要求应用管理能力。
+ */
+async function prepareApplicationBindingWrite(ctx, { role = null, applicationIdsInput = null }) {
+  const currentApps = role
+    ? await role.getApplications({ attributes: ROLE_APPLICATION_ATTRIBUTES })
+    : [];
+  const currentIds = currentApps.map((app) => String(app.application_id || '')).filter(Boolean);
+  if (applicationIdsInput === null) {
+    return { changed: false, currentApps, targetApps: currentApps, currentIds, targetIds: currentIds };
+  }
+  const targetIds = applicationIdsInput;
+  const currentSet = new Set(currentIds);
+  const targetSet = new Set(targetIds);
+  const changed = currentSet.size !== targetSet.size
+    || [...currentSet].some((id) => !targetSet.has(id))
+    || [...targetSet].some((id) => !currentSet.has(id));
+  if (!changed) {
+    return { changed: false, currentApps, targetApps: currentApps, currentIds, targetIds };
+  }
+
+  const operator = await appPermissions.resolveOperatorFromCtx(ctx);
+  const roleIsSuperAdmin = Boolean(role) && String(role.code || '').toUpperCase() === 'SUPER_ADMIN';
+  if (roleIsSuperAdmin) {
+    if (targetIds.length) {
+      throw appPermissions.httpError('SUPER_ADMIN 角色不能绑定平台应用', 400);
+    }
+    if (!operator.isRoot) {
+      throw appPermissions.httpError('只有直接超级管理员可以调整 SUPER_ADMIN 角色的平台应用绑定', 403);
+    }
+    return { changed: true, currentApps, targetApps: [], currentIds, targetIds };
+  }
+
+  if (!operator.isRoot) {
+    const allowed = await appPermissions.operatorHasCapability(operator, APP_ROLE_BINDING_CAP);
+    if (!allowed) {
+      throw appPermissions.httpError('绑定平台应用需要能力：console:application:role_binding', 403);
+    }
+  }
+  if (role) {
+    await appPermissions.assertApplicationRolesBindable(operator, [role]);
+  }
+
+  const targetApps = await loadApplicationBindings(targetIds);
+  const affectedIds = [...new Set([...currentIds, ...targetIds])];
+  for (const appId of affectedIds) {
+    const app = targetApps.find((row) => String(row.application_id) === String(appId))
+      || await Application.findByPk(appId, { attributes: ROLE_APPLICATION_ATTRIBUTES });
+    if (!app) continue;
+    appPermissions.assertSystemApplicationMutable(app, operator);
+    await appPermissions.resolveAppCapabilityAccess(ctx, appId, APP_ROLE_BINDING_CAP, { operator });
+  }
+  return { changed: true, currentApps, targetApps, currentIds, targetIds };
+}
 
 class RoleController {
   // 创建角色
@@ -64,6 +181,13 @@ class RoleController {
         return;
       }
 
+      const applicationIdsInput = normalizeApplicationIdsInput(
+        ctx.request.body.application_ids ?? ctx.request.body.applicationIds,
+      );
+      const binding = await prepareApplicationBindingWrite(ctx, {
+        applicationIdsInput,
+      });
+
       // 创建角色
       console.log('开始创建角色:', {
         role_name,
@@ -71,13 +195,23 @@ class RoleController {
         description,
         status: 'ACTIVE'
       });
-      const role = await Role.create({
-        role_id: uuidv4(),
-        role_name,
-        code,
-        description,
-        status: 'ACTIVE'
+      const role = await sequelize.transaction(async (transaction) => {
+        const created = await Role.create({
+          role_id: uuidv4(),
+          role_name,
+          code,
+          description,
+          status: 'ACTIVE'
+        }, { transaction });
+        if (binding.changed && binding.targetApps.length) {
+          await created.setApplications(binding.targetApps, { transaction });
+        }
+        return created;
       });
+      const applications = binding.changed
+        ? binding.targetApps.map(formatApplicationRef)
+        : [];
+      const applicationIds = applications.map((app) => app.application_id).filter(Boolean);
 
       console.log('角色创建成功:', role.toJSON());
       ctx.state.auditContext = {
@@ -89,15 +223,30 @@ class RoleController {
           code: role.code,
           description: role.description,
           status: role.status,
+          ...(applicationIdsInput !== null ? { application_ids: applicationIds } : {}),
         },
       };
       ctx.status = 200;
       ctx.body = {
         code: 200,
         message: '角色创建成功',
-        data: role
+        data: {
+          ...serializeRole(role),
+          applications,
+          application_ids: applicationIds,
+        }
       };
     } catch (error) {
+      if (error?.status === 400 || error?.status === 403) {
+        ctx.status = error.status;
+        ctx.body = {
+          code: error.status,
+          message: error.message,
+          ...(error.error_code ? { error_code: error.error_code } : {}),
+          data: null,
+        };
+        return;
+      }
       console.error('创建角色失败:', {
         error: {
           name: error.name,
@@ -136,10 +285,19 @@ class RoleController {
       const queryOptions = {
         where,
         order: [['created_at', 'DESC']],
-        include: [{
-          model: Permission,
-          through: { attributes: [] }
-        }]
+        include: [
+          {
+            model: Permission,
+            through: { attributes: [] }
+          },
+          {
+            model: Application,
+            as: 'applications',
+            attributes: ROLE_APPLICATION_ATTRIBUTES,
+            through: { attributes: [] },
+            required: false,
+          },
+        ]
       };
 
       if (sizeNum === -1) {
@@ -150,7 +308,7 @@ class RoleController {
           message: '获取角色列表成功',
           data: {
             total: rows.length,
-            items: rows,
+            items: rows.map(serializeRole),
             page: 1,
             size: rows.length
           }
@@ -170,7 +328,7 @@ class RoleController {
         message: '获取角色列表成功',
         data: {
           total: count,
-          items: rows,
+          items: rows.map(serializeRole),
           page: pageNum,
           size: sizeNum
         }
@@ -195,10 +353,19 @@ class RoleController {
           role_id,
           deleted_at: null  // 只查询未删除的角色
         },
-        include: [{
-          model: Permission,
-          through: { attributes: [] }
-        }]
+        include: [
+          {
+            model: Permission,
+            through: { attributes: [] }
+          },
+          {
+            model: Application,
+            as: 'applications',
+            attributes: ROLE_APPLICATION_ATTRIBUTES,
+            through: { attributes: [] },
+            required: false,
+          },
+        ]
       });
 
       if (!role) {
@@ -214,7 +381,7 @@ class RoleController {
       ctx.body = {
         code: 200,
         message: '获取角色详情成功',
-        data: role
+        data: serializeRole(role)
       };
     } catch (error) {
       console.error('获取角色详情失败:', error);
@@ -249,19 +416,36 @@ class RoleController {
         return;
       }
 
+      const applicationIdsInput = normalizeApplicationIdsInput(
+        ctx.request.body.application_ids ?? ctx.request.body.applicationIds,
+      );
+      const binding = await prepareApplicationBindingWrite(ctx, {
+        role,
+        applicationIdsInput,
+      });
+
       // 记录更新前的数据
       const oldData = {
         role_name: role.role_name,
         description: role.description,
-        status: role.status
+        status: role.status,
+        ...(applicationIdsInput !== null ? { application_ids: binding.currentIds } : {}),
       };
 
-      // 更新角色信息
-      await role.update({
-        role_name,
-        description,
-        status
+      // 更新角色信息；平台应用绑定与角色信息在同一事务内提交
+      await sequelize.transaction(async (transaction) => {
+        await role.update({
+          role_name,
+          description,
+          status
+        }, { transaction });
+        if (binding.changed) {
+          await role.setApplications(binding.targetApps, { transaction });
+        }
       });
+      const applications = (applicationIdsInput !== null ? binding.targetApps : binding.currentApps)
+        .map(formatApplicationRef);
+      const applicationIds = applications.map((app) => app.application_id).filter(Boolean);
 
       ctx.state.auditContext = {
         resource_id: role_id,
@@ -271,6 +455,7 @@ class RoleController {
           role_name,
           description,
           status,
+          ...(applicationIdsInput !== null ? { application_ids: applicationIds } : {}),
         },
       };
 
@@ -278,9 +463,23 @@ class RoleController {
       ctx.body = {
         code: 200,
         message: '角色更新成功',
-        data: role
+        data: {
+          ...serializeRole(role),
+          applications,
+          application_ids: applicationIds,
+        }
       };
     } catch (error) {
+      if (error?.status === 400 || error?.status === 403) {
+        ctx.status = error.status;
+        ctx.body = {
+          code: error.status,
+          message: error.message,
+          ...(error.error_code ? { error_code: error.error_code } : {}),
+          data: null,
+        };
+        return;
+      }
       console.error('更新角色失败:', error);
       ctx.status = 500;
       ctx.body = {

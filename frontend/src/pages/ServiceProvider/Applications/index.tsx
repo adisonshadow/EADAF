@@ -20,7 +20,7 @@ import {
 } from '@ant-design/pro-components';
 import { UrlSyncedProTable } from '@/components/UrlSyncedProTable';
 import { useSetState } from "ahooks";
-import { Button, Modal, Form, Typography, Checkbox, Col, Collapse, Input, Tooltip } from 'antd';
+import { Badge, Button, Modal, Form, Typography, Checkbox, Col, Collapse, Input, Tooltip } from 'antd';
 import { message } from '@/utils/antdAppApis';
 import React, { useRef, useState, useMemo, useEffect } from "react";
 import { useAIChatPrompts, useChatReference } from '@eadaf/ai-base';
@@ -284,7 +284,11 @@ const Page: React.FC = () => {
       // 本页不再单独传 size；24px 热区 × 8，列宽 220 刚好放下
       // 图标名必须先在 components/AppIcon/icons.json 收录，否则编译期报错
       width: 220,
-      render: (_: unknown, record: ApplicationRecord) => (
+      render: (_: unknown, record: ApplicationRecord) => {
+        const missingBusinessApiPermission =
+          record.code !== SYSTEM_APPLICATION_CODE
+          && record.business_api_permission_count === 0;
+        return (
         <TableActions>
           <TableActionButton
             title="编辑"
@@ -317,16 +321,22 @@ const Page: React.FC = () => {
               setScopeModalVisible(true);
             }}
           />
-          <TableActionButton
-            title="应用权限"
-            key="application-permissions"
-            icon={<AppIcon icon="ant-design:api-outlined" />}
-            disabled={record.code === SYSTEM_APPLICATION_CODE}
-            onClick={() => {
-              setCurrentApplication(record);
-              setPermissionModalVisible(true);
-            }}
-          />
+          <Badge dot={missingBusinessApiPermission} color="#faad14" offset={[-2, 2]}>
+            <TableActionButton
+              title={
+                missingBusinessApiPermission
+                  ? '应用权限（尚未选择业务数据 API）'
+                  : '应用权限'
+              }
+              key="application-permissions"
+              icon={<AppIcon icon="ant-design:api-outlined" />}
+              disabled={record.code === SYSTEM_APPLICATION_CODE}
+              onClick={() => {
+                setCurrentApplication(record);
+                setPermissionModalVisible(true);
+              }}
+            />
+          </Badge>
           <TableActionButton
             title="组织范围"
             key="organization-scope"
@@ -384,7 +394,8 @@ const Page: React.FC = () => {
             }}
           />
         </TableActions>
-      ),
+        );
+      },
     },
       ],
       'name',

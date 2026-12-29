@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -11,6 +11,8 @@ import {
 } from 'antd';
 import { message, modal } from '@/utils/antdAppApis';
 import {
+  getUserPermissionCatalog,
+  normalizeCatalogItems,
   postUserPermissionGrantsBatch,
   type BatchGrantItem,
   type BatchGrantResponseData,
@@ -18,7 +20,12 @@ import {
   type ManagementScope,
   type ScopeCatalogItem,
 } from '@/services/EADAF/api/userPermissions';
-import { getApiData, isApiSuccess, formatRequestError } from '@/utils/apiResponse';
+import {
+  getApiData,
+  getApiErrorMessage,
+  isApiSuccess,
+  formatRequestError,
+} from '@/utils/apiResponse';
 import { useGrantSubjectOptions } from '../../hooks/useGrantSubjectOptions';
 import {
   SCOPE_TYPE_COLORS,
@@ -40,6 +47,9 @@ import ManagementScopeEditor from '../ManagementScopeEditor';
 
 const { Text } = Typography;
 
+const ALL_SCOPE_TYPES = 'MENU,BUTTON,PLATFORM_API,BUSINESS_API';
+const EMPTY_CATALOG: ScopeCatalogItem[] = [];
+
 export type GrantDrawerMode = 'single' | 'batch-add' | 'batch-remove';
 
 export interface GrantPermissionsDrawerProps {
@@ -47,7 +57,10 @@ export interface GrantPermissionsDrawerProps {
   mode: GrantDrawerMode;
   /** 单权限传 1 项；批量传选中的所有权限项 */
   targets: ScopeCatalogItem[];
-  /** 全量权限目录，供管理范围里的“应用权限上限”选项使用 */
+  /**
+   * 全量权限目录，供管理范围里的“应用权限上限”选项使用。
+   * 不传时：只有本次目标包含管理台能力、确实需要管理范围编辑器时才按需加载。
+   */
   catalogItems?: ScopeCatalogItem[];
   onClose: () => void;
   onSuccess?: () => void;
@@ -63,7 +76,7 @@ const GrantPermissionsDrawer: React.FC<GrantPermissionsDrawerProps> = ({
   open,
   mode,
   targets,
-  catalogItems = [],
+  catalogItems,
   onClose,
   onSuccess,
 }) => {
@@ -82,6 +95,11 @@ const GrantPermissionsDrawer: React.FC<GrantPermissionsDrawerProps> = ({
   );
   const [selectedRemoveKeys, setSelectedRemoveKeys] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  const [lazyCatalog, setLazyCatalog] = useState<ScopeCatalogItem[] | null>(null);
+  const [lazyCatalogLoading, setLazyCatalogLoading] = useState(false);
+  const [lazyCatalogError, setLazyCatalogError] = useState<string | null>(null);
+  const [lazyCatalogNonce, setLazyCatalogNonce] = useState(0);
+  const lazyCatalogStartedRef = useRef(false);
 
   const singleTarget = mode === 'single' ? targets[0] : undefined;
   const anyAdmin = targets.some((target) => Boolean(target.adminCapability));
@@ -89,6 +107,50 @@ const GrantPermissionsDrawer: React.FC<GrantPermissionsDrawerProps> = ({
   const allowAppBoundOrg =
     mode !== 'batch-remove' && targets.some((target) => target.scopeType === 'BUSINESS_API');
   const allowManagementScope = mode !== 'batch-remove' && anyAdmin;
+  const useLazyCatalog = catalogItems === undefined;
+
+  // 平台接口页只加载平台目录；只有需要配置管理范围时，才补拉完整目录供“应用权限上限”选择。
+  useEffect(() => {
+    if (!open || !allowManagementScope || !useLazyCatalog) return;
+    if (lazyCatalogStartedRef.current) return;
+    lazyCatalogStartedRef.current = true;
+    let cancelled = false;
+    setLazyCatalogLoading(true);
+    setLazyCatalogError(null);
+    void (async () => {
+      try {
+        const response = await getUserPermissionCatalog(
+          { types: ALL_SCOPE_TYPES },
+          { skipErrorHandler: true },
+        );
+        if (cancelled) return;
+        if (!isApiSuccess(response)) {
+          setLazyCatalogError(getApiErrorMessage(response, '权限目录加载失败'));
+          return;
+        }
+        const payload = getApiData<{ items?: ScopeCatalogItem[] }>(response);
+        setLazyCatalog(normalizeCatalogItems(payload?.items ?? payload));
+      } catch (error) {
+        if (!cancelled) {
+          setLazyCatalogError(formatRequestError(error, '权限目录加载失败'));
+        }
+      } finally {
+        if (!cancelled) setLazyCatalogLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      // 兼容 StrictMode 的 effect 二次执行：清理后允许下一次重新加载
+      lazyCatalogStartedRef.current = false;
+    };
+  }, [open, allowManagementScope, useLazyCatalog, lazyCatalogNonce]);
+
+  const retryLazyCatalog = () => {
+    lazyCatalogStartedRef.current = false;
+    setLazyCatalogNonce((value) => value + 1);
+  };
+
+  const effectiveCatalogItems = catalogItems ?? lazyCatalog ?? EMPTY_CATALOG;
 
   const targetSignature = useMemo(
     () =>
@@ -570,7 +632,10 @@ const GrantPermissionsDrawer: React.FC<GrantPermissionsDrawerProps> = ({
                     setManagementScope(next);
                     setScopeDirty(true);
                   }}
-                  catalogItems={catalogItems}
+                  catalogItems={effectiveCatalogItems}
+                  catalogLoading={useLazyCatalog && lazyCatalogLoading}
+                  catalogError={useLazyCatalog ? lazyCatalogError : null}
+                  onRetryCatalog={retryLazyCatalog}
                   disabled={saving}
                 />
               </>

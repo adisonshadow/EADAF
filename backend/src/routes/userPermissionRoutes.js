@@ -12,6 +12,13 @@ const router = new Router();
 router.get('/api/v1/auth/me/permissions', auth, UserPermissionController.getMyPermissions);
 
 // 权限目录 / 有效权限查看：需要 read 能力（或 superadmin）
+// 业务 API 分组汇总：与 catalog 同权限（多级懒加载第一、二层），路由声明放在 catalog 前
+router.get(
+  '/api/v1/user-permissions/catalog/business-groups',
+  auth,
+  requireConsoleCapability('console:authorization:permission_grant:read'),
+  UserPermissionController.getBusinessGroups,
+);
 router.get(
   '/api/v1/user-permissions/catalog',
   auth,

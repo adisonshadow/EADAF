@@ -16,20 +16,29 @@ export interface ApplicationOption {
  *
  * 约定：**只显示应用名**，不显示 code / application_id——业务人员只需要认出是哪个应用。
  */
-export function useApplicationOptions() {
+export function useApplicationOptions(options: { includeInactive?: boolean } = {}) {
+  const includeInactive = options.includeInactive === true;
   const [applicationOptions, setApplicationOptions] = useState<ApplicationOption[]>([]);
   const [applicationOptionsLoading, setApplicationOptionsLoading] = useState(false);
 
   const loadApplications = useCallback(async () => {
     setApplicationOptionsLoading(true);
     try {
-      const res = await getApplications({ page: 1, size: -1, status: 'ACTIVE' });
+      const res = await getApplications({
+        page: 1,
+        size: -1,
+        ...(includeInactive ? {} : { status: 'ACTIVE' }),
+      });
       const items = res.data?.items || [];
       setApplicationOptions(
         items
-          .filter((item) => item.status === 'ACTIVE' && Boolean(item.application_id))
+          .filter((item) => Boolean(item.application_id) && (includeInactive || item.status === 'ACTIVE'))
           .map((item) => ({
-            label: item.name || item.code || String(item.application_id),
+            label: `${item.name || item.code || String(item.application_id)}${
+              includeInactive && item.status && item.status !== 'ACTIVE'
+                ? `（${item.status === 'DISABLED' ? '已停用' : item.status === 'ARCHIVED' ? '已归档' : item.status}）`
+                : ''
+            }`,
             value: String(item.application_id),
             name: item.name,
           })),
@@ -39,7 +48,7 @@ export function useApplicationOptions() {
     } finally {
       setApplicationOptionsLoading(false);
     }
-  }, []);
+  }, [includeInactive]);
 
   useEffect(() => {
     void loadApplications();

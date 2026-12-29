@@ -1,4 +1,5 @@
 import type { ProColumns } from "@ant-design/pro-components";
+import { Space, Tag } from "antd";
 import type { Role } from "./types";
 import type { MixedFieldType } from "@/types/schema";
 import { roleStatusEnum } from "@/enums";
@@ -66,6 +67,24 @@ export const fieldDefinitions: MixedFieldType[] = [
     ifShowInDetail: true,
     ifShowInForm: true,
     width: 80,
+  },
+  {
+    title: "绑定平台应用",
+    dataIndex: "application_ids",
+    valueType: 'select',
+    formItemProps: {
+      tooltip: '绑定后，这些平台应用在创建 / 编辑用户时可分配本角色；不绑定则应用侧无法分配',
+    },
+    fieldProps: {
+      mode: 'multiple',
+      allowClear: true,
+      placeholder: '请选择平台应用',
+      options: [],
+    },
+    ifShowInTable: false,
+    ifShowInDetail: true,
+    ifShowInForm: true,
+    width: 240,
   },
   {
     title: "创建时间",
@@ -142,6 +161,26 @@ export const tableColumns: ProColumns<Role>[] = [
     render: (dom, record: Role) =>
       passthroughStatusCell(dom, record.role_id.startsWith('virtual-')),
   },
+  {
+    title: "绑定平台应用",
+    dataIndex: "applications",
+    width: 240,
+    search: false,
+    render: (_, record: Role) => {
+      if (record.role_id.startsWith('virtual-')) return '-';
+      const applications = record.applications || [];
+      if (!applications.length) return '-';
+      return (
+        <Space size={[4, 4]} wrap>
+          {applications.map((app) => (
+            <Tag key={app.application_id} color="blue" style={{ marginInlineEnd: 0 }}>
+              {app.name || app.code || app.application_id}
+            </Tag>
+          ))}
+        </Space>
+      );
+    },
+  },
 ];
 
 // 详情表单配置
@@ -182,4 +221,4 @@ export const editFormFields = [
   },
 ];
 
-export {}; 
+export {};

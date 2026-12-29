@@ -380,16 +380,10 @@ const OrganizationScopeDrawer: React.FC<OrganizationScopeDrawerProps> = ({
           message="组织范围说明"
           description={
             <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.9, fontSize: 12 }}>
-              <li>决定哪些组织的成员可以通过 SSO 进入本应用（SSO 准入）。</li>
-              <li>
-                不影响应用 Token：应用 Token 的权限在「应用权限」中配置，绑定组织不会改变 App Token 能力。
-              </li>
-              <li>不改变显式授予角色 / 用户 / 组织的权限。</li>
-              <li>
-                会经 <Text code>app_bound_org</Text> 来源影响这些 SSO 用户可调用的业务 API 范围（尤其带「随应用组织范围」来源的业务 API）。
-              </li>
-              <li>绑定父组织时默认包含全部下级组织；解除父组织绑定不影响独立绑定的子组织。</li>
-              <li>组织范围不随应用权限导入 / 导出文件携带，需单独维护。</li>
+              <li>只有绑定组织的成员可以通过 SSO 进入本应用；超级管理员不受限制。</li>
+              <li>不影响应用 Token 权限，也不改变已显式授予角色 / 用户 / 组织的权限。</li>
+              <li>这些成员能调用哪些业务 API，还受其用户权限约束；解除绑定可能缩小可调用范围。</li>
+              <li>绑定父组织会包含下级组织；解绑父组织不影响单独绑定的子组织。组织范围需单独维护，不随应用权限导入 / 导出。</li>
             </ul>
           }
         />

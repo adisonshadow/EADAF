@@ -10,8 +10,12 @@ const {
   getScopeMeta,
   summarizeGrants,
   buildCatalogItems,
+  paginateCatalogItems,
+  summarizeBusinessApiGroups,
   buildScopeIndex,
   scopeKey,
+  CATALOG_DEFAULT_PAGE_SIZE,
+  CATALOG_MAX_PAGE_SIZE,
 } = require('./scopeCatalog');
 const { listDependencyRows, MENU_DEPENDENCIES } = require('./dependencies');
 
@@ -251,4 +255,346 @@ test('buildScopeIndex：仅启用项参与判定；与目录元数据一致', ()
   assert.equal(index.has(scopeKey('PLATFORM_API', 'console:application:permission:update')), true);
   assert.equal(index.get(scopeKey('PLATFORM_API', 'user:account:list')).appGrantable, undefined); // index 只保留判定所需字段
   assert.ok(MENU_DEPENDENCIES['permissions:manage'].length > 0);
+});
+
+test('buildCatalogItems：domain 仅约束 BUSINESS_API，按 scope_code || business_api 精确匹配', () => {
+  const permissionRows = [
+    {
+      permission_id: 'p-menu', code: 'permissions:manage', description: '权限管理',
+      resource_type: 'MENU', status: 'ACTIVE',
+    },
+  ];
+  const businessApiRows = [
+    { id: 'b1', code: 'naili:quality:inspect', name: '质检查询', description: '质检明细', status: 'published', scope_code: 'NailiPCS:quality' },
+    { id: 'b2', code: 'naili:quality:report', name: '质检报表', description: '', status: 'published', scope_code: 'NailiPCS:quality' },
+    { id: 'b3', code: 'naili:prod:order', name: '生产订单', description: '', status: 'published', scope_code: 'NailiPCS:production' },
+    { id: 'b4', code: 'legacy:ping', name: '默认域接口', description: '', status: 'published' },
+    { id: 'b5', code: 'legacy:empty', name: '空域接口', description: '', status: 'published', scope_code: '' },
+  ];
+  const base = { permissionRows, businessApiRows, dependencyRows: listDependencyRows() };
+
+  const quality = buildCatalogItems({ ...base, types: 'BUSINESS_API', domain: 'NailiPCS:quality' });
+  assert.equal(quality.length, 2);
+  assert.deepEqual(quality.map((item) => item.scopeCode).sort(), ['naili:quality:inspect', 'naili:quality:report']);
+  assert.ok(quality.every((item) => item.scopeType === 'BUSINESS_API' && item.domain === 'NailiPCS:quality'));
+
+  // 精确匹配 domain：只匹配前缀不算命中；查询值两端空白会先 trim
+  assert.equal(buildCatalogItems({ ...base, types: 'BUSINESS_API', domain: 'NailiPCS' }).length, 0);
+  assert.equal(buildCatalogItems({ ...base, types: 'BUSINESS_API', domain: '  NailiPCS:quality  ' }).length, 2);
+
+  // scope_code 缺失/空串回退默认域 business_api
+  const fallback = buildCatalogItems({ ...base, types: 'BUSINESS_API', domain: 'business_api' });
+  assert.deepEqual(fallback.map((item) => item.scopeCode).sort(), ['legacy:empty', 'legacy:ping']);
+  assert.ok(fallback.every((item) => item.domain === 'business_api'));
+
+  // domain 不约束 MENU / BUTTON / PLATFORM_API
+  const menuOnly = buildCatalogItems({ ...base, types: 'MENU', domain: 'NailiPCS:quality' });
+  assert.equal(menuOnly.length, 1);
+  assert.equal(menuOnly[0].scopeCode, 'permissions:manage');
+
+  const mixed = buildCatalogItems({
+    ...base,
+    types: ['MENU', 'BUTTON', 'PLATFORM_API', 'BUSINESS_API'],
+    domain: 'NailiPCS:quality',
+  });
+  assert.equal(mixed.filter((item) => item.scopeType === 'MENU').length, 1);
+  assert.ok(mixed.some((item) => item.scopeType === 'PLATFORM_API'), '平台接口不受 domain 过滤影响');
+  assert.equal(mixed.filter((item) => item.scopeType === 'BUSINESS_API').length, 2);
+
+  // 空白 domain 视为未传
+  assert.equal(buildCatalogItems({ ...base, types: 'BUSINESS_API', domain: '   ' }).length, 5);
+});
+
+test('buildCatalogItems：search 大小写不敏感匹配名称/编码/描述/域（覆盖四类）', () => {
+  const permissionRows = [
+    { permission_id: 'p-menu', code: 'permissions:manage', description: '权限管理', resource_type: 'MENU', status: 'ACTIVE' },
+    { permission_id: 'p-pcs', code: 'pcs:access', description: 'PCS 访问', resource_type: 'MENU', status: 'ACTIVE' },
+    { permission_id: 'p-btn', code: 'application:permission:update', description: '配置应用权限', resource_type: 'BUTTON', status: 'ACTIVE' },
+  ];
+  const businessApiRows = [
+    { id: 'b1', code: 'svc:order:query', name: 'Order Query', description: '查询订单明细', status: 'published', scope_code: 'Sales:Order' },
+    { id: 'b2', code: 'svc:stock:check', name: '库存校验', description: 'Stock check', status: 'published', scope_code: 'Sales:Stock' },
+    { id: 'b3', code: 'svc:finance:bill', name: '账单', description: '', status: 'published', scope_code: 'Finance' },
+  ];
+  const base = {
+    permissionRows,
+    businessApiRows,
+    dependencyRows: listDependencyRows(),
+    types: ['MENU', 'BUTTON', 'BUSINESS_API'],
+  };
+  const codesOf = (items) => items.map((item) => item.scopeCode).sort();
+
+  // 名称（大小写不敏感）
+  assert.deepEqual(codesOf(buildCatalogItems({ ...base, search: 'ORDER QUERY' })), ['svc:order:query']);
+  // 编码
+  assert.deepEqual(codesOf(buildCatalogItems({ ...base, search: 'svc:stock' })), ['svc:stock:check']);
+  // 描述（仅描述包含该中文子串）
+  assert.deepEqual(codesOf(buildCatalogItems({ ...base, search: '查询订单' })), ['svc:order:query']);
+  // 域（小写子串命中 Sales:Stock）
+  assert.deepEqual(codesOf(buildCatalogItems({ ...base, search: 'sales:stock' })), ['svc:stock:check']);
+  // 中文名称 / 描述
+  assert.deepEqual(codesOf(buildCatalogItems({ ...base, search: '权限' })), ['application:permission:update', 'permissions:manage']);
+  assert.deepEqual(codesOf(buildCatalogItems({ ...base, search: 'pcs 访问' })), ['pcs:access']);
+  // 空 / 空白视为未传，无命中返回空数组
+  assert.equal(buildCatalogItems({ ...base, search: '   ' }).length, buildCatalogItems(base).length);
+  assert.equal(buildCatalogItems({ ...base, search: 'zzz-not-exist' }).length, 0);
+
+  // PLATFORM_API：名称 / 编码 / 描述 / 域
+  const platformBase = { dependencyRows: listDependencyRows(), types: 'PLATFORM_API' };
+  const platformFields = (item) => [item.name, item.scopeCode, item.description, item.domain].map((field) => String(field || '').toLowerCase());
+  const byName = buildCatalogItems({ ...platformBase, search: '管理应用凭证' });
+  assert.ok(byName.some((item) => item.scopeCode === 'console:application:credential'));
+  assert.ok(byName.every((item) => platformFields(item).some((field) => field.includes('管理应用凭证'))));
+  const byCode = buildCatalogItems({ ...platformBase, search: 'permission_grant' });
+  assert.ok(byCode.some((item) => item.scopeCode === 'console:authorization:permission_grant:read'));
+  assert.ok(byCode.every((item) => platformFields(item).some((field) => field.includes('permission_grant'))));
+  const byDomain = buildCatalogItems({ ...platformBase, search: 'CONSOLE:AUTHORIZATION' });
+  assert.ok(byDomain.length > 0);
+  assert.ok(byDomain.every((item) => item.scopeType === 'PLATFORM_API'));
+
+  // domain 过滤下 search 仍可命中非业务类型
+  const mixed = buildCatalogItems({ ...base, domain: 'Sales:Order', search: 'pcs' });
+  assert.deepEqual(codesOf(mixed), ['pcs:access']);
+
+  // domain + search 组合过滤
+  const combined = buildCatalogItems({ ...base, domain: 'Sales:Order', search: 'order' });
+  assert.deepEqual(codesOf(combined), ['svc:order:query']);
+});
+
+test('buildCatalogItems：scopeCode 精确匹配（跨类型、去空白、不匹配前缀）', () => {
+  const permissionRows = [
+    { permission_id: 'p-menu', code: 'permissions:manage', description: '权限管理', resource_type: 'MENU', status: 'ACTIVE' },
+    { permission_id: 'p-shared', code: 'shared:code', description: '共享编码菜单', resource_type: 'MENU', status: 'ACTIVE' },
+  ];
+  const businessApiRows = [
+    { id: 'b1', code: 'shared:code', name: '共享编码业务 API', description: '', status: 'published', scope_code: 'Sales' },
+    { id: 'b2', code: 'svc:order:query', name: '订单查询', description: '', status: 'published', scope_code: 'Sales' },
+  ];
+  const base = { permissionRows, businessApiRows, dependencyRows: listDependencyRows() };
+
+  // 精确匹配：不做前缀 / 子串匹配
+  const exact = buildCatalogItems({ ...base, scopeCode: 'svc:order:query' });
+  assert.equal(exact.length, 1);
+  assert.equal(exact[0].scopeType, 'BUSINESS_API');
+  assert.equal(exact[0].scopeCode, 'svc:order:query');
+  assert.equal(buildCatalogItems({ ...base, scopeCode: 'svc:order' }).length, 0);
+
+  // 同 code 跨类型：不传 types 时全部返回，传 types 时只返回该类型
+  const sharedAll = buildCatalogItems({ ...base, scopeCode: 'shared:code' });
+  assert.deepEqual(sharedAll.map((item) => item.scopeType).sort(), ['BUSINESS_API', 'MENU']);
+  const sharedBusiness = buildCatalogItems({ ...base, types: 'BUSINESS_API', scopeCode: 'shared:code' });
+  assert.deepEqual(sharedBusiness.map((item) => item.scopeType), ['BUSINESS_API']);
+
+  // 菜单 / 平台接口
+  assert.deepEqual(
+    buildCatalogItems({ ...base, types: 'MENU', scopeCode: 'permissions:manage' }).map((item) => item.scopeCode),
+    ['permissions:manage'],
+  );
+  const platform = buildCatalogItems({
+    ...base,
+    types: 'PLATFORM_API',
+    scopeCode: 'console:authorization:permission_grant:read',
+  });
+  assert.equal(platform.length, 1);
+  assert.equal(platform[0].scopeType, 'PLATFORM_API');
+
+  // 去空白；空串视为未传
+  assert.equal(buildCatalogItems({ ...base, scopeCode: '  svc:order:query  ' }).length, 1);
+  assert.equal(
+    buildCatalogItems({ ...base, types: 'BUSINESS_API', scopeCode: '   ' }).length,
+    buildCatalogItems({ ...base, types: 'BUSINESS_API' }).length,
+  );
+
+  // 与 search 组合：scopeCode 命中但 search 不命中 → 空
+  assert.equal(buildCatalogItems({ ...base, scopeCode: 'svc:order:query', search: '库存' }).length, 0);
+});
+
+test('paginateCatalogItems：默认值、上限 200、越界页与非法值回退', () => {
+  assert.equal(CATALOG_DEFAULT_PAGE_SIZE, 20);
+  assert.equal(CATALOG_MAX_PAGE_SIZE, 200);
+
+  const items = Array.from({ length: 25 }, (_, index) => index + 1);
+
+  assert.deepEqual(paginateCatalogItems(items), {
+    items: items.slice(0, 20), total: 25, page: 1, pageSize: 20,
+  });
+  assert.deepEqual(paginateCatalogItems(items, { page: 2 }), {
+    items: [21, 22, 23, 24, 25], total: 25, page: 2, pageSize: 20,
+  });
+  // 越界页：items 为空，但 total 仍是完整数量
+  assert.deepEqual(paginateCatalogItems(items, { page: 3 }), {
+    items: [], total: 25, page: 3, pageSize: 20,
+  });
+  // 字符串数字（query 原始形态）可正常解析
+  assert.deepEqual(paginateCatalogItems(items, { page: '2', pageSize: '10' }), {
+    items: items.slice(10, 20), total: 25, page: 2, pageSize: 10,
+  });
+
+  // 非法值回退：page → 1，pageSize → 20
+  for (const invalid of [
+    { page: 'abc', pageSize: 'xyz' },
+    { page: '0', pageSize: '0' },
+    { page: 0, pageSize: 0 },
+    { page: -3, pageSize: -5 },
+  ]) {
+    assert.deepEqual(paginateCatalogItems(items, invalid), {
+      items: items.slice(0, 20), total: 25, page: 1, pageSize: 20,
+    }, `非法分页参数应回退默认值: ${JSON.stringify(invalid)}`);
+  }
+
+  // pageSize 上限 200
+  const many = Array.from({ length: 250 }, (_, index) => index + 1);
+  const capped = paginateCatalogItems(many, { pageSize: 500 });
+  assert.equal(capped.pageSize, 200);
+  assert.equal(capped.total, 250);
+  assert.equal(capped.items.length, 200);
+  assert.equal(capped.items[0], 1);
+  assert.equal(capped.items[199], 200);
+  const cappedPage2 = paginateCatalogItems(many, { page: 2, pageSize: 500 });
+  assert.equal(cappedPage2.pageSize, 200);
+  assert.deepEqual(cappedPage2.items, many.slice(200, 250));
+
+  // 空数组
+  assert.deepEqual(paginateCatalogItems([], { page: 1, pageSize: 10 }), {
+    items: [], total: 0, page: 1, pageSize: 10,
+  });
+});
+
+test('过滤后分页：total 为过滤后的数量，页内元素均满足过滤条件', () => {
+  const businessApiRows = [
+    ...Array.from({ length: 25 }, (_, index) => ({
+      id: `q${index}`,
+      code: `naili:quality:${index}`,
+      name: `质检接口 ${index}`,
+      description: index % 2 === 0 ? '质检明细' : '其他',
+      status: 'published',
+      scope_code: 'NailiPCS:quality',
+    })),
+    ...Array.from({ length: 3 }, (_, index) => ({
+      id: `p${index}`,
+      code: `naili:prod:${index}`,
+      name: `生产接口 ${index}`,
+      description: '',
+      status: 'published',
+      scope_code: 'NailiPCS:production',
+    })),
+  ];
+
+  const filtered = buildCatalogItems({
+    businessApiRows,
+    dependencyRows: listDependencyRows(),
+    types: 'BUSINESS_API',
+    domain: 'NailiPCS:quality',
+  });
+  assert.equal(filtered.length, 25);
+
+  const secondPage = paginateCatalogItems(filtered, { page: 2, pageSize: 10 });
+  assert.equal(secondPage.total, 25, 'total 应为 domain 过滤后的数量，而非全部业务 API 数');
+  assert.equal(secondPage.page, 2);
+  assert.equal(secondPage.pageSize, 10);
+  assert.equal(secondPage.items.length, 10);
+  assert.ok(secondPage.items.every((item) => item.domain === 'NailiPCS:quality'));
+  assert.equal(secondPage.items[0].scopeCode, 'naili:quality:10');
+  assert.equal(secondPage.items[9].scopeCode, 'naili:quality:19');
+
+  // search + 分页：total 为搜索命中数
+  const searched = buildCatalogItems({
+    businessApiRows,
+    dependencyRows: listDependencyRows(),
+    types: 'BUSINESS_API',
+    search: '质检明细',
+  });
+  assert.equal(searched.length, 13);
+  const searchedPage2 = paginateCatalogItems(searched, { page: 2, pageSize: 10 });
+  assert.equal(searchedPage2.total, 13);
+  assert.equal(searchedPage2.items.length, 3);
+  assert.deepEqual(
+    searchedPage2.items.map((item) => item.scopeCode),
+    ['naili:quality:20', 'naili:quality:22', 'naili:quality:24'],
+  );
+});
+
+test('summarizeBusinessApiGroups：多前缀、无冒号域、默认域与跨类型 grant', () => {
+  const businessApiRows = [
+    { code: 'q:inspect', name: '质检', status: 'published', scope_code: 'NailiPCS:quality' },
+    { code: 'q:report', name: '质检报表', status: 'published', scope_code: 'NailiPCS:quality' },
+    { code: 'p:order', name: '生产订单', status: 'published', scope_code: 'NailiPCS:production' },
+    { code: 'n:root', name: '无冒号域接口', status: 'published', scope_code: 'NailiPCS' },
+    { code: 'f:bill', name: '财务账单', status: 'published', scope_code: 'Finance' },
+    { code: 'd:ping', name: '默认域接口', status: 'published' },
+    { code: 'd:empty', name: '空域接口', status: 'published', scope_code: '' },
+    { code: 'd:off', name: '停用接口', status: 'disabled' },
+  ];
+  const grants = [
+    // 同一 API 多条 grant 只算一次已开通
+    { scopeType: 'BUSINESS_API', scopeCode: 'q:inspect', subjectType: 'role', subjectId: 'r1' },
+    { scopeType: 'BUSINESS_API', scopeCode: 'q:inspect', subjectType: 'department', subjectId: 'd1' },
+    { scopeType: 'BUSINESS_API', scopeCode: 'q:report', subjectType: 'all_users', subjectId: '' },
+    { scopeType: 'BUSINESS_API', scopeCode: 'n:root', subjectType: 'app_bound_org', subjectId: '' },
+    // 跨类型 grant：code 相同也不计入业务 API 已开通
+    { scopeType: 'PLATFORM_API', scopeCode: 'p:order', subjectType: 'role', subjectId: 'r1' },
+    { scopeType: 'MENU', scopeCode: 'd:ping', subjectType: 'role', subjectId: 'r1' },
+    // 兼容 snake_case 行形态（任意来源类型都算）
+    { scope_type: 'BUSINESS_API', scope_code: 'd:empty', subject_type: 'user', subject_id: 'u1' },
+    // 不存在的业务 API 忽略
+    { scopeType: 'BUSINESS_API', scopeCode: 'ghost:api', subjectType: 'user', subjectId: 'u1' },
+  ];
+  const result = summarizeBusinessApiGroups({ businessApiRows, grants });
+
+  assert.equal(result.totalApis, 8);
+  assert.equal(result.totalDomains, 5);
+  const byPrefix = new Map(result.groups.map((group) => [group.prefix, group]));
+  assert.deepEqual([...byPrefix.keys()].sort(), ['Finance', 'NailiPCS', 'business_api']);
+
+  // 多前缀：NailiPCS 下含带冒号的两个域 + 无冒号的 NailiPCS 域本身
+  const naili = byPrefix.get('NailiPCS');
+  assert.equal(naili.apiCount, 4);
+  assert.equal(naili.domainCount, 3);
+  assert.equal(naili.grantedApiCount, 3);
+  assert.equal(naili.grantedDomainCount, 2);
+  // domains 按 domain localeCompare 排序
+  assert.deepEqual(
+    naili.domains.map((entry) => entry.domain),
+    ['NailiPCS', 'NailiPCS:production', 'NailiPCS:quality'].sort((a, b) => a.localeCompare(b)),
+  );
+  const domains = new Map(naili.domains.map((entry) => [entry.domain, entry]));
+  assert.deepEqual(domains.get('NailiPCS:quality'), { domain: 'NailiPCS:quality', apiCount: 2, grantedApiCount: 2 });
+  assert.deepEqual(domains.get('NailiPCS:production'), { domain: 'NailiPCS:production', apiCount: 1, grantedApiCount: 0 });
+  // 无冒号域独立成域，prefix 即自身
+  assert.deepEqual(domains.get('NailiPCS'), { domain: 'NailiPCS', apiCount: 1, grantedApiCount: 1 });
+
+  // 跨类型 grant 不计入；Finance 域未被开通
+  assert.deepEqual(byPrefix.get('Finance'), {
+    prefix: 'Finance',
+    apiCount: 1,
+    domainCount: 1,
+    grantedApiCount: 0,
+    grantedDomainCount: 0,
+    domains: [{ domain: 'Finance', apiCount: 1, grantedApiCount: 0 }],
+  });
+
+  // 默认域：无 scope_code / 空串归入 business_api；停用行仍计入目录；snake_case grant 生效、MENU grant 不计
+  const fallbackGroup = byPrefix.get('business_api');
+  assert.equal(fallbackGroup.apiCount, 3);
+  assert.equal(fallbackGroup.domainCount, 1);
+  assert.equal(fallbackGroup.grantedApiCount, 1);
+  assert.equal(fallbackGroup.grantedDomainCount, 1);
+  assert.deepEqual(fallbackGroup.domains, [{ domain: 'business_api', apiCount: 3, grantedApiCount: 1 }]);
+
+  // groups 按 prefix localeCompare 排序
+  assert.deepEqual(
+    result.groups.map((group) => group.prefix),
+    ['Finance', 'NailiPCS', 'business_api'].sort((a, b) => a.localeCompare(b)),
+  );
+
+  // 空输入 / grants 缺省
+  assert.deepEqual(summarizeBusinessApiGroups(), { groups: [], totalApis: 0, totalDomains: 0 });
+  assert.deepEqual(
+    summarizeBusinessApiGroups({ businessApiRows: [], grants: [] }),
+    { groups: [], totalApis: 0, totalDomains: 0 },
+  );
+  const noGrants = summarizeBusinessApiGroups({ businessApiRows: [{ code: 'x:y', scope_code: 'x' }] });
+  assert.equal(noGrants.totalApis, 1);
+  assert.equal(noGrants.groups[0].grantedApiCount, 0);
+  assert.equal(noGrants.groups[0].grantedDomainCount, 0);
 });

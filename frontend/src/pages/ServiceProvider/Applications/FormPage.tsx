@@ -14,7 +14,6 @@ import {
   putApplicationsId,
 } from '@/services/EADAF/api/applications';
 import { getApiData, isApiSuccess } from '@/utils/apiResponse';
-import { useRoleOptions } from '@/hooks/useRoleOptions';
 import {
   applicationEditFormColumns,
   applicationCreateFormColumns,
@@ -39,7 +38,6 @@ const ApplicationFormPage: React.FC<ApplicationFormPageProps> = ({ mode }) => {
   const [loading, setLoading] = useState(mode === 'edit');
   const [saving, setSaving] = useState(false);
   const [applicationCode, setApplicationCode] = useState<string>();
-  const { roleOptions } = useRoleOptions();
 
   const listPath = '/service_provider';
 
@@ -92,19 +90,10 @@ const ApplicationFormPage: React.FC<ApplicationFormPageProps> = ({ mode }) => {
             },
           };
         }
-        if (col.dataIndex === 'role_ids') {
-          return {
-            ...col,
-            fieldProps: {
-              ...(col.fieldProps || {}),
-              options: roleOptions,
-            },
-          };
-        }
         return col;
       });
     },
-    [applicationCode, mode, roleOptions],
+    [applicationCode, mode],
   );
 
   const buildSubmitPayload = (
