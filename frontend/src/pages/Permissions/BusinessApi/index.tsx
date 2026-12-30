@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type Key } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Key, type ReactNode } from 'react';
 import type { ProColumns } from '@ant-design/pro-components';
-import { Alert, Button, Input, Pagination, Space, Tag, Typography } from 'antd';
+import { Alert, Button, Checkbox, Input, Pagination, Space, Tag, Tooltip, Typography } from 'antd';
 import {
   LoadingOutlined,
   LockOutlined,
@@ -37,11 +37,15 @@ import {
   isCatalogActive,
 } from '../utils/grants';
 import {
+  buildBusinessSelectionContext,
   buildBusinessTreeRows,
+  getBusinessGroupSelectionState,
   getBusinessScopePath,
   isBusinessApiLeaf,
+  resolveBusinessLeafScope,
   toBusinessApiLeaf,
   type BusinessApiLeaf,
+  type BusinessGroupSelectionState,
   type BusinessTreeRow,
 } from './tree';
 
@@ -79,6 +83,7 @@ const BusinessApiPermissions: React.FC<BusinessApiPermissionsProps> = ({
   const [loadingDomains, setLoadingDomains] = useState<Set<string>>(new Set());
   const [failedDomains, setFailedDomains] = useState<Set<string>>(new Set());
   const [expandedRowKeys, setExpandedRowKeys] = useState<Key[]>([]);
+  const [selectingGroupKeys, setSelectingGroupKeys] = useState<Set<string>>(new Set());
 
   const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([]);
 
@@ -99,6 +104,8 @@ const BusinessApiPermissions: React.FC<BusinessApiPermissionsProps> = ({
 
   const loadedDomainsRef = useRef<Map<string, BusinessApiLeaf[]>>(new Map());
   const loadingDomainsRef = useRef<Set<string>>(new Set());
+  const domainLoadPromisesRef = useRef<Map<string, Promise<BusinessApiLeaf[] | null>>>(new Map());
+  const selectingGroupKeysRef = useRef<Set<string>>(new Set());
   const knownRowsRef = useRef<Map<string, BusinessApiLeaf>>(new Map());
   const searchSeqRef = useRef(0);
   const focusHandledRef = useRef<string | undefined>(undefined);
@@ -150,32 +157,54 @@ const BusinessApiPermissions: React.FC<BusinessApiPermissionsProps> = ({
   }, []);
 
   const loadDomainItems = useCallback(
-    async (domain: string, options: { force?: boolean } = {}) => {
-      if (loadingDomainsRef.current.has(domain)) return;
-      if (!options.force && loadedDomainsRef.current.has(domain)) return;
+    async (
+      domain: string,
+      options: { force?: boolean; silentError?: boolean } = {},
+    ): Promise<BusinessApiLeaf[] | null> => {
+      const pending = domainLoadPromisesRef.current.get(domain);
+      if (pending) return pending;
+      if (!options.force) {
+        const cached = loadedDomainsRef.current.get(domain);
+        if (cached) return cached;
+      }
       setDomainLoading(domain, true);
       setDomainFailed(domain, false);
-      try {
-        const response = await getUserPermissionCatalog(
-          { types: ['BUSINESS_API'], domain },
-          { skipErrorHandler: true },
-        );
-        if (!isApiSuccess(response)) {
+      const request = (async (): Promise<BusinessApiLeaf[] | null> => {
+        try {
+          const response = await getUserPermissionCatalog(
+            { types: ['BUSINESS_API'], domain },
+            { skipErrorHandler: true },
+          );
+          if (!isApiSuccess(response)) {
+            setDomainFailed(domain, true);
+            if (!options.silentError) {
+              message.error(getApiErrorMessage(response, '加载业务域 API 失败'));
+            }
+            return null;
+          }
+          const payload = getApiData<CatalogResponseData>(response);
+          const items = normalizeCatalogItems(payload?.items ?? payload);
+          const leaves = items.map(toBusinessApiLeaf);
+          leaves.forEach((leaf) => knownRowsRef.current.set(leaf.key, leaf));
+          storeDomainItems(domain, leaves);
+          return leaves;
+        } catch (error) {
           setDomainFailed(domain, true);
-          message.error(getApiErrorMessage(response, '加载业务域 API 失败'));
-          return;
+          if (!options.silentError) {
+            message.error(formatRequestError(error, '加载业务域 API 失败'));
+          }
+          return null;
+        } finally {
+          setDomainLoading(domain, false);
         }
-        const payload = getApiData<CatalogResponseData>(response);
-        const items = normalizeCatalogItems(payload?.items ?? payload);
-        const leaves = items.map(toBusinessApiLeaf);
-        leaves.forEach((leaf) => knownRowsRef.current.set(leaf.key, leaf));
-        storeDomainItems(domain, leaves);
-      } catch (error) {
-        setDomainFailed(domain, true);
-        message.error(formatRequestError(error, '加载业务域 API 失败'));
-      } finally {
-        setDomainLoading(domain, false);
-      }
+      })();
+      domainLoadPromisesRef.current.set(domain, request);
+      void request.finally(() => {
+        if (domainLoadPromisesRef.current.get(domain) === request) {
+          domainLoadPromisesRef.current.delete(domain);
+        }
+      });
+      return request;
     },
     [setDomainFailed, setDomainLoading, storeDomainItems],
   );
@@ -300,7 +329,7 @@ const BusinessApiPermissions: React.FC<BusinessApiPermissionsProps> = ({
   const refreshAfterMutation = useCallback(async () => {
     const jobs: Array<Promise<void>> = [loadGroups({ silent: true })];
     loadedDomainsRef.current.forEach((_items, domain) => {
-      jobs.push(loadDomainItems(domain, { force: true }));
+      jobs.push(loadDomainItems(domain, { force: true }).then(() => undefined));
     });
     if (appliedKeyword) {
       jobs.push(loadSearch(appliedKeyword, searchPage, searchPageSize));
@@ -327,6 +356,133 @@ const BusinessApiPermissions: React.FC<BusinessApiPermissionsProps> = ({
       return;
     }
     void loadDomainItems(record.domain);
+  };
+
+  const markGroupSelecting = useCallback((key: string, selecting: boolean) => {
+    if (selecting) selectingGroupKeysRef.current.add(key);
+    else selectingGroupKeysRef.current.delete(key);
+    setSelectingGroupKeys(new Set(selectingGroupKeysRef.current));
+  }, []);
+
+  /**
+   * 分组复选框的三态交互：
+   * - 选中：懒加载该分组下尚未加载的业务域，再勾选其中全部启用 API；
+   * - 取消：移除该分组下所有已选叶子（含搜索结果里已选、但域尚未加载的叶子）；
+   * - selectedRowKeys 始终只保存叶子 API，批量开通 / 收回只作用于具体 API。
+   */
+  const handleGroupSelection = useCallback(
+    async (record: BusinessTreeRow, targetChecked: boolean) => {
+      if (!canGrant || isBusinessApiLeaf(record)) return;
+      const groupKey = String(record.key);
+      if (selectingGroupKeysRef.current.has(groupKey)) return;
+      const domains =
+        record.rowType === 'prefix'
+          ? (record.children || []).map((domainRow) => domainRow.domain)
+          : [record.domain];
+      if (!domains.length) return;
+      markGroupSelecting(groupKey, true);
+      setExpandedRowKeys((prev) => Array.from(new Set([...prev, groupKey])));
+      try {
+        const results = await Promise.all(
+          domains.map(async (domain) => {
+            const cached = loadedDomainsRef.current.get(domain);
+            if (cached) return { domain, leaves: cached };
+            const leaves = await loadDomainItems(domain, { silentError: true });
+            return { domain, leaves: leaves || [] };
+          }),
+        );
+        const loadedLeaves = results.flatMap((result) => result.leaves);
+        const failedDomains = results.filter(
+          (result) => !loadedDomainsRef.current.has(result.domain),
+        );
+        const selectableKeys = loadedLeaves
+          .filter(isCatalogActive)
+          .map((leaf) => String(leaf.key));
+        if (targetChecked) {
+          if (!selectableKeys.length) {
+            message.warning(
+              failedDomains.length
+                ? `部分业务域加载失败（${failedDomains.length} 个），未能勾选业务 API`
+                : '该分组下暂无可勾选的业务 API',
+            );
+            return;
+          }
+          setSelectedRowKeys((prev) =>
+            Array.from(new Set([...prev.map(String), ...selectableKeys])),
+          );
+        } else {
+          setSelectedRowKeys((prev) => {
+            const keysToRemove = new Set(loadedLeaves.map((leaf) => String(leaf.key)));
+            prev.forEach((selectedKey) => {
+              const leaf = knownRowsRef.current.get(String(selectedKey));
+              if (!leaf) return;
+              const scope = resolveBusinessLeafScope(leaf);
+              const matched =
+                record.rowType === 'prefix'
+                  ? scope.prefix === record.prefix
+                  : scope.domain === record.domain;
+              if (matched) keysToRemove.add(String(selectedKey));
+            });
+            return prev.map(String).filter((key) => !keysToRemove.has(key));
+          });
+        }
+        if (failedDomains.length) {
+          message.warning(
+            `部分业务域加载失败（${failedDomains.length} 个），已按已加载的 API 更新选择`,
+          );
+        }
+      } finally {
+        markGroupSelecting(groupKey, false);
+      }
+    },
+    [canGrant, loadDomainItems, markGroupSelecting],
+  );
+
+  const groupSelectionStateByKey = useMemo(() => {
+    const selectedLeaves = selectedRowKeys
+      .map((key) => knownRowsRef.current.get(String(key)))
+      .filter((leaf): leaf is BusinessApiLeaf => Boolean(leaf));
+    const context = buildBusinessSelectionContext(selectedLeaves);
+    const states = new Map<string, BusinessGroupSelectionState>();
+    const walk = (rows: BusinessTreeRow[]) => {
+      rows.forEach((row) => {
+        if (isBusinessApiLeaf(row)) return;
+        states.set(String(row.key), getBusinessGroupSelectionState(row, context));
+        if (row.children?.length) walk(row.children as BusinessTreeRow[]);
+      });
+    };
+    walk(treeRows);
+    return states;
+  }, [treeRows, selectedRowKeys, loadedDomains]);
+
+  const renderSelectionCell = (
+    _checked: boolean,
+    record: BusinessTreeRow,
+    _index: number,
+    originNode: ReactNode,
+  ) => {
+    if (isBusinessApiLeaf(record)) return originNode;
+    const state = groupSelectionStateByKey.get(String(record.key));
+    const selecting = selectingGroupKeys.has(String(record.key));
+    const disabled = Boolean(state?.disabled) || selecting;
+    const checkbox = (
+      <Checkbox
+        checked={Boolean(state?.checked)}
+        indeterminate={Boolean(state?.indeterminate)}
+        disabled={disabled}
+        onChange={(event) => void handleGroupSelection(record, event.target.checked)}
+        onClick={(event) => event.stopPropagation()}
+        aria-label={`选择${
+          record.rowType === 'prefix' ? `前缀 ${record.prefix}` : `业务域 ${record.domain}`
+        }下全部业务 API`}
+      />
+    );
+    if (!disabled) return checkbox;
+    return (
+      <Tooltip title={selecting ? '正在加载该分组的业务 API…' : '该分组下暂无可勾选的业务 API'}>
+        <span style={{ display: 'inline-block' }}>{checkbox}</span>
+      </Tooltip>
+    );
   };
 
   const handleSearchSubmit = (value: string) => {
@@ -395,7 +551,10 @@ const BusinessApiPermissions: React.FC<BusinessApiPermissionsProps> = ({
         if (record.rowType === 'prefix') {
           return (
             <Space direction="vertical" size={0}>
-              <Text strong>{record.prefix}</Text>
+              <Space size={6}>
+                <Text strong>{record.prefix}</Text>
+                {selectingGroupKeys.has(String(record.key)) ? <LoadingOutlined /> : null}
+              </Space>
               <Text type="secondary" style={{ fontSize: 12 }}>
                 {record.domainCount} 个业务域 · {record.apiCount} 个业务 API
               </Text>
@@ -407,7 +566,9 @@ const BusinessApiPermissions: React.FC<BusinessApiPermissionsProps> = ({
             <Space direction="vertical" size={0}>
               <Space size={6}>
                 <Text strong>{record.domain}</Text>
-                {record.loading ? <LoadingOutlined /> : null}
+                {record.loading || selectingGroupKeys.has(String(record.key)) ? (
+                  <LoadingOutlined />
+                ) : null}
               </Space>
               <Text type="secondary" style={{ fontSize: 12 }}>
                 {record.loading
@@ -558,10 +719,19 @@ const BusinessApiPermissions: React.FC<BusinessApiPermissionsProps> = ({
             ? {
                 selectedRowKeys,
                 preserveSelectedRowKeys: true,
-                onChange: (keys) => setSelectedRowKeys(keys),
+                checkStrictly: true,
+                onChange: (keys) =>
+                  setSelectedRowKeys(
+                    keys
+                      .map(String)
+                      .filter((key) => !key.startsWith('prefix:') && !key.startsWith('domain:')),
+                  ),
                 getCheckboxProps: (record) => ({
-                  disabled: !isBusinessApiLeaf(record) || !isCatalogActive(record),
+                  // 分组行勾选由 renderSelectionCell 的自定义三态复选框接管；
+                  // 这里的 disabled 仅用于让表头全选忽略分组行，避免 prefix/domain key 进入选择集。
+                  disabled: isBusinessApiLeaf(record) ? !isCatalogActive(record) : true,
                 }),
+                renderCell: renderSelectionCell,
               }
             : undefined
         }

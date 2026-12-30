@@ -30,7 +30,7 @@
 
 - **应用接入**：三方应用注册、密钥与回调配置；基础信息、凭证、SSO、可绑定角色（在角色管理中按角色「绑定平台应用」维护）、应用权限、组织范围按管理台能力分权（初始仅超管持有，可由超管开通），开发者密钥 / 集成密钥签发与明文 / 应用整包导入导出等根权限仅直接超管可操作。密钥只在服务端保存，列表 / 详情与登录响应均不返回密钥
 - **SSO**：统一认证入口；推荐 OAuth 2.0 授权码 + PKCE（平台 RS256 + JWKS），用户 JWT 由平台密钥签发；`?app=` 只做与令牌应用声明的一致性校验，应用维度判定只认验签后的令牌声明。应用绑定组织决定 SSO 准入，可在应用页「组织范围」或组织架构页双向维护
-- **API 接入**：应用页「API 接入」管理启用 API、凭证与文档地址；应用 Token 的调用范围由「应用权限」决定（业务数据 API / 平台接口 / 事件推送），用户 Token 的调用范围由用户权限决定（业务 API 的「随应用组织范围」来源还与组织绑定联动）
+- **API 接入**：启用 API 与 API 文档入口集中在应用权限弹窗顶部「API 接入」区；「启用 API」开关即时保存，未启用时下方权限暂不生效，API 文档在启用后可查看。应用凭证 Application ID 可在应用列表或「密钥管理」弹窗中复制，App Secret 在「密钥管理」生成 / 轮换（应用编辑页只维护基础信息）。应用 Token 的调用范围由「应用权限」决定（业务数据 API / 平台接口 / 事件推送），用户 Token 的调用范围由用户权限决定（业务 API 的「随应用组织范围」来源还与组织绑定联动）
 - **应用权限**：只作用于应用 Token，不受用户角色 / 组织限制；系统内置应用 `EADAF` 拥有全部权限且不可修改。应用权限清单支持单应用 / 跨应用 JSON 导入导出，默认合并、可显式替换，导入前先预览；应用整包导出 / 导入仍仅直接超管可执行
 
 ### 2.3 数据开发（BizData）
@@ -48,6 +48,7 @@
 - **AI 网关**：统一 Chat 上游转发、流式响应、Tool 调用
 - **AI 请求日志**：AI 调用审计与排查
 - **前端 AI Chat**：基于 `@eadaf/ai-base` 的嵌入式对话与 Tool 步骤展示
+- **AI 编程 Agent（VibeCoding）**：配合开发者密钥、API Skill 与接入指南，可用外部 AI 编程 Agent 创建应用、建模、发布 API 并生成业务应用，详见第 8 节
 
 ## 3. 本地开发
 
@@ -273,15 +274,58 @@ pnpm sync:api    # 后端：只传变化的源码，重启 api（不重建镜像
 
 目标 Schema 或库不存在时，前端会提示确认，然后自动创建（PostgreSQL / MongoDB）。
 
-## 8. 相关文档
+## 8. 用 AI Agent VibeCoding EADAF 应用
+
+把需求交给 **AI 编程 Agent**（Claude Code、Codex、Cursor 等），让它通过 EADAF API 完成应用创建、数据建模、API 发布和业务应用生成。
+
+### 8.1 准备
+
+1. 启动 EADAF（推荐 `pnpm dev`），确认 API 可访问（本地 `http://localhost:29526`）。
+2. 在管理端 **系统运维 → 开发者密钥** 开启开关并新建一把开发者密钥（仅开发 / 测试环境使用，根等效权限）；应用已存在时，也可以直接提供该应用的 `application_id` + `app_secret`。
+3. 把本仓库（至少 `docs/` 与 `app_example/`）提供给 Agent。
+
+### 8.2 给 Agent 的提示词
+
+```text
+你是 EADAF 应用开发 Agent。请先阅读：
+- docs/ai-agent-eadaf-app-guide.md
+- docs/eadaf-api-skill/SKILL.md
+- docs/external-app-integration-guide.md
+
+EADAF 开发地址：http://localhost:29526
+应用名称：____
+应用代号：____（字母、数字、下划线）
+开发者密钥：只从环境变量 EADAF_DEVELOPER_SECRET 读取，不要写入代码、日志或 Git，也不要回显完整密钥
+
+请先复述我的业务需求，列出要建的实体、API 和页面，然后按指南顺序完成：
+1. 创建应用，配置 Scope、启用 API、配置应用权限
+2. 设计数据模型并物化，发布业务 API
+3. 创建文件桶（如需要）
+4. 生成业务应用前后端，参考 app_example
+5. 生成应用自己的 app_secret（只放服务端），并告诉我如何启动和验证
+
+不确定的字段、权限或范围先问我；任何密钥都不要下发浏览器。
+```
+
+> 应用已存在时，可以改为提供该应用的 `application_id` + `app_secret`，让 Agent 先换应用 Token 再工作，无需开启开发者密钥。
+
+### 8.3 安全与参考
+
+- 开发者密钥只在开发 / 测试期使用，任务完成后禁用或删除；生产环境保持关闭。应用运行时只使用自己的 `app_secret`，且只放在服务端。
+- 完整准备清单、调用顺序与踩坑：[docs/ai-agent-eadaf-app-guide.md](./docs/ai-agent-eadaf-app-guide.md)
+- API 细节：[外部应用接入指南](./docs/external-app-integration-guide.md)、[API Skill](./docs/eadaf-api-skill/SKILL.md)
+- 可运行示例：[app_example](./app_example)
+
+## 9. 相关文档
 
 1. [docs/pack-and-deploy.md](./docs/pack-and-deploy.md) — 运行时平台包 / 应用包的打包与导入
 2. [docs/data-transfer.md](./docs/data-transfer.md) — 系统运维中的平台 / 应用数据包
 3. [docs/dev-server-deploy.md](./docs/dev-server-deploy.md) — 服务器 DEV 部署
 4. [backend/README.md](./backend/README.md) — API 服务
 5. [frontend/README.md](./frontend/README.md) — 管理端前端
-6. [docs/app-api-skill/README.md](./docs/app-api-skill/README.md) — 给业务应用的 AI 准备「业务 API Skill」（生成顶层 Skill，别再让模型猜接口）
-7. [docs/ai-api-contract.md](./docs/ai-api-contract.md) — 让 AI 准确调用 API：`eadaf_api_contract` 契约查询 Tool + 全局 Skill（附实测对比）
-8. [docs/三员审批与审计.md](./docs/三员审批与审计.md) — 三员开关、审批队列和审计员导出报告的用法
-9. [docs/权限v3-升级与兼容说明.md](./docs/权限v3-升级与兼容说明.md) — 用户权限 / 应用权限 v3 的升级、数据迁移与兼容说明
-10. [docs/用户权限与应用权限重构方案.md](./docs/用户权限与应用权限重构方案.md) — 权限 v3 设计（用户权限、应用权限、组织范围与根权限治理）
+6. [docs/ai-agent-eadaf-app-guide.md](./docs/ai-agent-eadaf-app-guide.md) — 用 AI 编程 Agent 做 EADAF 应用（准备、顺序、边界与踩坑）
+7. [docs/app-api-skill/README.md](./docs/app-api-skill/README.md) — 给业务应用的 AI 准备「业务 API Skill」（生成顶层 Skill，别再让模型猜接口）
+8. [docs/ai-api-contract.md](./docs/ai-api-contract.md) — 让 AI 准确调用 API：`eadaf_api_contract` 契约查询 Tool + 全局 Skill（附实测对比）
+9. [docs/三员审批与审计.md](./docs/三员审批与审计.md) — 三员开关、审批队列和审计员导出报告的用法
+10. [docs/权限v3-升级与兼容说明.md](./docs/权限v3-升级与兼容说明.md) — 用户权限 / 应用权限 v3 的升级、数据迁移与兼容说明
+11. [docs/用户权限与应用权限重构方案.md](./docs/用户权限与应用权限重构方案.md) — 权限 v3 设计（用户权限、应用权限、组织范围与根权限治理）

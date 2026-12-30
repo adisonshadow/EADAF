@@ -1,7 +1,14 @@
-import { ApiOutlined, AppstoreOutlined } from '@ant-design/icons';
-import { Empty, Input, Spin, Tag, Tree, Typography } from 'antd';
+import { ApiOutlined, AppstoreOutlined, QuestionCircleOutlined } from '@ant-design/icons';
+import { Empty, Input, Popover, Spin, Tag, Tree, Typography } from 'antd';
 import type { DataNode } from 'antd/es/tree';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  buildScopeTreeChangeKeys,
+  getDefaultExpandedRootKeys,
+  getScopeTreeCheckState,
+  toggleScopeTreeSelection,
+  type ScopeTreeCheckState,
+} from './normalizers';
 import './index.css';
 
 const { Text } = Typography;
@@ -25,6 +32,14 @@ export interface ScopeTreeNode {
   disabled?: boolean;
   /** 节点右侧的语义标签（如「历史豁免、不可新增」「不可授权」） */
   tag?: string;
+  /**
+   * 锁定原因：
+   * - legacy：历史豁免，已默认勾选并锁定，可从上方「历史豁免权限」列表移除，但不能在树中新增 / 取消；
+   * - nonGrantable：当前不可授权，不能勾选。
+   */
+  lockReason?: 'legacy' | 'nonGrantable';
+  /** 悬停 / 点击标签上的问号时展示的 Popover 说明 */
+  lockHint?: string;
   children?: ScopeTreeNode[];
 }
 
@@ -50,11 +65,44 @@ export interface SearchableScopeTreeProps {
   valueStrategy?: 'leaf' | 'all';
 }
 
-/** 把 ScopeTreeNode 转为 antd DataNode。域节点与叶子均可勾选，级联由 antd Tree 内置处理。 */
+/** 节点右侧的标签：带锁定说明时附问号，并通过 Popover 展示原因 */
+function renderNodeTag(node: ScopeTreeNode): React.ReactNode {
+  if (!node.tag) return null;
+  // 仅历史豁免（含混合锁定域）用橙色提示；不可授权与普通标签保持默认灰色
+  const color = node.lockReason === 'legacy' ? 'orange' : 'default';
+  const tag = (
+    <Tag color={color} style={{ marginLeft: 8, cursor: node.lockHint ? 'help' : undefined }}>
+      {node.tag}
+      {node.lockHint ? <QuestionCircleOutlined style={{ marginLeft: 4 }} /> : null}
+    </Tag>
+  );
+  if (!node.lockHint) return tag;
+  return (
+    <Popover
+      trigger={['hover', 'click']}
+      content={
+        <div style={{ maxWidth: 360, fontSize: 12, lineHeight: 1.7 }}>{node.lockHint}</div>
+      }
+    >
+      <span
+        style={{ cursor: 'help' }}
+        onClick={(event) => {
+          // 点击标签只为打开说明；若分组可操作，避免同时触发标题的勾选切换
+          event.stopPropagation();
+        }}
+      >
+        {tag}
+      </span>
+    </Popover>
+  );
+}
+
+/** 把 ScopeTreeNode 转为 antd DataNode；勾选态由 getScopeTreeCheckState 统一计算（checkStrictly）。 */
 function toAntTreeData(
   nodes: ScopeTreeNode[],
   matchKeys: Set<string>,
   searchValue: string,
+  checkState: ScopeTreeCheckState,
 ): DataNode[] {
   return nodes
     .map((node) => {
@@ -82,33 +130,30 @@ function toAntTreeData(
 
       const nodeTitle = isLeaf ? (
         <span>
-          <ApiOutlined style={{ marginRight: 6, color: '#1677ff' }} />
+          <ApiOutlined style={{ marginRight: 6, color: node.disabled ? '#bfbfbf' : '#1677ff' }} />
           {title}
           {node.subTitle ? (
             <Text type="secondary" style={{ marginLeft: 8, fontSize: 12 }}>
               {node.subTitle}
             </Text>
           ) : null}
-          {node.tag ? (
-            <Tag color={node.disabled ? 'orange' : 'default'} style={{ marginLeft: 8 }}>
-              {node.tag}
-            </Tag>
-          ) : null}
+          {renderNodeTag(node)}
         </span>
       ) : (
         <span>
-          <AppstoreOutlined style={{ marginRight: 6 }} />
+          <AppstoreOutlined style={{ marginRight: 6, color: node.disabled ? '#bfbfbf' : undefined }} />
           <Text strong>{title}</Text>
           {node.count != null ? (
             <Text type="secondary" style={{ marginLeft: 8, fontSize: 12 }}>
               ({node.count})
             </Text>
           ) : null}
+          {renderNodeTag(node)}
         </span>
       );
 
       const children = node.children?.length
-        ? toAntTreeData(node.children, matchKeys, searchValue)
+        ? toAntTreeData(node.children, matchKeys, searchValue, checkState)
         : undefined;
 
       // 搜索时：非命中且无命中子节点则过滤掉
@@ -119,11 +164,11 @@ function toAntTreeData(
       return {
         key: node.key,
         title: nodeTitle,
-        // 两个策略下域节点都可勾选，选中/取消级联应用到所有子节点；
-        // 区别仅在 onCheck 后 value 保留哪些 key（见 onCheck 中的 valueStrategy 分支）
+        // 域节点可勾选；级联由组件在 onCheck 中按「可操作叶子」自行计算（checkStrictly）。
+        // 历史豁免 / 不可授权叶子，以及没有任何可操作叶子的域，由 disableCheckbox 锁定。
         checkable: true,
-        // 历史豁免 / 不可授权节点：保留勾选框展示态，但禁止用户改动
-        disableCheckbox: !!node.disabled,
+        // 历史豁免 / 不可授权叶子，以及没有任何可操作叶子的域：禁止用户改动
+        disableCheckbox: checkState.disabledKeys.has(String(node.key)),
         selectable: false,
         isLeaf,
         children,
@@ -160,25 +205,12 @@ function getParentKey(key: string, tree: ScopeTreeNode[]): string | undefined {
   return parentKey;
 }
 
-/** 收集所有叶子 key（'leaf' 策略下用于剔除被级联勾选的域节点 key） */
-function collectLeafKeys(nodes: ScopeTreeNode[]): Set<string> {
-  const set = new Set<string>();
-  const walk = (items: ScopeTreeNode[]) => {
-    items.forEach((n) => {
-      const isLeaf = !!n.isLeaf || !n.children?.length;
-      if (isLeaf) set.add(n.key);
-      if (n.children?.length) walk(n.children);
-    });
-  };
-  walk(nodes);
-  return set;
-}
-
 /**
  * 可检索的作用域树（业务API配置 / 内置API配置 共用）。
  *
  * 统一行为：
- * 1. 域（非叶节点）有 checkbox，选中/取消会通过 antd Tree 内置级联应用到所有子节点；
+ * 1. 域（非叶节点）有 checkbox，选中/取消会级联应用到其下所有「可操作」子节点；
+ *    历史豁免保持已选锁定，不可授权项不会被级联勾选（见 normalizers 中的勾选态计算）；
  * 2. 都展示具体的 API（叶子节点）；
  * 3. 树上方支持模糊检索（参考 antd SearchableTree demo）；
  * 4. 树外部容器（scroll）高度 52vh。
@@ -194,16 +226,30 @@ const SearchableScopeTree: React.FC<SearchableScopeTreeProps> = ({
   valueStrategy = 'leaf',
 }) => {
   const [searchValue, setSearchValue] = useState('');
-  const [expandedKeys, setExpandedKeys] = useState<React.Key[]>([]);
-  const [autoExpandParent, setAutoExpandParent] = useState(true);
+  // 默认展开规则：已勾选内容所在的一级分组展开，没有勾选的一级分组折叠。
+  // 数据 / 勾选值就绪后只初始化一次；之后跟随用户展开、折叠与搜索操作。
+  const [expandedKeys, setExpandedKeys] = useState<React.Key[]>(() => (
+    loading ? [] : getDefaultExpandedRootKeys(treeData, value)
+  ));
+  const initialExpandSettledRef = useRef(!loading && treeData.length > 0);
+  const [autoExpandParent, setAutoExpandParent] = useState(false);
 
   const flatList = useMemo(() => collectAllKeys(treeData), [treeData]);
-  const leafKeySet = useMemo(() => collectLeafKeys(treeData), [treeData]);
+  const checkState = useMemo(() => getScopeTreeCheckState(treeData, value), [treeData, value]);
+
+  useEffect(() => {
+    if (initialExpandSettledRef.current) return;
+    if (loading || !treeData.length) return;
+    initialExpandSettledRef.current = true;
+    setExpandedKeys(getDefaultExpandedRootKeys(treeData, value));
+  }, [loading, treeData, value]);
 
   const handleSearch = (val: string) => {
     const v = val.trim();
     if (!v) {
       setSearchValue('');
+      setExpandedKeys(getDefaultExpandedRootKeys(treeData, value));
+      setAutoExpandParent(false);
       return;
     }
     const newExpandedKeys = flatList
@@ -226,8 +272,8 @@ const SearchableScopeTree: React.FC<SearchableScopeTreeProps> = ({
   }, [flatList, searchValue]);
 
   const antTreeData = useMemo(
-    () => toAntTreeData(treeData, matchKeySet, searchValue),
-    [treeData, matchKeySet, searchValue],
+    () => toAntTreeData(treeData, matchKeySet, searchValue, checkState),
+    [treeData, matchKeySet, searchValue, checkState],
   );
 
   return (
@@ -245,6 +291,7 @@ const SearchableScopeTree: React.FC<SearchableScopeTreeProps> = ({
             <Tree
               showLine
               checkable
+              checkStrictly
               selectable={false}
               expandedKeys={expandedKeys}
               autoExpandParent={autoExpandParent}
@@ -252,19 +299,15 @@ const SearchableScopeTree: React.FC<SearchableScopeTreeProps> = ({
                 setExpandedKeys(keys);
                 setAutoExpandParent(false);
               }}
-              checkedKeys={value}
-              onCheck={(keys) => {
-                const next = Array.isArray(keys) ? keys : keys.checked;
-                if (valueStrategy === 'leaf') {
-                  // 只保留叶子 key（具体 API），剔除被级联勾选的域节点 key
-                  onChange?.(next.map(String).filter((k) => leafKeySet.has(k)));
-                } else {
-                  // 保留所有被勾选的 key（含域节点）
-                  onChange?.(next.map(String));
-                }
+              checkedKeys={{
+                checked: checkState.checkedKeys,
+                halfChecked: checkState.halfCheckedKeys,
+              }}
+              onCheck={(_, info) => {
+                const nextLeaves = toggleScopeTreeSelection(checkState, String(info.node.key));
+                onChange?.(buildScopeTreeChangeKeys(treeData, nextLeaves, valueStrategy));
               }}
               treeData={antTreeData}
-              defaultExpandAll={!searchValue}
             />
           </div>
         ) : (

@@ -34,7 +34,15 @@ export const PermissionImpactNotice: React.FC<{
       style={{ marginBottom: 12 }}
       message={title}
       description={
-        <div style={{ fontSize: 12, lineHeight: 1.8 }}>
+        <div
+          style={{
+            fontSize: 12,
+            lineHeight: 1.8,
+            height: 180,
+            overflowY: 'auto',
+            paddingRight: 4,
+          }}
+        >
           {addedBusinessApis.length ? (
             <div>
               <Text strong>新增业务 API：</Text>
