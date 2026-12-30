@@ -1,6 +1,6 @@
 import type { ScopeTreeNode } from '@/components/SearchableScopeTree';
-import { fromApiDomainTree } from '@/components/SearchableScopeTree';
-import { parseApiDataScopeValue } from '@/components/ApiDomainTreePicker';
+import { fromApiDomainTree } from '@/components/SearchableScopeTree/normalizers';
+import { parseApiDataScopeValue } from '@/components/ApiDomainTreePicker/apiDataScopeUtils';
 import { getApiErrorMessage, getApiResponseData } from '@/utils/apiResponse';
 import {
   attachApiServicesToDomainTree,
@@ -398,36 +398,187 @@ export function collectCatalogNonGrantablePlatformCodes(
 export interface ScopeTreeDecorationOptions {
   /** 历史豁免：已存在但不可新增的权限（可保留 / 可移除，不能再勾选） */
   legacyCodes?: Set<string>;
+  /** 当前已选中的权限 code；用于判断历史豁免是否仍处于勾选态（缺省按 legacyCodes 全部勾选） */
+  selectedCodes?: Set<string>;
   /** 当前清单中明确 appGrantable=false 的权限（从未授权过，UI 禁用） */
   nonGrantableCodes?: Set<string>;
 }
 
-/** 按锁定原因装饰树节点：legacy 优先于 nonGrantable */
+interface ScopeLockSummary {
+  /** 后代叶子总数 */
+  leafCount: number;
+  /** 后代中可直接勾选的叶子数（非 disabled） */
+  selectableCount: number;
+  /** 后代中历史豁免叶子数 */
+  legacyCount: number;
+  /** 后代中仍处于选中态的历史豁免叶子数 */
+  legacySelectedCount: number;
+  /** 后代中不可授权（且非历史豁免）叶子数 */
+  nonGrantableCount: number;
+}
+
+function emptyLockSummary(): ScopeLockSummary {
+  return {
+    leafCount: 0,
+    selectableCount: 0,
+    legacyCount: 0,
+    legacySelectedCount: 0,
+    nonGrantableCount: 0,
+  };
+}
+
+function mergeLockSummary(target: ScopeLockSummary, source: ScopeLockSummary): ScopeLockSummary {
+  return {
+    leafCount: target.leafCount + source.leafCount,
+    selectableCount: target.selectableCount + source.selectableCount,
+    legacyCount: target.legacyCount + source.legacyCount,
+    legacySelectedCount: target.legacySelectedCount + source.legacySelectedCount,
+    nonGrantableCount: target.nonGrantableCount + source.nonGrantableCount,
+  };
+}
+
+function buildLegacyLeafHint(selected: boolean): string {
+  return selected
+    ? '历史豁免：该权限在权限迁移前已授予本应用，已默认勾选并锁定，不能在树中新增或取消。如需移除，请点击上方「历史豁免权限」列表中的 ×；移除后不可在树中重新勾选。'
+    : '历史豁免：该权限已从本应用移除，不能在树中重新勾选。';
+}
+
+const NON_GRANTABLE_LEAF_HINT =
+  '不可授权：该接口当前不向应用 Token 开放（appGrantable=false），不能勾选。';
+
+/** 分组右侧的锁定数量标签：整域锁定时直接列数量；分区仍可操作时冠以「含」提醒 */
+function buildDomainTag(summary: ScopeLockSummary): string | undefined {
+  const { selectableCount, legacyCount, nonGrantableCount } = summary;
+  if (legacyCount === 0 && nonGrantableCount === 0) return undefined;
+  const parts: string[] = [];
+  if (legacyCount > 0) parts.push(`历史豁免 ${legacyCount} 项`);
+  if (nonGrantableCount > 0) parts.push(`不可授权 ${nonGrantableCount} 项`);
+  return selectableCount > 0 ? `含${parts.join('、')}` : parts.join(' · ');
+}
+
+function buildDomainLockHint(summary: ScopeLockSummary): string | undefined {
+  const { selectableCount, legacyCount, legacySelectedCount, nonGrantableCount } = summary;
+  if (legacyCount === 0 && nonGrantableCount === 0) return undefined;
+
+  if (selectableCount === 0) {
+    if (legacyCount > 0) {
+      const legacyPart =
+        legacySelectedCount > 0
+          ? `已选 ${legacySelectedCount} 项历史豁免（默认勾选并锁定）${
+              legacyCount > legacySelectedCount
+                ? `，另有 ${legacyCount - legacySelectedCount} 项历史豁免未选 / 已移除`
+                : ''
+            }`
+          : `${legacyCount} 项历史豁免均已移除或未勾选（不可在树中重新勾选）`;
+      const nonGrantablePart =
+        nonGrantableCount > 0 ? `，另有 ${nonGrantableCount} 项不可授权接口` : '';
+      return `该域下没有可直接勾选的接口：${legacyPart}${nonGrantablePart}。整个域的勾选框已锁定；如需移除历史豁免，请点击上方「历史豁免权限」列表中的 ×。`;
+    }
+    return `该域下的 ${nonGrantableCount} 项接口均为「不可授权」，不向应用 Token 开放，不能勾选。`;
+  }
+
+  const lockedParts: string[] = [];
+  if (legacyCount > 0) {
+    lockedParts.push(
+      `${legacyCount} 项历史豁免${
+        legacySelectedCount > 0
+          ? `（已选 ${legacySelectedCount} 项并锁定）`
+          : '（已移除 / 未勾选，不可再勾选）'
+      }`,
+    );
+  }
+  if (nonGrantableCount > 0) lockedParts.push(`${nonGrantableCount} 项不可授权接口`);
+  return `该域下含 ${lockedParts.join('、')}；勾选此域只会操作其余 ${selectableCount} 项可授权接口，锁定项不会改变。`;
+}
+
+/**
+ * 按锁定原因装饰树节点：legacy 优先于 nonGrantable。
+ *
+ * 历史豁免叶子保留选中态并锁定；仅由锁定叶子组成的分组勾选框禁用，并附带数量标签
+ * 与 Popover 说明，避免「看起来能点但点了没反应」。普通可授权分组行为不变。
+ */
 export function decorateScopeTree(
   nodes: ScopeTreeNode[],
   options: ScopeTreeDecorationOptions,
 ): ScopeTreeNode[] {
   const legacyCodes = options.legacyCodes || new Set<string>();
   const nonGrantableCodes = options.nonGrantableCodes || new Set<string>();
-  return nodes.map((node) => {
+  // 未显式传 selectedCodes 时沿用旧语义：历史豁免默认全部已选
+  const selectedCodes = options.selectedCodes || legacyCodes;
+
+  const decorateNode = (
+    node: ScopeTreeNode,
+  ): { node: ScopeTreeNode; summary: ScopeLockSummary } => {
     const isLeaf = !!node.isLeaf || !node.children?.length;
-    let disabled = false;
-    let tag: string | undefined;
-    if (isLeaf && legacyCodes.has(node.key)) {
-      disabled = true;
-      tag = LEGACY_EXEMPT_TAG;
-    } else if (isLeaf && nonGrantableCodes.has(node.key)) {
-      disabled = true;
-      tag = '不可授权';
+
+    if (isLeaf) {
+      const isLegacy = legacyCodes.has(node.key);
+      const isNonGrantable = !isLegacy && nonGrantableCodes.has(node.key);
+      const selected = selectedCodes.has(node.key);
+      let disabled = !!node.disabled;
+      let tag = node.tag;
+      let lockReason = node.lockReason;
+      let lockHint = node.lockHint;
+      if (isLegacy) {
+        disabled = true;
+        tag = LEGACY_EXEMPT_TAG;
+        lockReason = 'legacy';
+        lockHint = buildLegacyLeafHint(selected);
+      } else if (isNonGrantable) {
+        disabled = true;
+        tag = '不可授权';
+        lockReason = 'nonGrantable';
+        lockHint = NON_GRANTABLE_LEAF_HINT;
+      }
+      return {
+        node: {
+          ...node,
+          ...(disabled ? { disabled: true } : {}),
+          ...(tag ? { tag } : {}),
+          ...(lockReason ? { lockReason } : {}),
+          ...(lockHint ? { lockHint } : {}),
+        },
+        summary: {
+          leafCount: 1,
+          selectableCount: disabled ? 0 : 1,
+          legacyCount: isLegacy ? 1 : 0,
+          legacySelectedCount: isLegacy && selected ? 1 : 0,
+          nonGrantableCount: isNonGrantable ? 1 : 0,
+        },
+      };
     }
+
+    const decoratedChildren = (node.children || []).map(decorateNode);
+    const summary = decoratedChildren.reduce<ScopeLockSummary>(
+      (acc, child) => mergeLockSummary(acc, child.summary),
+      emptyLockSummary(),
+    );
+    const disabled = !!node.disabled || summary.selectableCount === 0;
+    const tag = buildDomainTag(summary) || (disabled ? '不可勾选' : node.tag);
+    const lockHint =
+      buildDomainLockHint(summary) ||
+      node.lockHint ||
+      (disabled ? '该域当前不可勾选。' : undefined);
+    const lockReason =
+      summary.legacyCount > 0
+        ? 'legacy'
+        : summary.nonGrantableCount > 0
+          ? 'nonGrantable'
+          : node.lockReason;
     return {
-      ...node,
-      ...(disabled ? { disabled: true, tag } : {}),
-      children: node.children?.length
-        ? decorateScopeTree(node.children, options)
-        : undefined,
+      node: {
+        ...node,
+        children: decoratedChildren.map((child) => child.node),
+        ...(disabled ? { disabled: true } : {}),
+        ...(tag ? { tag } : {}),
+        ...(lockReason ? { lockReason } : {}),
+        ...(lockHint ? { lockHint } : {}),
+      },
+      summary,
     };
-  });
+  };
+
+  return nodes.map((node) => decorateNode(node).node);
 }
 
 /** 由 catalog 直接构建的树没有旧 normalizer 的 label 映射，这里补一个名称索引 */

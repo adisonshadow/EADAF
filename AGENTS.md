@@ -103,6 +103,10 @@ gh pr merge <n> --merge
 
 给定 GitHub URL 时，用 `gh` 拉取 Issue / PR / check 信息，不要只靠页面猜测。
 
+## 版本号同步
+
+仓库根目录 `package.json` 的 `version` 是平台版本唯一来源。变更版本号时，必须同步更新 [README.md](README.md) 顶部展示的「当前版本」（`v` + `version`，例如 `v3.0.1`），不要漏改或只改一处。
+
 ## 安装 / 升级 / 补丁说明
 
 改了目标机上的安装、升级、补丁步骤时，同一轮改动必须更新对应的 `docs/pack-guides/*.md`。这些文件会打进包根目录，文件名是 `使用说明.md`，发布页的帮助按钮也读它们。

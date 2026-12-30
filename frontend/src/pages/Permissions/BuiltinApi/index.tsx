@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   PageContainer,
   type ProColumns,
 } from '@ant-design/pro-components';
-import { Alert, Button, Space, Tabs, Tag, Typography } from 'antd';
+import { Alert, Button, Checkbox, Space, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { useLocation } from 'react-router-dom';
 import { message } from '@/utils/antdAppApis';
 import {
@@ -56,6 +56,14 @@ interface BuiltinApiTreeRow extends BuiltinApiItem {
   key: string;
   isDomain?: boolean;
   children?: BuiltinApiTreeRow[];
+}
+
+interface PlatformGroupCheckState {
+  checked: boolean;
+  indeterminate: boolean;
+  disabled: boolean;
+  selectableLeafKeys: string[];
+  allLeafKeys: string[];
 }
 
 interface TreeBuildNode {
@@ -241,6 +249,81 @@ const BuiltinApiPage: React.FC = () => {
     },
     [catalogByCode],
   );
+
+  const groupSelectionStateByKey = useMemo(() => {
+    const states = new Map<string, PlatformGroupCheckState>();
+    const selectedKeySet = new Set(selectedRowKeys.map(String));
+    const walk = (list: BuiltinApiTreeRow[]) => {
+      list.forEach((row) => {
+        if (!row.routePath) {
+          const leaves = collectLeafRows(row);
+          const selectableKeys = leaves
+            .filter((leaf) => isRowSelectable(leaf))
+            .map((leaf) => String(leaf.key));
+          const allKeys = leaves.map((leaf) => String(leaf.key));
+          const selectedCount = selectableKeys.filter((key) => selectedKeySet.has(key)).length;
+          states.set(String(row.key), {
+            checked: selectableKeys.length > 0 && selectedCount === selectableKeys.length,
+            indeterminate: selectedCount > 0 && selectedCount < selectableKeys.length,
+            disabled: selectableKeys.length === 0,
+            selectableLeafKeys: selectableKeys,
+            allLeafKeys: allKeys,
+          });
+        }
+        if (row.children?.length) walk(row.children);
+      });
+    };
+    walk(treeRows);
+    return states;
+  }, [treeRows, selectedRowKeys, isRowSelectable]);
+
+  /** 分组三态复选框：选中 / 取消其下全部可开通叶子，selectedRowKeys 只保存叶子 API */
+  const handleGroupSelection = (record: BuiltinApiTreeRow, targetChecked: boolean) => {
+    const state = groupSelectionStateByKey.get(String(record.key));
+    if (!state || state.disabled) return;
+    setSelectedRowKeys((prev) => {
+      const next = new Set(prev.map(String));
+      if (targetChecked) {
+        state.selectableLeafKeys.forEach((key) => next.add(key));
+      } else {
+        state.allLeafKeys.forEach((key) => next.delete(key));
+      }
+      return Array.from(next);
+    });
+  };
+
+  const renderSelectionCell = (
+    _checked: boolean,
+    record: BuiltinApiTreeRow,
+    _index: number,
+    originNode: ReactNode,
+  ) => {
+    if (record.routePath) return originNode;
+    const state = groupSelectionStateByKey.get(String(record.key));
+    const disabled = !state || state.disabled;
+    const checkbox = (
+      <Checkbox
+        checked={Boolean(state?.checked)}
+        indeterminate={Boolean(state?.indeterminate)}
+        disabled={disabled}
+        onChange={(event) => handleGroupSelection(record, event.target.checked)}
+        onClick={(event) => event.stopPropagation()}
+        aria-label={`选择分组 ${record.code} 下全部平台接口`}
+      />
+    );
+    if (!disabled) return checkbox;
+    const reason =
+      catalogError && catalogItems.length === 0
+        ? '权限目录不可用，暂无可勾选接口'
+        : catalogLoading && catalogItems.length === 0
+          ? '权限目录加载中，请稍后再试'
+          : '该分组下暂无可开通的平台接口';
+    return (
+      <Tooltip title={reason}>
+        <span style={{ display: 'inline-block' }}>{checkbox}</span>
+      </Tooltip>
+    );
+  };
 
   const selectedTargets = useMemo(
     () =>
@@ -483,10 +566,15 @@ const BuiltinApiPage: React.FC = () => {
           canGrantAction
             ? {
                 selectedRowKeys,
-                onChange: (keys) => setSelectedRowKeys(keys),
+                checkStrictly: true,
+                onChange: (keys) =>
+                  setSelectedRowKeys(keys.map(String).filter((key) => leafRowMap.has(key))),
                 getCheckboxProps: (record) => ({
-                  disabled: !isRowSelectable(record),
+                  // 分组行勾选由 renderSelectionCell 的自定义三态复选框接管；
+                  // 这里的 disabled 仅用于让表头全选忽略分组行。
+                  disabled: record.routePath ? !isRowSelectable(record) : true,
                 }),
+                renderCell: renderSelectionCell,
               }
             : undefined
         }

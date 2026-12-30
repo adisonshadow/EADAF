@@ -4,6 +4,11 @@ import {
   QuestionCircleOutlined,
   UploadOutlined,
   DownloadOutlined,
+  IdcardOutlined,
+  KeyOutlined,
+  SafetyCertificateOutlined,
+  LinkOutlined,
+  BgColorsOutlined,
 } from "@ant-design/icons";
 import { AppIcon } from '@/components/AppIcon';
 import {
@@ -20,7 +25,7 @@ import {
 } from '@ant-design/pro-components';
 import { UrlSyncedProTable } from '@/components/UrlSyncedProTable';
 import { useSetState } from "ahooks";
-import { Badge, Button, Modal, Form, Typography, Checkbox, Col, Collapse, Input, Tooltip } from 'antd';
+import { Badge, Button, Modal, Form, Typography, Checkbox, Input, Tooltip, Space, Tag, Switch } from 'antd';
 import { message } from '@/utils/antdAppApis';
 import React, { useRef, useState, useMemo, useEffect } from "react";
 import { useAIChatPrompts, useChatReference } from '@eadaf/ai-base';
@@ -35,6 +40,7 @@ import ApplicationPermissionsModal from './ApplicationPermissionsModal';
 import OrganizationScopeDrawer from './OrganizationScopeDrawer';
 import BatchPermissionsExportModal from './BatchPermissionsExportModal';
 import PermissionImportModal from './PermissionImportModal';
+import './SsoConfigModal.css';
 import { isApiSuccess, parseApiListResponse, getApiData } from '@/utils/apiResponse';
 import { isMaskedSecret } from '@/utils/secretMask';
 import { DEFAULT_PRO_TABLE_OPTIONS } from '@/constants/proTable';
@@ -191,8 +197,8 @@ const SsoRedirectUriFields: React.FC = () => {
   const devEnabled = !!Form.useWatch(['sso_config', 'redirect_uri_dev_enabled']);
 
   return (
-    <Col span={24}>
-      <Form.Item style={{ marginBottom: 24 }}>
+    <div className="sso-redirect-fields">
+      <Form.Item style={{ marginBottom: 0 }}>
         <SsoFieldLabel
           required
           text="重定向 URI"
@@ -201,52 +207,53 @@ const SsoRedirectUriFields: React.FC = () => {
               ? '只填端口与路径（或本机路径）。登录/跳转时按当前访问本系统的域名或 IP 自动拼完整地址，适配客户环境 IP 常变。'
               : 'SSO 登录成功后，将携带 Token 跳转到此地址（POST 或 302 方式由跳转模式决定）'
           }
-          extra={
-            <Form.Item
-              name={['sso_config', 'redirect_uri_dev_enabled']}
-              valuePropName="checked"
-              noStyle
-            >
-              <Checkbox>启用DEV专用重定向</Checkbox>
-            </Form.Item>
-          }
         />
         <SsoRedirectUriRow
           uriName={['sso_config', 'redirect_uri']}
           useSystemHostName={['sso_config', 'redirect_uri_use_system_host']}
           requiredMessage="请输入重定向 URI"
         />
-        {devEnabled ? (
-          <div style={{ marginTop: 16 }}>
-            <SsoFieldLabel
-              required
-              text="DEV 专用重定向 URI"
-              tooltip="平台跑在开发模式（后端 NODE_ENV=development，即 npm run dev / pm2dev）时，登录成功跳到这里；服务器部署仍用上面的重定向 URI。开发机与部署环境的地址（尤其端口）常不同，两套都填好就不用每次改。"
-            />
-            <SsoRedirectUriRow
-              uriName={['sso_config', 'redirect_uri_dev']}
-              useSystemHostName={['sso_config', 'redirect_uri_dev_use_system_host']}
-              requiredMessage="请输入 DEV 专用重定向 URI"
-            />
-          </div>
-        ) : null}
       </Form.Item>
-    </Col>
+      <div className="sso-dev-toggle" style={{ marginBottom: devEnabled ? 12 : 0 }}>
+        <Form.Item
+          name={['sso_config', 'redirect_uri_dev_enabled']}
+          valuePropName="checked"
+          noStyle
+        >
+          <Checkbox>启用 DEV 专用重定向</Checkbox>
+        </Form.Item>
+        <Text type="secondary" style={{ fontSize: 12 }}>
+          开发模式与部署环境可以分别使用不同的回调地址
+        </Text>
+      </div>
+      {devEnabled ? (
+        <div className="sso-dev-redirect">
+          <SsoFieldLabel
+            required
+            text="DEV 专用重定向 URI"
+            tooltip="平台跑在开发模式（后端 NODE_ENV=development，即 npm run dev / pm2dev）时，登录成功跳到这里；服务器部署仍用上面的重定向 URI。开发机与部署环境的地址（尤其端口）常不同，两套都填好就不用每次改。"
+          />
+          <SsoRedirectUriRow
+            uriName={['sso_config', 'redirect_uri_dev']}
+            useSystemHostName={['sso_config', 'redirect_uri_dev_use_system_host']}
+            requiredMessage="请输入 DEV 专用重定向 URI"
+          />
+        </div>
+      ) : null}
+    </div>
   );
 };
 
 const SsoAsideAssetField: React.FC = () => {
   const kind = Form.useWatch(['sso_config', 'login_page', 'aside_kind']) === 'image' ? 'image' : 'lottie';
   return (
-    <Col span={24}>
-      <Form.Item
-        name={['sso_config', 'login_page', kind === 'image' ? 'aside_image' : 'aside_lottie']}
-        label={kind === 'image' ? '侧边栏图片' : '侧边栏 Lottie 动画'}
-        style={{ marginBottom: 24 }}
-      >
-        <SsoLoginAsideUpload kind={kind} />
-      </Form.Item>
-    </Col>
+    <Form.Item
+      name={['sso_config', 'login_page', kind === 'image' ? 'aside_image' : 'aside_lottie']}
+      label={kind === 'image' ? '侧边栏图片' : '侧边栏 Lottie 动画'}
+      style={{ marginBottom: 0 }}
+    >
+      <SsoLoginAsideUpload kind={kind} />
+    </Form.Item>
   );
 };
 
@@ -272,6 +279,9 @@ const Page: React.FC = () => {
   const displayedAppSecret = currentApplication?.api_connect_config?.app_secret
     || currentApplication?.sso_config?.client_secret;
   const displayedAppSecretMasked = isMaskedSecret(displayedAppSecret);
+  const appSecret = displayedAppSecret || '';
+  const applicationId = currentApplication?.application_id || '';
+  const hasLegacyAppSecret = !appSecret && Boolean(currentApplication?.secret_configured);
 
   const [state, setState] = useSetState<any>({
     tableColumns: augmentColumnsWithChatReference<ApplicationRecord>(
@@ -303,7 +313,7 @@ const Page: React.FC = () => {
             onClick={() => navigate(`/service_provider/${record.application_id}/top-level-skill`)}
           />
           <TableActionButton
-            title="密钥管理"
+            title="密钥管理(App Secret)"
             key="key-management"
             icon={<AppIcon icon="boxicons:key" />}
             onClick={() => {
@@ -607,75 +617,98 @@ const Page: React.FC = () => {
         title={currentApplication?.code ? `${currentApplication.code} SSO 配置` : 'SSO 配置'}
         open={ssoConfigModalVisible}
         onCancel={() => setSsoConfigModalVisible(false)}
-        width={800}
+        width={920}
+        centered
         onOk={handleSaveSsoConfig}
         okText="保存"
         cancelText="取消"
+        styles={{ body: { maxHeight: '76vh', overflowY: 'auto' } }}
       >
         <ProForm
           form={ssoConfigForm}
           submitter={false}
-          grid={true}
-          rowProps={{
-            gutter: [16, 16],
-          }}
-          colProps={{
-            span: 12,
-          }}
+          layout="vertical"
         >
-          <ProFormSwitch
-            name="sso_enabled"
-            label="启用 SSO"
-            colProps={{
-              span: 24,
-            }}
-          />
           <ProFormDependency name={['sso_enabled']}>
             {({ sso_enabled }) => {
-              if (!sso_enabled) return null;
+              const enabled = Boolean(sso_enabled);
               return (
-                <Col span={24}>
-                  <Collapse
-                    defaultActiveKey={['redirect', 'login']}
-                    style={{ marginBottom: 8 }}
-                    items={[
-                      {
-                        key: 'redirect',
-                        label: '重定向',
-                        children: (
-                          <>
-                            <SsoRedirectUriFields />
-                            <ProFormSelect
-                              name={['sso_config', 'redirect_mode']}
-                              label="跳转模式"
-                              colProps={{ span: 24 }}
-                              valueEnum={{
-                                'POST_REDIRECT': 'POST 跳转',
-                                'HEADER_REDIRECT': '302 重定向 + URL参数',
-                              }}
-                              initialValue="POST_REDIRECT"
-                              tooltip="POST跳转模式：JWT信息在请求体中传递；302重定向模式：JWT信息在URL参数中传递"
-                            />
-                            <ProFormTextArea
-                              name={['sso_config', 'additional_params']}
-                              label="额外参数"
-                              placeholder='{"scope": "openid profile email", "response_type": "code"}'
-                              tooltip="其他SSO协议特定的参数，JSON格式"
-                              colProps={{ span: 24 }}
-                              rows={3}
-                            />
-                          </>
-                        ),
-                      },
-                      {
-                        key: 'login',
-                        label: '登录页面',
-                        children: (
-                          <>
+                <div className="sso-config-content">
+                  <div className="sso-config-status">
+                    <div className="sso-config-status__head">
+                      <div className="sso-config-status__title">
+                        <SafetyCertificateOutlined
+                          style={{ color: enabled ? '#52c41a' : '#faad14' }}
+                        />
+                        <Text strong style={{ fontSize: 14 }}>
+                          SSO 登录
+                        </Text>
+                        <Tag
+                          color={enabled ? 'green' : 'orange'}
+                          style={{ marginInlineEnd: 0 }}
+                        >
+                          {enabled ? '已启用' : '未启用'}
+                        </Tag>
+                      </div>
+                      <div className="sso-config-status__switch">
+                        <Text>启用 SSO</Text>
+                        <Form.Item name="sso_enabled" valuePropName="checked" noStyle>
+                          <Switch checkedChildren="开" unCheckedChildren="关" />
+                        </Form.Item>
+                      </div>
+                    </div>
+                    <Text type="secondary" style={{ fontSize: 12, lineHeight: 1.7 }}>
+                      {enabled
+                        ? '用户可通过统一身份认证（OIDC）登录本应用；在下方维护回调地址和登录页外观。'
+                        : '开启后，用户可通过统一身份认证（OIDC）登录本应用。'}
+                    </Text>
+                  </div>
+
+                  {enabled ? (
+                    <>
+                      <section className="sso-section-card">
+                        <div className="sso-section-card__header">
+                          <LinkOutlined className="sso-section-card__icon" />
+                          <Text strong>重定向配置</Text>
+                          <Text type="secondary" className="sso-section-card__desc">
+                            登录成功后把用户带回应用的地址
+                          </Text>
+                        </div>
+                        <SsoRedirectUriFields />
+                        <div className="sso-mode-grid">
+                          <ProFormSelect
+                            name={['sso_config', 'redirect_mode']}
+                            label="跳转模式"
+                            valueEnum={{
+                              'POST_REDIRECT': 'POST 跳转',
+                              'HEADER_REDIRECT': '302 重定向 + URL参数',
+                            }}
+                            initialValue="POST_REDIRECT"
+                            tooltip="POST跳转模式：JWT信息在请求体中传递；302重定向模式：JWT信息在URL参数中传递"
+                          />
+                          <ProFormTextArea
+                            name={['sso_config', 'additional_params']}
+                            label="额外参数"
+                            placeholder='{"scope": "openid profile email", "response_type": "code"}'
+                            tooltip="其他SSO协议特定的参数，JSON格式"
+                            rows={3}
+                          />
+                        </div>
+                      </section>
+
+                      <section className="sso-section-card">
+                        <div className="sso-section-card__header">
+                          <BgColorsOutlined className="sso-section-card__icon" />
+                          <Text strong>登录页外观</Text>
+                          <Text type="secondary" className="sso-section-card__desc">
+                            登录页的主题、文案与侧边栏素材
+                          </Text>
+                        </div>
+                        <div className="sso-login-layout">
+                          <div className="sso-login-fields">
                             <ProFormSwitch
                               name={['sso_config', 'login_verify_enabled']}
                               label="登录时验证是人类"
-                              colProps={{ span: 24 }}
                               tooltip="开启后登录页需滑动验证通过才能登录；内部应用可关闭，登录将直接进行（密码校验与登录失败次数限制不受影响）"
                             />
                             <ProFormText
@@ -683,7 +716,6 @@ const Page: React.FC = () => {
                               label="登录页副标题"
                               placeholder="选填，不填则不显示"
                               tooltip="显示在应用名称下方。不填写则不展示副标题，不会使用应用描述。"
-                              colProps={{ span: 24 }}
                               fieldProps={{ maxLength: 80, showCount: true }}
                             />
                             <ProFormRadio.Group
@@ -696,8 +728,16 @@ const Page: React.FC = () => {
                                 { label: '跟随系统', value: 'system' },
                               ]}
                               tooltip="SSO 登录页的配色：浅色、深色，或跟随设备系统外观"
-                              colProps={{ span: 24 }}
                             />
+                            <Form.Item
+                              name={['sso_config', 'login_page', 'large_text']}
+                              valuePropName="checked"
+                              style={{ marginBottom: 0 }}
+                            >
+                              <Checkbox>使用更大的文字（适合 Pad 显示，文字放大一号）</Checkbox>
+                            </Form.Item>
+                          </div>
+                          <div className="sso-aside-panel">
                             <ProFormRadio.Group
                               name={['sso_config', 'login_page', 'aside_kind']}
                               label="左侧侧边栏素材"
@@ -707,24 +747,18 @@ const Page: React.FC = () => {
                                 { label: '图片', value: 'image' },
                               ]}
                               tooltip="选择上传 Lottie JSON 动画，或静态图片（支持 SVG）"
-                              colProps={{ span: 24 }}
                             />
                             <SsoAsideAssetField />
-                            <Col span={24}>
-                              <Form.Item
-                                name={['sso_config', 'login_page', 'large_text']}
-                                valuePropName="checked"
-                                style={{ marginBottom: 24 }}
-                              >
-                                <Checkbox>使用更大的文字（适合 Pad 显示，文字放大一号）</Checkbox>
-                              </Form.Item>
-                            </Col>
-                          </>
-                        ),
-                      },
-                    ]}
-                  />
-                </Col>
+                          </div>
+                        </div>
+                      </section>
+                    </>
+                  ) : (
+                    <div className="sso-config-empty">
+                      <Text type="secondary">启用 SSO 后，可配置重定向地址与登录页外观。</Text>
+                    </div>
+                  )}
+                </div>
               );
             }}
           </ProFormDependency>
@@ -732,54 +766,170 @@ const Page: React.FC = () => {
       </Modal>
 
       <Modal
-        title="密钥管理"
+        title="密钥管理(App Secret)"
         open={keyManagementModalVisible}
         onCancel={() => setKeyManagementModalVisible(false)}
-        width={600}
+        width={640}
         footer={null}
       >
-        <div style={{ padding: '20px 0' }}>
-          
-          <div style={{ marginBottom: 20 }}>
-            {displayedAppSecret ? (
-              <>
-                <h5><FileDoneOutlined /> 已生成的密钥{displayedAppSecretMasked ? '（掩码）' : ''}</h5>
-                <Text
-                  copyable={displayedAppSecretMasked ? false : { text: displayedAppSecret }}
-                  style={{ fontSize: 14 }}
-                >
-                  {displayedAppSecret}
-                </Text>
-                <div style={{ marginTop: 8, fontSize: 12, color: '#666' }}>
-                  {displayedAppSecretMasked
-                    ? '仅显示头尾用于辨认；完整密钥只在生成时显示一次，遗失请重新生成（旧密钥立即失效）。'
-                    : '请立即复制保存；关闭后再次打开只显示掩码。'}
-                </div>
-              </>
-            ) : currentApplication?.secret_configured ? (
-              <>
-                <h5><FileDoneOutlined /> 已生成统一密钥</h5>
-                <Text type="secondary">
-                  当前密钥是旧版数据，无法回显掩码；如已遗失请重新生成（旧密钥立即失效）。
-                </Text>
-              </>
-            ) : null}
-            <div style={{ marginTop: 10 }}>
-              <Button 
-                type="primary" 
-                onClick={handleGenerateAppSecret}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div
+            style={{
+              border: '1px solid #e6f0ff',
+              background: '#f7fbff',
+              borderRadius: 10,
+              padding: '16px 18px',
+            }}
+          >
+            <Space size={6} style={{ marginBottom: 8 }}>
+              <IdcardOutlined style={{ color: '#1677ff' }} />
+              <Text strong>Application ID</Text>
+            </Space>
+            <div
+              style={{
+                padding: '10px 12px',
+                background: '#fff',
+                border: '1px solid #e8e8e8',
+                borderRadius: 8,
+              }}
+            >
+              <Text
+                copyable={applicationId ? { text: applicationId } : false}
+                style={{
+                  fontSize: 14,
+                  wordBreak: 'break-all',
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                }}
               >
+                {applicationId || '—'}
+              </Text>
+            </div>
+
+            <div style={{ borderTop: '1px dashed #d9e6f7', marginTop: 16, paddingTop: 16 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  marginBottom: 8,
+                }}
+              >
+                <Space size={6}>
+                  <FileDoneOutlined
+                    style={{
+                      color: appSecret ? '#52c41a' : hasLegacyAppSecret ? '#faad14' : '#bfbfbf',
+                    }}
+                  />
+                  <Text strong>
+                    {appSecret
+                      ? '已生成的密钥（App Secret）'
+                      : hasLegacyAppSecret
+                        ? '已生成统一密钥'
+                        : '应用密钥'}
+                  </Text>
+                </Space>
+                <Tag
+                  color={appSecret ? 'green' : hasLegacyAppSecret ? 'orange' : 'default'}
+                  style={{ marginInlineEnd: 0 }}
+                >
+                  {appSecret ? '已生成' : hasLegacyAppSecret ? '旧版数据' : '未生成'}
+                </Tag>
+              </div>
+
+              {appSecret ? (
+                <>
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      background: '#fff',
+                      border: '1px solid #e8e8e8',
+                      borderRadius: 8,
+                    }}
+                  >
+                    <Text
+                      copyable={displayedAppSecretMasked ? false : { text: appSecret }}
+                      style={{
+                        fontSize: 14,
+                        wordBreak: 'break-all',
+                        fontFamily:
+                          'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                      }}
+                    >
+                      {appSecret}
+                    </Text>
+                  </div>
+                  <div
+                    style={{
+                      marginTop: 8,
+                      fontSize: 12,
+                      color: 'rgba(0,0,0,0.45)',
+                      lineHeight: 1.7,
+                    }}
+                  >
+                    {displayedAppSecretMasked
+                      ? '仅显示头尾用于辨认；完整密钥只在生成时显示一次，遗失请重新生成（旧密钥立即失效）。'
+                      : '请立即复制保存；关闭后再次打开只显示掩码。'}
+                  </div>
+                </>
+              ) : hasLegacyAppSecret ? (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    background: '#fffbe6',
+                    border: '1px solid #ffe58f',
+                    borderRadius: 8,
+                    fontSize: 12,
+                    lineHeight: 1.7,
+                    color: 'rgba(0,0,0,0.65)',
+                  }}
+                >
+                  当前密钥是旧版数据，无法回显掩码；如已遗失请重新生成（旧密钥立即失效）。
+                </div>
+              ) : (
+                <div
+                  style={{
+                    padding: '14px 12px',
+                    background: '#fff',
+                    border: '1px dashed #d9d9d9',
+                    borderRadius: 8,
+                    fontSize: 12,
+                    textAlign: 'center',
+                    color: 'rgba(0,0,0,0.45)',
+                  }}
+                >
+                  尚未生成 App Secret，点击下方「生成密钥」创建。
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap',
+            }}
+          >
+            <Space size={8} wrap>
+              <Button type="primary" icon={<KeyOutlined />} onClick={handleGenerateAppSecret}>
                 生成密钥
               </Button>
-            </div>
-            <div style={{ marginTop: 10, fontSize: 12, color: '#666' }}>
-              此密钥同时用于API认证和SSO认证
-            </div>
-            <div style={{ marginTop: 12 }}>
-              <Button icon={<QuestionCircleOutlined />} onClick={() => setSecretUsageModalVisible(true)}>
+              <Button
+                icon={<QuestionCircleOutlined />}
+                onClick={() => setSecretUsageModalVisible(true)}
+              >
                 密钥使用说明
               </Button>
-            </div>
+            </Space>
+            <Text
+              type="secondary"
+              style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            >
+              <SafetyCertificateOutlined /> 同时用于 API 认证与 SSO 认证
+            </Text>
           </div>
         </div>
       </Modal>

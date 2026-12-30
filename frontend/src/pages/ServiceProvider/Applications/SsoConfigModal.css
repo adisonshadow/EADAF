@@ -1,0 +1,134 @@
+/* SSO 配置弹窗：状态条 + 分组卡片 + 双栏布局 */
+.sso-config-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sso-config-status {
+  border: 1px solid #e6f0ff;
+  background: #f7fbff;
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.sso-config-status__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.sso-config-status__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sso-config-status__switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sso-section-card {
+  border: 1px solid #f0f0f0;
+  border-radius: 12px;
+  padding: 16px 18px 18px;
+  background: #fff;
+}
+
+.sso-section-card__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.sso-section-card__icon {
+  color: #1677ff;
+  font-size: 16px;
+}
+
+.sso-section-card__desc {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.sso-redirect-fields {
+  display: flex;
+  flex-direction: column;
+}
+
+.sso-dev-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.sso-dev-redirect {
+  border-left: 3px solid #e6f0ff;
+  padding-left: 12px;
+  margin-top: 4px;
+}
+
+.sso-mode-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  gap: 16px;
+  align-items: start;
+  margin-top: 16px;
+}
+
+.sso-mode-grid .ant-form-item {
+  margin-bottom: 0;
+}
+
+.sso-login-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(230px, 0.95fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.sso-login-fields .ant-form-item {
+  margin-bottom: 16px;
+}
+
+.sso-login-fields > .ant-form-item:last-child {
+  margin-bottom: 0;
+}
+
+.sso-aside-panel {
+  background: #fafcff;
+  border: 1px solid #eef4ff;
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sso-aside-panel .ant-form-item {
+  margin-bottom: 0;
+}
+
+.sso-config-empty {
+  border: 1px dashed #d9d9d9;
+  border-radius: 10px;
+  padding: 28px 16px;
+  text-align: center;
+  background: #fafafa;
+}
+
+@media (max-width: 760px) {
+  .sso-mode-grid,
+  .sso-login-layout {
+    grid-template-columns: 1fr;
+  }
+}

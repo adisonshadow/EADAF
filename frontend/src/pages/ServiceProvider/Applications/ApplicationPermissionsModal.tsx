@@ -6,15 +6,27 @@ import {
   UploadOutlined,
   UserOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Modal, Space, Spin, Tabs, Tag, Tooltip, Typography } from 'antd';
+import {
+  Alert,
+  Button,
+  Modal,
+  Popover,
+  Space,
+  Spin,
+  Switch,
+  Tabs,
+  Tag,
+  Tooltip,
+  Typography,
+} from 'antd';
 import { message, modal } from '@/utils/antdAppApis';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import SearchableScopeTree, {
   fromApiDomainTree,
   fromBuiltinApiTree,
   type ScopeTreeNode,
 } from '@/components/SearchableScopeTree';
+import { putApplicationsId } from '@/services/EADAF/api/applications';
 import { getBuiltinApis, type BuiltinApiTreeNode } from '@/services/EADAF/api/builtinApis';
 import { getOutboundWebhooks } from '@/services/EADAF/api/outboundWebhooks';
 import { getApiServiceTree, getApiServices } from '@/services/EADAF/api/apiServices';
@@ -70,8 +82,25 @@ import {
   type ScopeSelectionState,
   type ScopeTreeIndex,
 } from './permissionUtils';
+import './ApplicationPermissionsModal.css';
 
 const { Text } = Typography;
+
+/** 页签说明：统一收进标签上的问号 Popover，不再占用页签内容区顶部 */
+const TabHelpPopover: React.FC<{ title: string; description: string }> = ({
+  title,
+  description,
+}) => (
+  <Popover
+    title={title}
+    placement="bottom"
+    content={
+      <div style={{ maxWidth: 360, fontSize: 12, lineHeight: 1.7 }}>{description}</div>
+    }
+  >
+    <QuestionCircleOutlined style={{ marginLeft: 4 }} />
+  </Popover>
+);
 
 /** 弹窗所需的最小应用信息（列表行 record 结构兼容） */
 export interface ApplicationPermissionsModalApplication {
@@ -130,7 +159,7 @@ const ScopeLockedNotices: React.FC<{
               ))}
             </div>
             <div style={{ marginTop: 4, lineHeight: 1.7 }}>
-              以上权限标记为「{LEGACY_EXEMPT_TAG}」：保存时原样保留，树中已锁定勾选，不能再新增；
+              以上权限标记为「{LEGACY_EXEMPT_TAG}」：保存时原样保留，树中已默认勾选并锁定，不能再新增；
               点击标签 × 可移除，移除后不可再次勾选。含历史豁免权限的应用，保存操作需超级管理员（R0）。
             </div>
           </div>
@@ -179,7 +208,6 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
   onClose,
   onSaved,
 }) => {
-  const navigate = useNavigate();
   const appId = application?.application_id || '';
   const applicationRef = useRef(application);
   applicationRef.current = application;
@@ -192,6 +220,7 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
   const [apiEnabledFromServer, setApiEnabledFromServer] = useState<boolean | null>(null);
   const [activeTab, setActiveTab] = useState<PermissionTabKey>('business');
   const [saving, setSaving] = useState(false);
+  const [apiToggling, setApiToggling] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [blockedPlatformExpanded, setBlockedPlatformExpanded] = useState(false);
@@ -358,6 +387,7 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
     setApiEnabledFromServer(null);
     setActiveTab('business');
     setSaving(false);
+    setApiToggling(false);
     setExporting(false);
     setImportOpen(false);
     setLastImpact(null);
@@ -547,6 +577,18 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
     () => new Set(permissions.legacyOutbound),
     [permissions.legacyOutbound],
   );
+  const businessSelectedSet = useMemo(
+    () => new Set(permissions.business),
+    [permissions.business],
+  );
+  const platformSelectedSet = useMemo(
+    () => new Set(permissions.platform),
+    [permissions.platform],
+  );
+  const outboundSelectedSet = useMemo(
+    () => new Set(permissions.outbound),
+    [permissions.outbound],
+  );
   const platformDecorationNonGrantable = useMemo(() => {
     const merged = new Set(platformNonGrantable);
     permissions.blockedPlatformCodes.forEach((code) => merged.add(code));
@@ -554,20 +596,29 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
   }, [platformNonGrantable, permissions.blockedPlatformCodes]);
 
   const businessTree = useMemo(
-    () => decorateScopeTree(businessTreeRaw, { legacyCodes: businessLegacySet }),
-    [businessTreeRaw, businessLegacySet],
+    () =>
+      decorateScopeTree(businessTreeRaw, {
+        legacyCodes: businessLegacySet,
+        selectedCodes: businessSelectedSet,
+      }),
+    [businessTreeRaw, businessLegacySet, businessSelectedSet],
   );
   const platformTree = useMemo(
     () =>
       decorateScopeTree(platformTreeRaw, {
         legacyCodes: platformLegacySet,
+        selectedCodes: platformSelectedSet,
         nonGrantableCodes: platformDecorationNonGrantable,
       }),
-    [platformTreeRaw, platformLegacySet, platformDecorationNonGrantable],
+    [platformTreeRaw, platformLegacySet, platformSelectedSet, platformDecorationNonGrantable],
   );
   const outboundTree = useMemo(
-    () => decorateScopeTree(outboundTreeRaw, { legacyCodes: outboundLegacySet }),
-    [outboundTreeRaw, outboundLegacySet],
+    () =>
+      decorateScopeTree(outboundTreeRaw, {
+        legacyCodes: outboundLegacySet,
+        selectedCodes: outboundSelectedSet,
+      }),
+    [outboundTreeRaw, outboundLegacySet, outboundSelectedSet],
   );
 
   const businessCheckedKeys = useMemo(
@@ -655,6 +706,19 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
   const apiDocsUrl = application?.code
     ? buildApplicationApiDocsUrl(application.code)
     : '';
+  const apiToggleDisabled =
+    readOnly || apiToggling || saving || !permissionsLoaded || !!permissionsError;
+  const apiToggleTip = readOnly
+    ? application?.code === SYSTEM_APPLICATION_CODE
+      ? '系统内置应用只读，不能修改启用状态'
+      : '当前只读，不能修改启用状态'
+    : permissionsError
+      ? '应用权限加载失败，暂时无法修改 API 状态'
+      : !permissionsLoaded
+        ? '正在加载应用状态'
+        : saving
+          ? '正在保存应用权限，请稍候'
+          : undefined;
 
   const preserveNonTreeOrLegacy = (
     prevCodes: string[],
@@ -895,25 +959,33 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
     onClose();
   };
 
-  /** 前往应用编辑页「API 接入」；有未保存修改时先确认，避免静默丢失勾选 */
-  const goToEditPage = () => {
-    const editUrl = `/service_provider/${application?.application_id}/edit`;
-    if (!readOnly && permissionsLoaded && !permissionsError && hasUnsavedChanges) {
-      modal.confirm({
-        title: '放弃未保存的修改？',
-        content: '当前应用权限有未保存的修改，前往编辑页将丢失这些修改。',
-        okText: '放弃并前往',
-        cancelText: '继续编辑',
-        centered: true,
-        onOk: () => {
-          onClose();
-          navigate(editUrl);
-        },
-      });
-      return;
+  /**
+   * 顶部「启用 API」即时保存：只更新 api_enabled，不触碰下方未保存的权限勾选。
+   * 关闭后应用 Token 调用接口会被拒绝；下方权限配置保留，重新启用后继续生效。
+   */
+  const handleToggleApiEnabled = async (checked: boolean) => {
+    if (!application?.application_id || readOnly || apiToggling || saving) return;
+    setApiToggling(true);
+    try {
+      const response = await putApplicationsId(
+        { id: application.application_id },
+        { api_enabled: checked },
+      );
+      if (!isApiSuccess(response)) {
+        message.error((response as { message?: string }).message || '更新 API 启用状态失败');
+        return;
+      }
+      const updated = getApiData<API.Application>(response);
+      const nextEnabled =
+        typeof updated?.api_enabled === 'boolean' ? updated.api_enabled : checked;
+      setApiEnabledFromServer(nextEnabled);
+      message.success(nextEnabled ? 'API 已启用' : 'API 已关闭');
+      onSaved();
+    } catch (error) {
+      message.error(getApiErrorMessage(error, '更新 API 启用状态失败'));
+    } finally {
+      setApiToggling(false);
     }
-    onClose();
-    navigate(editUrl);
   };
 
   const buildLockedItems = (
@@ -973,13 +1045,27 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
     !permissionsError &&
     !permissionsLoading &&
     !fallbackPending &&
+    !apiToggling &&
     !saving;
+
+  // 内容加载完成后弹窗主体固定高度，由树区域独立滚动；避免 body 与树各滚一层
+  const modalBodyStyle: React.CSSProperties =
+    permissionsLoaded && !permissionsError
+      ? {
+          height: '72vh',
+          maxHeight: '72vh',
+          boxSizing: 'border-box',
+          overflow: 'hidden',
+          display: 'flex',
+          flexDirection: 'column',
+        }
+      : { maxHeight: '72vh', overflowY: 'auto' };
 
   const businessNotices = buildLockedItems('business');
   const platformNotices = buildLockedItems('builtin');
   const outboundNotices = buildLockedItems('outbound');
 
-  const saveFooter = readOnly
+  const footerButtons = readOnly
     ? [
         <Button key="close" onClick={requestClose}>
           关闭
@@ -1000,30 +1086,22 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
         </Button>,
       ];
 
-  return (
-    <>
-      <Modal
-        open={open}
-        title="应用权限"
-        width={900}
-        onCancel={requestClose}
-        footer={saveFooter}
-        maskClosable={false}
-        destroyOnHidden
-        centered
-        styles={{ body: { maxHeight: '72vh', overflowY: 'auto' } }}
-      >
+  const applicationDisplayName = application?.name || application?.code || '';
+  const modalFooter = (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+        width: '100%',
+        flexWrap: 'wrap',
+      }}
+    >
+      <Space size={8}>
         {!readOnly ? (
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'flex-end',
-              gap: 8,
-              marginBottom: 12,
-            }}
-          >
+          <>
             <Button
-              size="small"
               icon={<UploadOutlined />}
               disabled={!permissionsLoaded || !!permissionsError || permissionsLoading}
               onClick={() => setImportOpen(true)}
@@ -1031,23 +1109,39 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
               导入
             </Button>
             <Button
-              size="small"
               icon={<DownloadOutlined />}
               loading={exporting}
               onClick={() => void handleExport()}
             >
               导出
             </Button>
-          </div>
+          </>
         ) : null}
+      </Space>
+      <Space>{footerButtons}</Space>
+    </div>
+  );
 
-        {/* API 接入状态条：启用 API / 密钥 / 文档地址属于「API 接入」，与权限分开 */}
+  return (
+    <>
+      <Modal
+        open={open}
+        title={applicationDisplayName ? `应用权限 - ${applicationDisplayName}` : '应用权限'}
+        width={900}
+        onCancel={requestClose}
+        footer={modalFooter}
+        maskClosable={false}
+        destroyOnHidden
+        centered
+        styles={{ body: modalBodyStyle }}
+      >
+        {/* API 接入：启用状态、启用开关与文档入口集中在权限弹窗顶部；开关即时保存 */}
         <div
           style={{
             border: '1px solid #e6f0ff',
             background: '#f7fbff',
             borderRadius: 8,
-            padding: '10px 12px',
+            padding: '12px 14px',
             marginBottom: 12,
           }}
         >
@@ -1060,27 +1154,32 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
               flexWrap: 'wrap',
             }}
           >
-            <Space wrap size={[8, 4]}>
-              <Tag color="blue" style={{ marginInlineEnd: 0 }}>
-                应用 Token 权限
-              </Tag>
-              <Text strong>只配置 App Token 可调用的权限范围</Text>
-            </Space>
-            <Space wrap size={[8, 4]}>
+            <Space size={8} wrap>
+              <Text strong style={{ fontSize: 14 }}>
+                API 接入
+              </Text>
               <Tag
                 color={apiEnabled ? 'green' : 'orange'}
                 style={{ marginInlineEnd: 0 }}
               >
-                {apiEnabled ? 'API 已启用' : 'API 未启用'}
+                {apiEnabled ? '已启用' : '未启用'}
               </Tag>
-              <Button
-                type="link"
-                size="small"
-                style={{ paddingInline: 0 }}
-                onClick={goToEditPage}
-              >
-                API 接入设置
-              </Button>
+            </Space>
+            <Space size={12} wrap>
+              <Tooltip title={apiToggleTip}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <Text>启用 API</Text>
+                  <Switch
+                    checked={apiEnabled}
+                    loading={apiToggling}
+                    disabled={apiToggleDisabled}
+                    onChange={(checked) => void handleToggleApiEnabled(checked)}
+                  />
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    即时生效
+                  </Text>
+                </span>
+              </Tooltip>
               {apiEnabled && apiDocsUrl ? (
                 <Typography.Link
                   href={apiDocsUrl}
@@ -1088,10 +1187,29 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
                   rel="noopener noreferrer"
                   onClick={handleOpenApiDocsClick}
                 >
-                  <EyeOutlined /> API 文档
+                  <EyeOutlined /> 查看 API 文档
                 </Typography.Link>
-              ) : null}
+              ) : (
+                <Tooltip
+                  title={
+                    apiDocsUrl
+                      ? '启用 API 后可查看 API 文档'
+                      : '未生成 API 文档地址，请先完善应用缩写简称'
+                  }
+                >
+                  <Text type="secondary" style={{ cursor: 'not-allowed' }}>
+                    <EyeOutlined /> 查看 API 文档
+                  </Text>
+                </Tooltip>
+              )}
             </Space>
+          </div>
+          <div style={{ marginTop: 8, fontSize: 12, lineHeight: 1.7 }}>
+            <Text type="secondary">
+              {apiEnabled
+                ? '外部系统可使用应用凭证换取 App Token，并按下方「应用权限」调用接口；关闭后，应用 Token 调用接口将被拒绝，下方权限暂不生效。'
+                : '当前未启用：应用 Token 调用接口将被拒绝，下方「应用权限」暂不生效。开启后，外部系统即可使用应用凭证换取 App Token，并按已授权范围调用接口。'}
+            </Text>
           </div>
         </div>
 
@@ -1101,11 +1219,12 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
             showIcon
             style={{ marginBottom: 12 }}
             message="应用 API 未启用，以下权限暂不生效"
-            description="请到应用编辑页「API 接入」开启 API；本页只维护权限范围。"
-            action={
-              <Button size="small" onClick={goToEditPage}>
-                前往编辑页
-              </Button>
+            description={
+              readOnly
+                ? '当前为只读，无法在本页开启；请联系有权限的管理员开启「启用 API」。'
+                : permissionsError
+                  ? '应用权限加载失败，暂时无法修改 API 状态；恢复后可在上方「API 接入」中开启。'
+                  : '可在上方「API 接入」中开启「启用 API」；开启后，应用 Token 将按以下权限调用接口。'
             }
           />
         ) : null}
@@ -1185,21 +1304,23 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
 
         {permissionsLoaded && !permissionsError ? (
           <Tabs
+            className="application-permissions-tabs"
             activeKey={activeTab}
             onChange={(key) => setActiveTab(key as PermissionTabKey)}
             items={[
               {
                 key: 'business',
-                label: '业务数据 API',
-                children: (
-                  <div>
-                    <Alert
-                      type="info"
-                      showIcon
-                      style={{ marginBottom: 12 }}
-                      message="这里只配置应用 Token 可调用的业务数据 API"
+                label: (
+                  <span>
+                    业务数据 API
+                    <TabHelpPopover
+                      title="这里只配置应用 Token 可调用的业务数据 API"
                       description="用户 / 角色 / 组织能否调用由平台级「用户权限」决定，可在下方或「权限管理 → 业务 API 用户权限」维护。"
                     />
+                  </span>
+                ),
+                children: (
+                  <div className="application-permissions-tab-pane">
                     {!effectiveLoading && permissions.business.length === 0 ? (
                       <Alert
                         type="warning"
@@ -1308,7 +1429,7 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
                       onChange={handleBusinessChange}
                       loading={effectiveLoading}
                       valueStrategy="all"
-                      height="34vh"
+                      height="auto"
                       emptyText="暂无业务数据 API，请先在 API 服务中创建服务"
                       searchPlaceholder="检索域 / 业务数据 API 名称 / code"
                     />
@@ -1317,16 +1438,17 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
               },
               {
                 key: 'builtin',
-                label: '平台接口',
-                children: (
-                  <div>
-                    <Alert
-                      type="info"
-                      showIcon
-                      style={{ marginBottom: 12 }}
-                      message="这里只配置应用 Token 可调用的平台接口"
-                      description="用户 / 角色权限请到「权限管理」维护。标有「不可授权」的接口不能勾选；历史豁免项保留但不可新增。"
+                label: (
+                  <span>
+                    平台接口
+                    <TabHelpPopover
+                      title="这里只配置应用 Token 可调用的平台接口"
+                      description="用户 / 角色权限请到「权限管理」维护。标有「不可授权」的接口不能勾选；历史豁免项默认勾选并锁定，不能再新增。仅含锁定项的分组勾选框禁用，悬停或点击分组标签上的 ? 可查看说明。"
                     />
+                  </span>
+                ),
+                children: (
+                  <div className="application-permissions-tab-pane">
                     {permissions.blockedPlatformCodes.length ? (
                       <Alert
                         type="warning"
@@ -1379,7 +1501,7 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
                       onChange={handlePlatformChange}
                       loading={effectiveLoading}
                       valueStrategy="leaf"
-                      height="34vh"
+                      height="auto"
                       emptyText="暂无可授权的平台接口"
                       searchPlaceholder="检索平台接口名称 / code"
                     />
@@ -1391,20 +1513,14 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
                 label: (
                   <span>
                     事件推送
-                    <Tooltip title="事件推送是「可关联范围」（用于 API 文档、整包导出筛选与关联），不是运行时门禁：应用 Token 调用事件推送不按此范围鉴权。">
-                      <QuestionCircleOutlined style={{ marginLeft: 4 }} />
-                    </Tooltip>
+                    <TabHelpPopover
+                      title="事件推送是「可关联范围」，不是运行时门禁"
+                      description="事件推送范围用于 API 文档、整包导出筛选与事件关联；应用 Token 调用事件推送不按此范围鉴权，请勿把它当作安全边界。"
+                    />
                   </span>
                 ),
                 children: (
-                  <div>
-                    <Alert
-                      type="warning"
-                      showIcon
-                      style={{ marginBottom: 12 }}
-                      message="事件推送是「可关联范围」，不是运行时门禁"
-                      description="事件推送范围用于 API 文档、整包导出筛选与事件关联；应用 Token 调用事件推送不按此范围鉴权，请勿把它当作安全边界。"
-                    />
+                  <div className="application-permissions-tab-pane">
                     <ScopeLockedNotices
                       legacyItems={outboundNotices.legacyItems}
                       orphanItems={outboundNotices.orphanItems}
@@ -1416,7 +1532,7 @@ const ApplicationPermissionsModal: React.FC<ApplicationPermissionsModalProps> = 
                       onChange={handleOutboundChange}
                       loading={effectiveLoading}
                       valueStrategy="all"
-                      height="34vh"
+                      height="auto"
                       emptyText="暂无事件推送，请先在「事件推送」中创建"
                       searchPlaceholder="检索域 / 事件推送名称 / code"
                     />
