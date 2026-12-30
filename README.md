@@ -1,8 +1,10 @@
 # EADAF
 
-智能数据应用底座（Enterprise AI-Driven Data Application Foundation）是一套面向企业应用的数据智能应用平台，由统一身份权限、三方应用接入、业务数据建模、API 服务与 AI 能力编排组成。当前版本：**v3.0.1**；本仓库是 **pnpm monorepo**。
+智能数据应用底座（Enterprise AI-Driven Data Application Foundation）是一套面向企业应用的数据智能应用平台，由统一身份权限、三方应用接入、基于AI的业务数据建模、基于AI的API 服务构建与 AI 能力编排组成。
 
-也可以用 AI Agent 基于 EADAF VibeCoding 应用：把业务需求交给 Claude Code、Codex、Cursor 等 AI 编程 Agent，让它完成应用创建、数据建模、API 发布和业务应用生成。准备清单、提示词与安全边界见第 7 节。
+推荐使用 AI Agent VibeCoding 基于 EADAF  的应用：把业务需求交给 Deepseek harness、Codex、Grok build等 AI 编程 Agent，让它完成应用创建、数据建模、API 发布和业务应用生成。准备清单、提示词与安全边界见第 7 节。
+
+当前版本：**v3.0.1**；本仓库是 **pnpm monorepo**。
 
 ## 1. 仓库组成
 
@@ -68,7 +70,9 @@ pnpm dev                           # API 29526 + 管理端 29527（停止：pnpm
 
 - 管理端：[http://localhost:29527](http://localhost:29527) · API 文档：[http://localhost:29526/swagger](http://localhost:29526/swagger) · 默认账号：`admin / 123456`（初始化后尽快改密）。
 - 默认 `init-db` 会 **DROP 并重建** `eadaf` schema，只用于本机或空库；已有数据的库不要执行，详见第 8 节。
-- 环境变量、启动自检、Skill / Tool 同步与分端启动见 [backend/README.md](./backend/README.md)、[frontend/README.md](./frontend/README.md)；服务器 DEV 部署见 [docs/dev-server-deploy.md](./docs/dev-server-deploy.md)。
+- 环境变量、启动自检、Skill / Tool 同步与分端启动见 [backend/README.md](./backend/README.md)、[frontend/README.md](./frontend/README.md)；开发/测试服务器 DEV 部署见 [docs/dev-server-deploy.md](./docs/dev-server-deploy.md)。
+
+注意：如果你只是想开发基于EADAF的应用，而不是修改EADAF源码，强烈建议你在本地使用 EADAF的depoly安装包来安装。
 
 ## 4. pm2 托管
 
@@ -80,6 +84,8 @@ pnpm pm2prod       # eadaf-api + eadaf-web（前端需先构建）
 ```
 
 进程对照、日志、开机自启与低配服务器注意事项见 [docs/dev-server-deploy.md](./docs/dev-server-deploy.md) 第 7 节；进程配置见 [backend/ecosystem.config.cjs](./backend/ecosystem.config.cjs)、[frontend/ecosystem.config.cjs](./frontend/ecosystem.config.cjs)。
+
+注意：我们不推荐在生产服务器上使用 pm2 托管模式，这个模式我们通常用在协同开发/测试服务器上。
 
 ## 5. 打包与部署
 
@@ -114,7 +120,7 @@ pnpm pack:app      # 业务应用包 → deploy-artifacts/APP/
 
 ## 7. 用 AI Agent VibeCoding EADAF 应用
 
-准备一把仅用于 DEV 的开发者密钥，把业务需求与仓库文档交给 AI 编程 Agent（Claude Code、Codex、Cursor 等），即可在 EADAF 上完成应用创建、数据建模、API 发布和业务应用生成。
+准备一把仅用于 DEV 的开发者密钥（系统运维 → **开发者密钥**），把业务需求与仓库文档交给 AI 编程 Agent，即可在 EADAF 上完成应用创建、数据建模、API 发布和业务应用生成。
 
 1. 启动 EADAF（本地 `pnpm dev`），在管理端 **系统运维 → 开发者密钥** 新建开发者密钥；生产环境保持关闭。应用已存在时，也可直接提供 `application_id` + `app_secret`。
 2. 将本仓库（至少 `docs/` 与 `app_example/`）提供给 Agent，让它先读 [AI Agent 应用开发指南](./docs/ai-agent-eadaf-app-guide.md)，按指南顺序建模、物化、发布 API 并生成业务应用。
